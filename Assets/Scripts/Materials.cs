@@ -1,0 +1,301 @@
+﻿using System.Runtime.InteropServices;
+using UnityEngine;
+
+/// Material ids. Must match SimCommon.hlsl (materials with the Solid flag are grid cells, the rest are particles).
+public static class Mat
+{
+    public const int Empty = 0, Stone = 1, Metal = 2, Basalt = 3, Copper = 4, Tin = 5, Bronze = 6;
+    public const int Water = 7, Steam = 8, Lava = 9, Slag = 10, Oil = 11;
+    public const int MoltenCopper = 12, MoltenTin = 13, MoltenBronze = 14;
+    public const int Dirt = 15, Wood = 16, Leaves = 17, Sand = 18;
+    public const int MoltenMetal = 19;
+    // loose (falling) forms of what the player and drills dig out
+    public const int LooseDirt = 20, Gravel = 21, BasaltGravel = 22, Logs = 23, Litter = 24, CopperOre = 25, TinOre = 26;
+    public const int Coal = 27, CoalLump = 28;   // coal seam (natural, mined) and the lumps it crumbles into
+    public const int Count = 32;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct MatProps
+{
+    public Vector4 color;          // rgb albedo, a = opacity (liquids)
+    public float mass;             // relative density, water = 1
+    public float restScale;        // rest density multiplier (gases < 1)
+    public float stiffness;        // pressure multiplier
+    public float viscosity;
+    public float gravity;          // gravity scale (negative = rises in air)
+    public float drag;             // 1/s
+    public float heatCap;          // heat capacity per cell volume
+    public float conductivity;
+    public float expansion;        // thermal expansion (hot = lighter)
+    public float ambient;          // heat loss to environment, 1/s
+    public float hotT; public int hotTo;    // above hotT -> hotTo
+    public float hotLatent;
+    public float coldT; public int coldTo;  // below coldT -> coldTo
+    public float coldLatent;
+    public int flags;              // 1 fluid, 2 gas, 4 grid cube, 8 granular particle, 16 powder cube
+    public float spawnTemp;
+    public float emissive;
+    public float cohesion;         // share of negative pressure kept (1 liquid, 0 sand)
+    public float maxSpeed;         // cells/s, 0 = global limit
+    public float coldKeep;         // share of particles surviving the cold transition into a liquid/grain
+    public float airContact;       // heat exchange with free air, relative (liquids/gases)
+    public float condenseK;        // gas only: conductivity towards a colder solid wall (condensation film), 0 = none
+    public float windDrag;         // particles: 1/s, how strongly moving air carries it
+    public float yield;            // grid cubes: inventory units from collecting a natural cube (built cubes give 1)
+    // burning (grid cubes). A cube hotter than igniteT with air next to it burns for burnHeat / burnPower
+    // seconds, giving off burnPower of heat per second: into itself up to flameT, the rest into the air next to
+    // it (hot gases, also capped at flameT). A burnt-out cube leaves `ash` slag particles on average (lava: ~0.6
+    // per cube).
+    public float igniteT;          // 0 = does not burn
+    public float flameT;
+    public float burnHeat;         // heat of one whole cube (lava cooling 1200 -> 20 C gives ~16500)
+    public float burnPower;
+    public float ash;
+}
+
+public static class MaterialDB
+{
+    public const int Fluid = 1, Gas = 2, Solid = 4, Granular = 8, Powder = 16;
+
+    public static readonly string[] Names = new string[Mat.Count];
+
+    /// Mining (CPU only, not on the GPU): clicks to break a natural cube (0 = cannot be mined),
+    /// the loose material it crumbles into and the sound of a hit.
+    public enum HitSound { None, Wood, Dirt, Stone }
+    public static readonly int[] MineHits = new int[Mat.Count];
+    public static readonly int[] LooseOf = new int[Mat.Count];
+    public static readonly HitSound[] Sound = new HitSound[Mat.Count];
+
+    static void Mine(int id, int hits, int loose, HitSound sound) { MineHits[id] = hits; LooseOf[id] = loose; Sound[id] = sound; }
+
+    /// Slag particles a cube of lava leaves when it cools (PartPerCube particles x coldKeep 0.1).
+    public const float LavaAsh = 0.625f;
+
+    static void Burn(ref MatProps m, float ignite, float flame, float heat, float seconds, float ashShare)
+    {
+        m.igniteT = ignite; m.flameT = flame; m.burnHeat = heat; m.burnPower = heat / seconds; m.ash = LavaAsh * ashShare;
+    }
+
+    public static bool Burns(MatProps m) => m.igniteT > 0;
+
+    public static bool IsPowder(int id) => id > 0 && id < Mat.Count && powder[id];
+
+    static MatProps Base(string name, int id, Color c, int flags, float spawnTemp)
+    {
+        Names[id] = name;
+        return new MatProps
+        {
+            color = c, mass = 1, restScale = 1, stiffness = 1, viscosity = 1, gravity = 1,
+            heatCap = 2, conductivity = 1, hotT = 1e9f, coldT = -1e9f,
+            flags = flags, spawnTemp = spawnTemp, cohesion = 1f, coldKeep = 1f, airContact = 1f, windDrag = 0.05f, yield = 1f,
+        };
+    }
+
+    public static MatProps[] Build()
+    {
+        var t = new MatProps[Mat.Count];
+        for (int i = 0; i < Mat.Count; i++) Names[i] = "-";
+        Names[0] = "Пусто";
+
+        // ---- solids (grid cells)
+        var m = Base("Камень", Mat.Stone, new Color(0.40f, 0.37f, 0.34f), Solid, 20);
+        m.heatCap = 2.0f; m.conductivity = 1.5f; m.ambient = 0.0005f; m.emissive = 0.6f;
+        m.yield = 2f;
+        t[Mat.Stone] = m;
+
+        m = Base("Металл", Mat.Metal, new Color(0.52f, 0.56f, 0.62f), Solid, 20);
+        m.heatCap = 3.5f; m.conductivity = 30f;   // iron/steel: ~1/3 of copper
+        m.ambient = 0.002f; m.emissive = 1f;
+        m.hotT = 1538; m.hotTo = Mat.MoltenMetal;   // iron: hotter than lava, so lava alone does not melt it
+        t[Mat.Metal] = m;
+
+        m = Base("Базальт", Mat.Basalt, new Color(0.20f, 0.18f, 0.18f), Solid, 20);
+        m.heatCap = 2.2f; m.conductivity = 3f; m.ambient = 0.0005f; m.emissive = 1f;
+        m.hotT = 1150; m.hotTo = Mat.Lava;
+        m.yield = 2f;
+        t[Mat.Basalt] = m;
+
+        m = Base("Медь", Mat.Copper, new Color(0.75f, 0.43f, 0.26f), Solid, 20);
+        m.heatCap = 3.4f; m.conductivity = 100f;  // best common conductor
+        m.ambient = 0.002f; m.emissive = 1f;
+        m.hotT = 1085; m.hotTo = Mat.MoltenCopper;
+        m.yield = 5f;      // ore vein seen in section: one cube holds more than one ingot of copper
+        t[Mat.Copper] = m;
+
+        m = Base("Олово", Mat.Tin, new Color(0.70f, 0.72f, 0.75f), Solid, 20);
+        m.heatCap = 1.7f; m.conductivity = 20f; m.ambient = 0.002f; m.emissive = 1f;
+        m.hotT = 232; m.hotTo = Mat.MoltenTin;
+        m.yield = 5f;
+        t[Mat.Tin] = m;
+
+        m = Base("Бронза", Mat.Bronze, new Color(0.72f, 0.55f, 0.30f), Solid, 20);
+        m.heatCap = 3.2f; m.conductivity = 18f; m.ambient = 0.002f; m.emissive = 1f;
+        m.hotT = 950; m.hotTo = Mat.MoltenBronze;
+        t[Mat.Bronze] = m;
+
+        m = Base("Земля", Mat.Dirt, new Color(0.55f, 0.40f, 0.27f), Solid, 20);
+        m.heatCap = 2.0f; m.conductivity = 0.8f; m.ambient = 0.0005f; m.emissive = 0.6f;
+        m.yield = 2f;
+        t[Mat.Dirt] = m;
+
+        m = Base("Дерево", Mat.Wood, new Color(0.46f, 0.31f, 0.17f), Solid, 20);
+        m.heatCap = 2.0f; m.conductivity = 0.3f; m.ambient = 0.001f; m.emissive = 0.5f;
+        m.yield = 10f;     // a tree cube gives a stack of logs; a placed wood cube gives 1 back
+        // wood ~8 GJ/m3, about twice the heat lava holds; burns at ~750 C, catches fire at ~300 C; ash: 1/4 of lava's
+        Burn(ref m, 300f, 750f, 14000f, 35f, 0.25f);
+        t[Mat.Wood] = m;
+
+        m = Base("Листва", Mat.Leaves, new Color(0.25f, 0.50f, 0.17f), Solid, 20);
+        m.heatCap = 1.5f; m.conductivity = 0.2f; m.ambient = 0.002f; m.emissive = 0.3f;
+        m.yield = 3f;
+        Burn(ref m, 250f, 600f, 1500f, 5f, 0.05f);
+        t[Mat.Leaves] = m;
+
+        m = Base("Песок", Mat.Sand, new Color(0.80f, 0.70f, 0.45f), Solid | Powder, 20);
+        m.heatCap = 1.8f; m.conductivity = 0.6f; m.ambient = 0.0005f; m.emissive = 0.6f; m.yield = 2f;
+        t[Mat.Sand] = m;
+
+        // ---- loose materials (powder cubes: fall and pile up). Real bulk values: a heap holds 30-45 % air,
+        // so it is lighter, stores less heat per volume and conducts far worse than the solid rock it came from.
+        // mass = bulk density relative to water (below 1: floats on liquids instead of sinking).
+        m = Base("Рыхлая земля", Mat.LooseDirt, new Color(0.50f, 0.36f, 0.23f), Solid | Powder, 20);
+        m.mass = 1.3f; m.heatCap = 1.3f; m.conductivity = 0.3f; m.ambient = 0.0005f; m.emissive = 0.6f;
+        t[Mat.LooseDirt] = m;
+
+        m = Base("Щебень", Mat.Gravel, new Color(0.47f, 0.45f, 0.42f), Solid | Powder, 20);
+        m.mass = 1.6f; m.heatCap = 1.5f; m.conductivity = 0.5f; m.ambient = 0.0005f; m.emissive = 0.6f;
+        t[Mat.Gravel] = m;
+
+        m = Base("Базальтовый щебень", Mat.BasaltGravel, new Color(0.25f, 0.23f, 0.23f), Solid | Powder, 20);
+        m.mass = 1.8f; m.heatCap = 1.6f; m.conductivity = 0.6f; m.ambient = 0.0005f; m.emissive = 1f;
+        m.hotT = 1150; m.hotTo = Mat.Lava;     // same rock as basalt: melts back into lava
+        t[Mat.BasaltGravel] = m;
+
+        m = Base("Брёвна", Mat.Logs, new Color(0.52f, 0.35f, 0.19f), Solid | Powder, 20);
+        m.mass = 0.5f;                         // pine ~0.5 t/m3: floats
+        m.heatCap = 0.6f; m.conductivity = 0.12f; m.ambient = 0.001f; m.emissive = 0.5f;
+        Burn(ref m, 280f, 750f, 8000f, 16f, 0.25f);    // a heap: half of it is air
+        t[Mat.Logs] = m;
+
+        m = Base("Ветки и листва", Mat.Litter, new Color(0.36f, 0.44f, 0.18f), Solid | Powder, 20);
+        m.mass = 0.15f; m.heatCap = 0.3f; m.conductivity = 0.06f; m.ambient = 0.002f; m.emissive = 0.3f;
+        Burn(ref m, 250f, 600f, 1200f, 4f, 0.05f);
+        t[Mat.Litter] = m;
+
+        m = Base("Медная руда", Mat.CopperOre, new Color(0.56f, 0.42f, 0.31f), Solid | Powder, 20);
+        m.mass = 2.4f; m.heatCap = 1.8f; m.conductivity = 1.0f; m.ambient = 0.0005f; m.emissive = 0.8f;
+        m.hotT = 950; m.hotTo = Mat.MoltenCopper;   // chalcopyrite melts ~950 C (no smelting chain yet: gives molten copper)
+        t[Mat.CopperOre] = m;
+
+        m = Base("Оловянная руда", Mat.TinOre, new Color(0.36f, 0.32f, 0.33f), Solid | Powder, 20);
+        m.mass = 3.8f; m.heatCap = 1.8f; m.conductivity = 1.2f; m.ambient = 0.0005f; m.emissive = 0.8f;
+        m.hotT = 1630; m.hotTo = Mat.MoltenTin;     // cassiterite melts at 1630 C (no smelting chain yet: gives molten tin)
+        t[Mat.TinOre] = m;
+
+        // coal: ~3x the heat of wood per volume, burns hotter (hot enough to melt copper ore), needs ~500 C to catch
+        // fire (more than the heat tool gives: it is lit with burning wood); ash: half of lava's
+        m = Base("Уголь", Mat.Coal, new Color(0.13f, 0.125f, 0.13f), Solid, 20);
+        m.heatCap = 2.6f; m.conductivity = 0.5f; m.ambient = 0.0005f; m.emissive = 0.9f;
+        m.yield = 5f;
+        Burn(ref m, 500f, 1050f, 40000f, 80f, 0.5f);
+        t[Mat.Coal] = m;
+
+        m = Base("Кусковой уголь", Mat.CoalLump, new Color(0.16f, 0.155f, 0.16f), Solid | Powder, 20);
+        m.mass = 0.9f;                         // a loose heap floats on liquids (and on lava, where it catches fire)
+        m.heatCap = 1.2f; m.conductivity = 0.4f; m.ambient = 0.0005f; m.emissive = 0.9f;
+        Burn(ref m, 500f, 1050f, 30000f, 50f, 0.5f);
+        t[Mat.CoalLump] = m;
+
+        // what each natural material crumbles into, clicks to break it, hit sound
+        Mine(Mat.Wood, 5, Mat.Logs, HitSound.Wood);
+        Mine(Mat.Leaves, 3, Mat.Litter, HitSound.Wood);
+        Mine(Mat.Dirt, 3, Mat.LooseDirt, HitSound.Dirt);
+        Mine(Mat.Stone, 6, Mat.Gravel, HitSound.Stone);
+        Mine(Mat.Basalt, 8, Mat.BasaltGravel, HitSound.Stone);
+        Mine(Mat.Copper, 10, Mat.CopperOre, HitSound.Stone);
+        Mine(Mat.Tin, 10, Mat.TinOre, HitSound.Stone);
+        Mine(Mat.Coal, 8, Mat.CoalLump, HitSound.Stone);
+        Sound[Mat.Sand] = HitSound.Dirt;
+        for (int i = Mat.LooseDirt; i <= Mat.TinOre; i++) Sound[i] = HitSound.Dirt;
+        Sound[Mat.CoalLump] = HitSound.Dirt;
+
+        // ---- liquids & gases (particles)
+        m = Base("Вода", Mat.Water, new Color(0.12f, 0.42f, 0.85f, 0.62f), Fluid, 20);
+        m.mass = 1f; m.viscosity = 1f; m.heatCap = 4.2f; m.conductivity = 5f;   // boosted: stands in for convective boiling
+        m.expansion = 0.0008f; m.ambient = 0.003f;
+        m.hotT = 100; m.hotTo = Mat.Steam; m.hotLatent = 540;  // real ratio: boiling takes ~5.4x the heat of warming 20->100
+        t[Mat.Water] = m;
+
+        m = Base("Пар", Mat.Steam, new Color(0.88f, 0.90f, 0.94f, 0.5f), Fluid | Gas, 100);
+        // behaves like a light, viscous, slightly cohesive liquid that "falls upwards": it pools under
+        // the boiler roof, leaves through the chimney as one stream and rises slowly as a plume
+        m.mass = 0.15f; m.restScale = 0.85f; m.stiffness = 0.5f; m.viscosity = 10f; m.cohesion = 0.4f;
+        m.gravity = -0.5f; m.drag = 0.6f; m.maxSpeed = 30f;
+        m.heatCap = 2.0f; m.conductivity = 0.05f; m.ambient = 0.002f;   // poor conductor: a hot plate barely superheats it
+        m.condenseK = 3f;       // but it condenses readily on a colder wall (film condensation is very efficient)
+        m.coldT = 100; m.coldTo = Mat.Water; m.coldLatent = 140;  // = heat that boiled it: 540*4.2 / GasExpansion / 2
+        m.coldKeep = 1f / 8f;   // ~8 steam particles condense into 1 water particle (GasExpansion)
+        m.windDrag = 0.5f;      // carried along by moving air (stronger slows the chimney jet too much)
+        t[Mat.Steam] = m;
+
+        m = Base("Лава", Mat.Lava, new Color(0.35f, 0.07f, 0.02f, 1f), Fluid, 1200);
+        m.mass = 2.6f; m.viscosity = 15f; m.heatCap = 14f; m.conductivity = 6f;   // stores a lot of heat: stays hot long
+        m.expansion = 0.0002f; m.ambient = 0.0005f; m.emissive = 1f;
+        m.coldT = 680; m.coldTo = Mat.Slag;
+        m.coldKeep = 0.1f;      // cooling lava leaves ~10x less slag than its volume
+        m.airContact = 0.1f;    // free air barely cools it: no quick crust, the pool stays hot
+        m.windDrag = 0.01f;
+        t[Mat.Lava] = m;
+
+        // cooled lava: heavy sand-like sediment, sinks below lava, carried along by flows
+        m = Base("Шлак", Mat.Slag, new Color(0.27f, 0.23f, 0.21f, 1f), Fluid | Granular, 300);
+        m.mass = 3.6f; m.viscosity = 6f; m.heatCap = 2.5f; m.conductivity = 3f; m.cohesion = 0f;
+        m.ambient = 0.002f; m.emissive = 1f;
+        m.hotT = 850; m.hotTo = Mat.Lava;   // re-melts in hot lava
+        t[Mat.Slag] = m;
+
+        m = Base("Масло", Mat.Oil, new Color(0.32f, 0.22f, 0.07f, 0.9f), Fluid, 20);
+        m.mass = 0.8f; m.viscosity = 6f; m.heatCap = 2.0f; m.conductivity = 0.15f; m.ambient = 0.002f;
+        t[Mat.Oil] = m;
+
+        m = Base("Медь (расплав)", Mat.MoltenCopper, new Color(0.85f, 0.45f, 0.25f, 1f), Fluid, 1450);
+        m.mass = 4.5f; m.viscosity = 2f; m.heatCap = 3.4f; m.conductivity = 20f; m.ambient = 0.004f; m.emissive = 1f;
+        m.coldT = 1055; m.coldTo = Mat.Copper;
+        t[Mat.MoltenCopper] = m;
+
+        m = Base("Олово (расплав)", Mat.MoltenTin, new Color(0.72f, 0.74f, 0.78f, 1f), Fluid, 700);
+        m.mass = 3.5f; m.viscosity = 1.5f; m.heatCap = 1.7f; m.conductivity = 10f; m.ambient = 0.004f; m.emissive = 1f;
+        m.coldT = 220; m.coldTo = Mat.Tin;
+        t[Mat.MoltenTin] = m;
+
+        m = Base("Бронза (расплав)", Mat.MoltenBronze, new Color(0.82f, 0.62f, 0.32f, 1f), Fluid, 1100);
+        m.mass = 4.0f; m.viscosity = 2.5f; m.heatCap = 3.2f; m.conductivity = 12f; m.ambient = 0.004f; m.emissive = 1f;
+        m.coldT = 920; m.coldTo = Mat.Bronze;
+        t[Mat.MoltenBronze] = m;
+
+        m = Base("Металл (расплав)", Mat.MoltenMetal, new Color(0.80f, 0.52f, 0.36f, 1f), Fluid, 1650);
+        m.mass = 7.0f; m.viscosity = 2.5f; m.heatCap = 3.5f; m.conductivity = 15f; m.ambient = 0.004f; m.emissive = 1f;
+        m.coldT = 1500; m.coldTo = Mat.Metal;
+        t[Mat.MoltenMetal] = m;
+
+        for (int i = 0; i < Mat.Count; i++) { solid[i] = (t[i].flags & Solid) != 0; powder[i] = (t[i].flags & Powder) != 0; }
+        return t;
+    }
+
+    /// Liquid + liquid reactions: (a touching b) -> a becomes product with given probability per substep.
+    public static Vector2[] BuildReactions()
+    {
+        var r = new Vector2[Mat.Count * Mat.Count];
+        void Rule(int a, int b, int product, float rate)
+        {
+            r[a * Mat.Count + b] = new Vector2(product, rate);
+            r[b * Mat.Count + a] = new Vector2(product, rate);
+        }
+        Rule(Mat.MoltenCopper, Mat.MoltenTin, Mat.MoltenBronze, 0.15f);   // alloy
+        return r;
+    }
+
+    static readonly bool[] solid = new bool[Mat.Count], powder = new bool[Mat.Count];
+    public static bool IsSolid(int id) => id > 0 && id < Mat.Count && solid[id];
+}

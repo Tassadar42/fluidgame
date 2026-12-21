@@ -1,0 +1,1595 @@
+// GPU simulation, hybrid: SPH particles (liquids, steam, grains) + a grid of cubes (2x2 units) holding
+// solids, powders, heat and the air (a compressible gas with buoyancy).
+// SPH core follows the approach of Sebastian Lague's Fluid-Sim (MIT), extended with
+// per-material mass (buoyancy), cohesion, gases, grains, heat, phase changes, reactions and wheels.
+//
+// Performance layout: every substep particles are counting-sorted by bucket (bucket = smoothing
+// radius) and compacted, so neighbour loops read contiguous memory and every per-particle kernel
+// runs only over live particles (indirect dispatch). Spawning appends at the end of the array.
+#pragma kernel ClearBuckets
+#pragma kernel ExternalForces
+#pragma kernel ScanBuckets
+#pragma kernel Scatter
+#pragma kernel FinalizeCount
+#pragma kernel CopyBack
+#pragma kernel CalcDensity
+#pragma kernel CalcForces
+#pragma kernel Integrate
+#pragma kernel UpdateArgs
+#pragma kernel HeatDeposit
+#pragma kernel HeatInit
+#pragma kernel HeatDiffuse
+#pragma kernel HeatFinish
+#pragma kernel HeatApply
+#pragma kernel MeltCells
+#pragma kernel BrushCells
+#pragma kernel BrushParticles
+#pragma kernel SpawnCells
+#pragma kernel StatsParticles
+#pragma kernel StatsCells
+#pragma kernel Probe
+#pragma kernel SkyRawK
+#pragma kernel SkyMaxK
+#pragma kernel ResetGrid
+#pragma kernel TileReset
+#pragma kernel TileBuild
+#pragma kernel TileArgsK
+#pragma kernel AirPressureK
+#pragma kernel AirVelocityK
+#pragma kernel AirAdvectK
+#pragma kernel AirCommitK
+#pragma kernel AirFinishK
+#pragma kernel ResetAir
+#pragma kernel PowderK
+#pragma kernel WheelHeatK
+#pragma kernel MineK
+#pragma kernel GrabK
+#pragma kernel DropK
+#pragma kernel ConvertListK
+#pragma kernel ConveyorK
+#pragma kernel BurnK
+
+#include "SimCommon.hlsl"
+
+#define THREADS 256
+#define SCAN_THREADS 1024
+#define INVALID 0xFFFFFFFFu
+#define TORQUE_SCALE 100.0
+#define FP_C 65536.0
+#define FP_T 1024.0
+#define FP_N 256.0                        // particle count (fixed point)
+#define FP_V 64.0                         // particle velocity sums (fixed point)
+#define HASH_BITS 8                       // bucket table = 256 x 256, wrapped over the world
+#define HASH_MASK 255
+#define TILE 16                           // heat and air are simulated only in active 16x16-cube tiles
+
+RWStructuredBuffer<Particle> Particles;
+RWStructuredBuffer<Particle> ParticlesB;
+RWStructuredBuffer<float> Latent;       // latent heat store per particle (degrees)
+RWStructuredBuffer<float> LatentB;
+RWStructuredBuffer<float2> Densities;
+RWStructuredBuffer<float2> VelOut;
+RWStructuredBuffer<uint> Pending;
+RWStructuredBuffer<uint> Rank;
+RWStructuredBuffer<uint> PBucket;
+RWStructuredBuffer<uint> Counters;      // [0] particles in array, [1] live count after sort
+RWBuffer<uint> DispatchArgs;            // indirect args for per-particle kernels
+StructuredBuffer<MatProps> Mats;
+StructuredBuffer<float2> Reactions;     // [a*MAT_COUNT+b] = (product for a, probability per substep)
+RWStructuredBuffer<uint> CellMat;
+RWStructuredBuffer<float> CellTemp;
+RWStructuredBuffer<uint> BucketCount;
+RWStructuredBuffer<uint> BucketStart;
+RWStructuredBuffer<int> HeatAccum;      // per cube, 8 channels (see HeatDeposit)
+RWStructuredBuffer<float4> HeatCell;    // C, k, T0
+RWStructuredBuffer<float> HeatTIn;
+RWStructuredBuffer<float> HeatTOut;
+RWStructuredBuffer<float> HeatDelta;
+StructuredBuffer<float> HeatDeltaR;     // read-only views for HeatApply (D3D11.0 allows 8 UAVs per kernel)
+StructuredBuffer<float4> HeatCellR;
+StructuredBuffer<Wheel> Wheels;
+RWStructuredBuffer<int> WheelTorque;
+RWStructuredBuffer<int> StatsBuf;       // [m] count, [MAT_COUNT+m] max temperature, [2*MAT_COUNT] active tiles
+RWStructuredBuffer<float> ProbeBuf;
+RWStructuredBuffer<int> SkyRaw;
+RWStructuredBuffer<int> SkyMax;
+RWStructuredBuffer<uint> TileMark;      // tile holds particles this frame
+RWStructuredBuffer<uint> TileKeep;      // tile is not at ambient (or was edited) -> keep simulating
+RWStructuredBuffer<uint> ActiveTiles;
+StructuredBuffer<uint> ActiveTilesR;    // read-only views (D3D11.0 allows 8 UAVs per kernel)
+StructuredBuffer<uint> CellMatR;
+StructuredBuffer<int> SkyMaxR;
+RWStructuredBuffer<uint> CellFlags;     // per cube: CELL_BUILT
+RWStructuredBuffer<uint> TileAct;       // per tile: simulated this frame
+RWStructuredBuffer<float> AirRho;       // air mass per cube (1 = ambient)
+RWStructuredBuffer<float> AirRhoB;
+RWStructuredBuffer<float> AirTB;
+RWStructuredBuffer<float> AirP;
+RWStructuredBuffer<float2> AirVel;      // cubes/s on the right (x) and top (y) face of each cube
+RWStructuredBuffer<float2> AirVelB;
+StructuredBuffer<float2> AirVelR;
+RWStructuredBuffer<float4> AirPart;     // particles in the cube: occupancy, mean velocity (units/s), count
+RWStructuredBuffer<float> WheelTemp;    // per wheel sector
+RWBuffer<uint> TileDispatch;            // indirect args for tile kernels
+RWStructuredBuffer<int> CollectBuf;     // per material: cells / particles picked up by the collect tool
+RWStructuredBuffer<int> OpBuf;          // player / drill tools: slots of MAT_COUNT counters read back by the CPU
+StructuredBuffer<uint> ConvList;        // cube index | new material << 24 (tree collapse)
+StructuredBuffer<uint> CellFlagsR;      // read-only view of CellFlags (particle kernels)
+StructuredBuffer<uint> ValveMask;       // per valve id: bit m set = material m passes
+
+uint Capacity;
+int BucketsW, BucketsH;
+int TilesW, TilesH;
+float GasDissipate;       // 1/s: gas in open sky disperses into invisible vapour
+float InvBucketSize;
+int WheelCount;
+uint FrameSeed;
+float DeltaTime;
+float FrameTime;
+float SimTime;
+float GravityY;
+float SmoothingRadius;
+float TargetDensity;
+float PressureMul;
+float NearPressureMul;
+float ViscosityMul;
+float K_SpikyPow2, K_SpikyPow3, K_DSpikyPow2, K_DSpikyPow3, K_Poly6;
+float MaxSpeed;
+float ParticleRadius;
+float ReactDist;
+float ParticleHeatScale;
+float PartPerCube;        // particles in one cube of liquid at rest density
+float ConductScale;
+float HeatDt;
+float HeatMix;
+float AirCap, AirCond, AirAmbient;
+float AirAmbientHigh;      // 1/s: extra loss for open air high above the skyline (plumes fade out)
+float AirRefresh;          // 1/s: exchange with the environment for air with solids above it (rooms, caves)
+float AirK;                // pressure stiffness (sound speed^2, cubes^2/s^2)
+float AirBuoy;             // buoyancy acceleration scale (cubes/s^2 per relative temperature excess)
+float AirDrag, AirVisc;    // 1/s damping, velocity diffusion (cubes^2/s)
+float AirPartDrag;         // 1/s at full occupancy: particles drag the air along
+float AirMaxV;             // cubes/s
+float AirDt;               // air substep
+float AirOcc;              // share of a fully occupied cube that particles take from the air
+float CondenseScale;
+float GasSweep;            // share of the braking impulse a gas particle swept by a blade gives the wheel
+float AirEddy;             // turbulent mixing of moving air: diffusivity = AirEddy * speed (cubes)
+float SleepT, SleepRho, SleepV;   // a tile sleeps when all of its air is this close to rest at ambient
+float WheelContact, SectorLink;
+int PowderPass;
+float PowderRate, PowderLiquidRate;
+float FluidAirScale;       // conductance factor between a liquid/gas cell and pure air
+float GasTurbulence, TurbScale;
+float GrainFriction;
+float GasExpansion;       // gas particles produced per boiled liquid particle
+
+float2 BrushPos;
+float BrushRadius;
+int BrushMat;
+float BrushTemp;
+int BrushMode;      // 0 paint solid, 1 erase, 2 heat, 3 build a shape (fills only empty cubes of the mask), 4 heat tool click
+float BrushHeat;
+float IgniteCap;    // heat tool: it heats nothing above this temperature
+int BrushMinX, BrushMinY, BrushW, BrushH;
+uint BuildN;                    // build tile side in cubes; mask bit (y * BuildN + x), y up
+uint BuildMaskLo, BuildMaskHi;  // 64-bit shape mask (tile up to 8x8)
+int BuildSpend;                 // 1: each placed cube is taken from the inventory (via CollectBuf, built slot)
+uint BuildFlags;                // CellFlags of built cubes (CELL_BUILT, conveyors add CELL_CONVEYOR / CELL_LEFT)
+uint BrushFlagsVal;             // CellFlags of painted cubes: CELL_BUILT, or 0 for natural (test scenes)
+int ToolMode;                   // MineK: 0 crumble natural ToolMat into ToolMat2, 1 deconstruct built, 2 drill out natural
+uint ToolMat, ToolMat2;
+int ToolUseMask;                // MineK: only cubes whose BuildMask bit is set
+int OpSlot;                     // OpBuf slot (MAT_COUNT counters) of this operation
+float ToolTemp;
+uint GrabCap;                   // grab: cubes the hand can still take this grab
+int DropCount;                  // drop: cubes to place
+uint ConvCount;
+int ConveyorPhase;              // which column parity moves this pass, -1: nothing moves (keeps tiles awake)
+float BeltSpeed;                // units/s: liquids resting on a belt are dragged towards it
+float2 ProbePos;
+
+static const int2 N4[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
+static const int2 N8[8] = { int2(0, 1), int2(1, 0), int2(-1, 0), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
+
+// ---------------------------------------------------------------- helpers
+float DensityK(float d) { float v = SmoothingRadius - d; return v * v * K_SpikyPow2; }
+float NearK(float d) { float v = SmoothingRadius - d; return v * v * v * K_SpikyPow3; }
+float DDensityK(float d) { float v = SmoothingRadius - d; return -v * K_DSpikyPow2; }
+float DNearK(float d) { float v = SmoothingRadius - d; return -v * v * K_DSpikyPow3; }
+float ViscK(float d) { float v = SmoothingRadius * SmoothingRadius - d * d; return v * v * v * K_Poly6; }
+
+float EffMass(MatProps m, float t) { return m.mass * clamp(1.0 - m.expansion * (t - AMBIENT_T), 0.5, 1.5); }
+
+float PressureOf(MatProps m, float mEff, float density)
+{
+    float pr = (density - TargetDensity * m.restScale) * PressureMul * m.stiffness * mEff;
+    if (pr < 0) pr *= m.cohesion;
+    return pr;
+}
+
+bool IsSolid(int2 c)
+{
+    if (!InGrid(c)) return true;
+    return CellMat[CellIndex(c)] != 0;
+}
+
+int2 CellOf(float2 p) { return clamp(int2(floor(p)), int2(0, 0), int2(GridW - 1, GridH - 1)); }
+
+// ---------------------------------------------------------------- valves
+// A valve is a body of built cubes flagged CELL_VALVE. What enters a valve cube from its input side, moving along
+// the valve's direction, and is let through by its filter (ValveMask) comes out right away in the first cube
+// beyond the body, if that cube is free: a short teleport through the wall. Everything else meets a solid wall
+// (heat is conducted by the body's material like any other cube; air does not pass).
+bool ValvePasses(uint f, uint mat) { return ((ValveMask[(f >> VALVE_ID_SHIFT) & 255u] >> mat) & 1u) != 0u; }
+
+// First cube past the valve body when entering valve cube q along d, (-1, -1) outside the world.
+// (particle kernels read the flags through the SRV, grid kernels through the UAV: never both in one kernel)
+#define VALVE_EXIT(NAME, FLAGS) \
+int2 NAME(int2 q, int2 d) \
+{ \
+    for (int k = 0; k < 4; k++) \
+    { \
+        q += d; \
+        if (!InCubes(q)) return int2(-1, -1); \
+        uint j = (uint)CubeIndex(q); \
+        if (CellMat[j] == 0 || (FLAGS[j] & CELL_VALVE) == 0u) return q; \
+    } \
+    return int2(-1, -1); \
+}
+VALVE_EXIT(ValveExit, CellFlagsR)
+VALVE_EXIT(ValveExitW, CellFlags)
+int2 BucketOf(float2 p) { return clamp(int2(floor(p * InvBucketSize)), int2(0, 0), int2(BucketsW - 1, BucketsH - 1)); }
+// The world has far more buckets than the table: coordinates wrap, so 3x3 neighbours are always distinct
+// and buckets 512 cells apart share a slot (the distance test filters those out).
+uint BucketIndex(int2 b) { return ((uint)(b.y & HASH_MASK) << HASH_BITS) | (uint)(b.x & HASH_MASK); }
+bool Live(uint id) { return id < Counters[0]; }
+
+void Kill(uint id, Particle p)
+{
+    p.mat = 0;          // compacted away at the next sort
+    Particles[id] = p;
+}
+
+void SpawnAt(float2 pos, uint mat, float temp)
+{
+    uint idx;
+    InterlockedAdd(Counters[0], 1u, idx);
+    if (idx >= Capacity) return;
+    pos = clamp(pos, float2(0.01, 0.01), float2(GridW, GridH) - 0.01);
+    Particle p;
+    p.pos = pos; p.pred = pos; p.vel = float2(0, 2); p.temp = temp;
+    p.mat = IsSolid(int2(floor(pos))) ? 0u : mat;   // slot is taken anyway; a dead one is compacted away
+    Particles[idx] = p;
+    Latent[idx] = 0;
+}
+
+void CollideWheel(int w, inout float2 pos, inout float2 v, float mass, bool gas)
+{
+    Wheel wh = Wheels[w];
+    float2 rel = pos - wh.center;
+    float reach = wh.radius + 1.0;
+    float r2 = dot(rel, rel);
+    if (r2 > reach * reach) return;
+    float r = sqrt(r2);
+    float rp = ParticleRadius;
+    float2 v0 = v;
+    bool hit = false;
+    if (r < wh.hub + rp)
+    {
+        float2 n = r > 1e-4 ? rel / r : float2(0, 1);
+        pos = wh.center + n * (wh.hub + rp);
+        float2 vs = wh.omega * float2(-n.y, n.x) * (wh.hub + rp);
+        float vn = dot(v - vs, n);
+        if (vn < 0) v -= n * vn;
+        hit = true;
+    }
+    else
+    {
+        float stepA = 6.2831853 / max(wh.bladeCount, 1.0);
+        float k = round((atan2(rel.y, rel.x) - wh.angle) / stepA);
+        float ba = wh.angle + k * stepA;
+        float2 a = float2(cos(ba), sin(ba));
+        float2 n = float2(-a.y, a.x);
+        float u = dot(rel, a);
+        float wd = dot(rel, n);
+        float lim = wh.halfThick + rp;
+        if (u > 0 && u < wh.radius && abs(wd) < lim)
+        {
+            float s = wd >= 0 ? 1.0 : -1.0;
+            pos += n * (s * lim - wd);
+            float2 rr = pos - wh.center;
+            float2 vs = wh.omega * float2(-rr.y, rr.x);
+            float vn = dot(v - vs, n) * s;
+            if (vn < 0) v -= n * (s * vn);
+            hit = true;
+        }
+    }
+    if (hit)
+    {
+        float2 J = (v - v0) * mass;
+        float2 rr = pos - wh.center;
+        float tq = -(rr.x * J.y - rr.y * J.x);
+        // a light gas swept by a moving blade flows around it rather than riding on it as a slab
+        // (our particles cannot slip around a thin blade within one substep): it brakes the wheel less
+        if (gas && tq * wh.omega < 0) tq *= GasSweep;
+        InterlockedAdd(WheelTorque[w], (int)(tq * TORQUE_SCALE));
+    }
+}
+
+// ---------------------------------------------------------------- sort / compaction
+[numthreads(THREADS, 1, 1)]
+void ClearBuckets(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x < (1u << (2 * HASH_BITS))) BucketCount[tid.x] = 0;
+}
+
+// external forces + predicted position + bucket counting (fused)
+[numthreads(THREADS, 1, 1)]
+void ExternalForces(uint3 tid : SV_DispatchThreadID)
+{
+    uint id = tid.x;
+    if (!Live(id)) return;
+    Particle p = Particles[id];
+    if (p.mat == 0) { Rank[id] = INVALID; return; }
+    MatProps m = Mats[p.mat];
+    p.vel.y += GravityY * m.gravity * DeltaTime;
+    if (m.flags & FLAG_GAS) p.vel += CurlNoise(p.pos * TurbScale, SimTime) * GasTurbulence * DeltaTime;
+    if (m.windDrag > 0)
+    {
+        // moving air carries the particle (air velocity at the cube centre, cubes/s -> units/s)
+        int2 q = clamp(int2(floor(p.pos * 0.5)), int2(0, 0), int2(CubesW - 1, CubesH - 1));
+        uint ci = (uint)CubeIndex(q);
+        float2 a = AirVelR[ci];
+        float2 va = float2(a.x + (q.x > 0 ? AirVelR[ci - 1].x : 0.0), a.y + (q.y > 0 ? AirVelR[ci - (uint)CubesW].y : 0.0));
+        p.vel += (va - p.vel) * saturate(m.windDrag * DeltaTime);
+    }
+    p.vel *= exp(-m.drag * DeltaTime);
+    p.pred = clamp(p.pos + p.vel * (1.0 / 120.0), float2(0.001, 0.001), float2(GridW, GridH) - 0.001);
+    Particles[id] = p;
+    uint b = BucketIndex(BucketOf(p.pred));
+    uint r;
+    InterlockedAdd(BucketCount[b], 1u, r);
+    Rank[id] = r;
+    PBucket[id] = b;
+}
+
+groupshared uint gsum[SCAN_THREADS];
+
+[numthreads(SCAN_THREADS, 1, 1)]
+void ScanBuckets(uint3 gtid : SV_GroupThreadID)
+{
+    uint t = gtid.x;
+    uint n = 1u << (2 * HASH_BITS);
+    uint per = (n + SCAN_THREADS - 1) / SCAN_THREADS;
+    uint begin = t * per;
+    uint end = min(begin + per, n);
+    uint s = 0;
+    for (uint i = begin; i < end; i++) s += BucketCount[i];
+    gsum[t] = s;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint off = 1; off < SCAN_THREADS; off <<= 1)
+    {
+        uint v = (t >= off) ? gsum[t - off] : 0;
+        GroupMemoryBarrierWithGroupSync();
+        gsum[t] += v;
+        GroupMemoryBarrierWithGroupSync();
+    }
+    uint run = (t > 0) ? gsum[t - 1] : 0;
+    for (uint j = begin; j < end; j++) { BucketStart[j] = run; run += BucketCount[j]; }
+    if (t == SCAN_THREADS - 1) Counters[1] = gsum[t];
+}
+
+[numthreads(THREADS, 1, 1)]
+void Scatter(uint3 tid : SV_DispatchThreadID)
+{
+    uint id = tid.x;
+    if (!Live(id)) return;
+    uint r = Rank[id];
+    if (r == INVALID) return;
+    uint dst = BucketStart[PBucket[id]] + r;
+    ParticlesB[dst] = Particles[id];
+    LatentB[dst] = Latent[id];
+}
+
+[numthreads(1, 1, 1)]
+void FinalizeCount(uint3 tid : SV_DispatchThreadID)
+{
+    uint n = min(Counters[1], Capacity);
+    Counters[0] = n;
+    DispatchArgs[0] = (n + THREADS - 1) / THREADS;
+    DispatchArgs[1] = 1;
+    DispatchArgs[2] = 1;
+}
+
+[numthreads(1, 1, 1)]
+void UpdateArgs(uint3 tid : SV_DispatchThreadID)
+{
+    uint n = min(Counters[0], Capacity);
+    Counters[0] = n;
+    DispatchArgs[0] = (n + THREADS - 1) / THREADS;
+    DispatchArgs[1] = 1;
+    DispatchArgs[2] = 1;
+}
+
+[numthreads(THREADS, 1, 1)]
+void CopyBack(uint3 tid : SV_DispatchThreadID)
+{
+    uint id = tid.x;
+    if (!Live(id)) return;
+    Particles[id] = ParticlesB[id];
+    Latent[id] = LatentB[id];
+}
+
+// ---------------------------------------------------------------- SPH
+[numthreads(THREADS, 1, 1)]
+void CalcDensity(uint3 tid : SV_DispatchThreadID)
+{
+    uint id = tid.x;
+    if (!Live(id)) return;
+    Particle p = Particles[id];
+    float h2 = SmoothingRadius * SmoothingRadius;
+    float dens = 0, nearD = 0;
+    uint pend = 0;
+    int2 bc = BucketOf(p.pred);
+    for (int oy = -1; oy <= 1; oy++)
+    for (int ox = -1; ox <= 1; ox++)
+    {
+        int2 nb = bc + int2(ox, oy);
+        if (nb.x < 0 || nb.y < 0 || nb.x >= BucketsW || nb.y >= BucketsH) continue;
+        uint b = BucketIndex(nb);
+        uint start = BucketStart[b];
+        uint end = start + BucketCount[b];
+        for (uint j = start; j < end; j++)
+        {
+            Particle q = Particles[j];
+            float2 off = q.pred - p.pred;
+            float d2 = dot(off, off);
+            if (d2 >= h2) continue;
+            float d = sqrt(d2);
+            dens += DensityK(d);
+            nearD += NearK(d);
+            if (pend == 0 && j != id)
+            {
+                float2 rx = Reactions[p.mat * MAT_COUNT + q.mat];
+                if (rx.x > 0.5 && d < ReactDist && Rand01(id * 7919u + j * 104729u + FrameSeed) < rx.y)
+                    pend = (uint)(rx.x + 0.5);
+            }
+        }
+    }
+    Densities[id] = float2(dens, nearD);
+    Pending[id] = pend;
+}
+
+[numthreads(THREADS, 1, 1)]
+void CalcForces(uint3 tid : SV_DispatchThreadID)
+{
+    uint id = tid.x;
+    if (!Live(id)) return;
+    Particle p = Particles[id];
+    MatProps mi = Mats[p.mat];
+    float mI = EffMass(mi, p.temp);
+    float2 dI = Densities[id];
+    float pI = PressureOf(mi, mI, dI.x);
+    float npI = NearPressureMul * mi.stiffness * dI.y * mI;
+    float viscI = max(mi.viscosity, 1e-3);
+    float h2 = SmoothingRadius * SmoothingRadius;
+    float2 force = 0;
+    float2 vSum = 0;
+    float wSum = 0;
+    float2 gvSum = 0;                       // granular neighbours only (grain-to-grain friction)
+    float gwSum = 0;
+    float dG = DensityK(0);                 // density of grains around this particle (incl. self)
+    float wAll = 0, wLiquid = 0;            // to tell a bubble inside liquid from gas in open air
+    float mLiqSum = 0;
+    int2 bc = BucketOf(p.pred);
+    for (int oy = -1; oy <= 1; oy++)
+    for (int ox = -1; ox <= 1; ox++)
+    {
+        int2 nb = bc + int2(ox, oy);
+        if (nb.x < 0 || nb.y < 0 || nb.x >= BucketsW || nb.y >= BucketsH) continue;
+        uint b = BucketIndex(nb);
+        uint start = BucketStart[b];
+        uint end = start + BucketCount[b];
+        for (uint j = start; j < end; j++)
+        {
+            if (j == id) continue;
+            Particle q = Particles[j];
+            float2 off = q.pred - p.pred;
+            float d2 = dot(off, off);
+            if (d2 >= h2) continue;
+            float d = sqrt(d2);
+            float2 dir;
+            if (d > 1e-5) dir = off / d;
+            else { float a = Rand01(id * 31u + j) * 6.2831853; dir = float2(cos(a), sin(a)); }
+            MatProps mj = Mats[q.mat];
+            float mJ = EffMass(mj, q.temp);
+            float2 dJ = Densities[j];
+            float pJ = PressureOf(mj, mJ, dJ.x);
+            float npJ = NearPressureMul * mj.stiffness * dJ.y * mJ;
+            float pPair = (pI + pJ) * 0.5;
+            if (q.mat != p.mat) pPair = max(pPair, 0.0);   // cohesion only within one material
+            force += dir * DDensityK(d) * (pPair / dJ.x);
+            force += dir * DNearK(d) * ((npI + npJ) * 0.5 / dJ.y);
+            float w = ViscK(d);
+            wAll += w;
+            if (!(mj.flags & FLAG_GAS)) { wLiquid += w; mLiqSum += w * mJ; }
+            if (mj.flags & FLAG_GRANULAR) { gvSum += q.vel * w; gwSum += w; dG += DensityK(d); }
+            w *= min(mj.viscosity, viscI) / viscI;   // a pair rubs with the lower of the two viscosities
+            vSum += q.vel * w;
+            wSum += w;
+        }
+    }
+    float2 v = p.vel + force / (dI.x * mI) * DeltaTime;
+    if ((mi.flags & FLAG_GAS) && wLiquid > 0)
+    {
+        // explicit Archimedes lift for bubbles: SPH alone gives none next to a floor (no fluid below)
+        float lift = clamp(mLiqSum / wLiquid / mI - 1.0, 0.0, 4.0) * (wLiquid / wAll);
+        v.y -= GravityY * lift * DeltaTime;
+    }
+    if (wSum > 0)
+    {
+        float visc = viscI;
+        if ((mi.flags & FLAG_GAS) && wAll > 0) visc *= saturate(1.0 - 2.0 * wLiquid / wAll);   // bubbles in liquid move freely
+        float blend = saturate(visc * ViscosityMul * wSum * DeltaTime);
+        v = lerp(v, vSum / wSum, blend);
+    }
+    if ((mi.flags & FLAG_GRANULAR) && gwSum > 0)
+    {
+        // packed grains lock to each other (friction, piles); grains suspended in liquid sink freely
+        float rho0 = TargetDensity * mi.restScale;
+        float load = saturate((dG - 0.85 * rho0) / (0.3 * rho0));
+        float blend = saturate(mi.viscosity * GrainFriction * load * ViscosityMul * gwSum * DeltaTime);
+        v = lerp(v, gvSum / gwSum, blend);
+    }
+    VelOut[id] = v;
+}
+
+[numthreads(THREADS, 1, 1)]
+void Integrate(uint3 tid : SV_DispatchThreadID)
+{
+    uint id = tid.x;
+    if (!Live(id)) return;
+    Particle p = Particles[id];
+    if (p.mat == 0) return;
+    MatProps m = Mats[p.mat];
+    float2 v = VelOut[id];
+    float maxV = m.maxSpeed > 0 ? min(m.maxSpeed, MaxSpeed) : MaxSpeed;
+    float sp = length(v);
+    if (sp > maxV) v *= maxV / sp;
+    float2 pos = p.pos;
+    float mEff = EffMass(m, p.temp);
+    bool isGas = (m.flags & FLAG_GAS) != 0;
+    for (int w = 0; w < WheelCount; w++) CollideWheel(w, pos, v, mEff, isGas);
+
+    float2 np = pos + v * DeltaTime;
+    bool gas = (m.flags & FLAG_GAS) != 0;
+    bool grain = (m.flags & FLAG_GRANULAR) != 0;
+    if (gas && (np.x < 0 || np.y < 0 || np.x >= GridW || np.y >= GridH)) { Kill(id, p); return; }   // leaves the world
+    float rest = (gas || grain) ? 0.0 : -0.2;
+    // entering a valve along its direction: come out on the other side of its body
+    bool through = false;
+    {
+        int2 qa = int2(floor(pos * 0.5)), qb = int2(floor(np * 0.5));
+        if (any(qa != qb) && InCubes(qb))
+        {
+            uint bi = (uint)CubeIndex(qb);
+            uint vf = CellFlagsR[bi];
+            if (CellMat[bi] != 0 && (vf & CELL_VALVE) != 0u)
+            {
+                int2 d = ValveDir(vf);
+                if (dot(qb - qa, d) > 0 && ValvePasses(vf, p.mat))
+                {
+                    int2 qe = ValveExit(qb, d);
+                    if (qe.x >= 0 && CellMat[CubeIndex(qe)] == 0)
+                    {
+                        np += float2(qe - qb) * 2.0;          // same place inside the cube, beyond the body
+                        float vd = dot(v, float2(d));
+                        if (vd < 2.0) v += float2(d) * (2.0 - vd);   // leaves the valve moving away from it
+                        through = true;
+                    }
+                }
+            }
+        }
+    }
+    if (!through && IsSolid(int2(floor(np.x), floor(pos.y))))
+    {
+        np.x = pos.x; v.x *= rest;
+        if (!gas && !grain) v.y *= 0.98;            // grains slide freely down walls
+    }
+    if (!through && IsSolid(int2(floor(np.x), floor(np.y))))
+    {
+        bool landing = v.y < 0;
+        np.y = pos.y; v.y *= rest;
+        v.x *= (grain && landing) ? 0.85 : 0.98;    // grains resting on a floor resist sliding
+    }
+    pos = np;
+
+    int2 c = int2(floor(pos));
+    if (IsSolid(c))
+    {
+        uint cm = InGrid(c) ? CellMat[CellIndex(c)] : 0;
+        if (cm != 0 && (int)cm == m.coldTo) { Kill(id, p); return; }   // absorbed into own solid
+        bool found = false;
+        uint r0 = Hash(id + FrameSeed) & 7u;
+        for (uint k = 0; k < 8; k++)
+        {
+            int2 nc = c + N8[(r0 + k) & 7u] * 2;   // one cube away
+            if (!IsSolid(nc))
+            {
+                pos = float2(nc) + 0.5 + (float2(Rand01(id + k), Rand01(id * 3u + k)) - 0.5) * 0.6;
+                v = 0;
+                found = true;
+                break;
+            }
+        }
+        if (!found) { Kill(id, p); return; }
+    }
+
+    // a conveyor belt under the particle drags it along (friction of the moving belt)
+    int2 bc = int2(floor(pos.x), floor(pos.y - 0.75));
+    if (InGrid(bc))
+    {
+        uint bf = CellFlagsR[CellIndex(bc)];
+        if ((bf & CELL_CONVEYOR) != 0 && IsSolid(bc)) v.x += (((bf & CELL_LEFT) ? -BeltSpeed : BeltSpeed) - v.x) * 0.25;
+    }
+
+    uint pend = Pending[id];
+    if (pend != 0) p.mat = pend;
+    p.pos = pos;
+    p.vel = v;
+    Particles[id] = p;
+}
+
+// ---------------------------------------------------------------- cube grid helpers
+static const int2 O4[4] = { int2(0, 0), int2(1, 0), int2(0, 1), int2(1, 1) };
+
+int2 CubeOf(float2 p) { return clamp(int2(floor(p * 0.5)), int2(0, 0), int2(CubesW - 1, CubesH - 1)); }
+int2 TileCube(uint3 gid, uint3 gtid) { uint t = ActiveTilesR[gid.x]; return int2(t % (uint)TilesW, t / (uint)TilesW) * TILE + int2(gtid.xy); }
+uint TileOfCube(int2 q) { return (uint)((q.y / TILE) * TilesW + q.x / TILE); }
+bool CubeSolid(int2 q) { return !InCubes(q) || CellMat[CubeIndex(q)] != 0; }
+bool PureAir(float4 hc) { return hc.w > 5.0; }      // HeatCell.w: 9 = air only, else particles' air contact
+
+uint PartsForCube(uint seed) { return (uint)PartPerCube + (Rand01(seed) < frac(PartPerCube) ? 1u : 0u); }
+
+// n particles spread over a 3x3 lattice inside the cube (2x2 units), with jitter
+void SpawnInCube(int2 q, uint k, uint n, uint mat, float temp, uint seed)
+{
+    uint idx;
+    InterlockedAdd(Counters[0], 1u, idx);
+    if (idx >= Capacity) return;
+    float2 jit = float2(Rand01(seed * 3u + FrameSeed), Rand01(seed * 5u + 17u + FrameSeed)) - 0.5;
+    float2 lat = float2(k % 3u, (k / 3u) % 3u);
+    float2 pos = float2(q) * 2.0 + (lat + 0.5 + jit * 0.6) * (2.0 / 3.0);
+    Particle p;
+    p.pos = pos; p.pred = pos; p.vel = 0; p.temp = temp; p.mat = mat;
+    Particles[idx] = p;
+    Latent[idx] = 0;
+}
+
+// ---------------------------------------------------------------- heat
+// Bilinear footprint of a particle over the 4 nearest non-solid cubes (weights sum to 1).
+void HeatFootprint(float2 pos, out int2 c0, out float4 w)
+{
+    float2 q = pos * 0.5 - 0.5;
+    c0 = int2(floor(q));
+    float2 f = q - float2(c0);
+    w = float4((1 - f.x) * (1 - f.y), f.x * (1 - f.y), (1 - f.x) * f.y, f.x * f.y);
+    float s = 0;
+    for (int k = 0; k < 4; k++) { if (CubeSolid(c0 + O4[k])) w[k] = 0; s += w[k]; }
+    w /= max(s, 1e-5);
+}
+
+// HeatAccum per cube (fixed point): 0 C, 1 C*T, 2 C*k, 3 C*airContact, 4 particle count,
+// 5/6 sum of particle velocity, 7 energy queued by condensation / wheels (added at HeatInit)
+[numthreads(THREADS, 1, 1)]
+void HeatDeposit(uint3 tid : SV_DispatchThreadID)
+{
+    uint id = tid.x;
+    if (!Live(id)) return;
+    Particle p = Particles[id];
+    if (p.mat == 0) return;
+    MatProps m = Mats[p.mat];
+    int2 q = CubeOf(p.pos);
+    TileMark[TileOfCube(q)] = 1;
+    float cap = m.heatCap * ParticleHeatScale;
+    int2 c0; float4 w;
+    HeatFootprint(p.pos, c0, w);
+    for (int k = 0; k < 4; k++)
+    {
+        if (w[k] <= 0) continue;
+        uint i = (uint)CubeIndex(c0 + O4[k]);
+        float cw = cap * w[k];
+        InterlockedAdd(HeatAccum[i * 8], (int)(cw * FP_C + 0.5));
+        InterlockedAdd(HeatAccum[i * 8 + 1], (int)round(cw * p.temp * FP_T));
+        InterlockedAdd(HeatAccum[i * 8 + 2], (int)(cw * m.conductivity * FP_C + 0.5));
+        InterlockedAdd(HeatAccum[i * 8 + 3], (int)(cw * m.airContact * FP_C + 0.5));
+    }
+    uint ic = (uint)CubeIndex(q);
+    InterlockedAdd(HeatAccum[ic * 8 + 4], (int)FP_N);
+    InterlockedAdd(HeatAccum[ic * 8 + 5], (int)round(clamp(p.vel.x, -500.0, 500.0) * FP_V));
+    InterlockedAdd(HeatAccum[ic * 8 + 6], (int)round(clamp(p.vel.y, -500.0, 500.0) * FP_V));
+}
+
+[numthreads(TILE, TILE, 1)]
+void HeatInit(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
+    uint i = (uint)CubeIndex(TileCube(gid, gtid));
+    uint m = CellMat[i];
+    float queued = HeatAccum[i * 8 + 7] / FP_C;
+    float4 hc;
+    float T;
+    if (m != 0)
+    {
+        MatProps mp = Mats[m];
+        T = CellTemp[i] + queued / mp.heatCap;
+        hc = float4(mp.heatCap, mp.conductivity, T, 0);
+        AirPart[i] = 0;
+    }
+    else
+    {
+        // empty cube = air (its temperature in CellTemp, its mass in AirRho) + any particles inside it
+        float ca = AirCap * max(AirRho[i], 0.05);
+        float Cp = HeatAccum[i * 8] / FP_C;
+        float C = Cp + ca;
+        T = (HeatAccum[i * 8 + 1] / FP_T + ca * CellTemp[i] + queued) / C;
+        float air = Cp > 0 ? (HeatAccum[i * 8 + 3] / FP_C) / Cp : 9.0;
+        hc = float4(C, (HeatAccum[i * 8 + 2] / FP_C + ca * AirCond) / C, T, air);
+        float n = HeatAccum[i * 8 + 4] / FP_N;
+        float2 v = n > 0 ? float2(HeatAccum[i * 8 + 5], HeatAccum[i * 8 + 6]) / FP_V / n : 0;
+        AirPart[i] = float4(saturate(n / PartPerCube), v, n);
+    }
+    [unroll] for (int k = 0; k < 8; k++) HeatAccum[i * 8 + k] = 0;   // consumed: every tile that received deposits is active
+    HeatCell[i] = hc;
+    HeatTIn[i] = T;
+}
+
+[numthreads(TILE, TILE, 1)]
+void HeatDiffuse(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
+    int2 q = TileCube(gid, gtid);
+    uint i = (uint)CubeIndex(q);
+    float4 hc = HeatCell[i];
+    float T = HeatTIn[i];
+    float dQ = 0;
+    uint m = CellMat[i];
+    bool airI = m == 0 && PureAir(hc);
+    for (int k = 0; k < 4; k++)
+    {
+        int2 nq = q + N4[k];
+        if (!InCubes(nq)) continue;
+        uint j = (uint)CubeIndex(nq);
+        float4 hj = HeatCell[j];
+        float Tj = HeatTIn[j];
+        uint mj = CellMat[j];
+        bool airJ = mj == 0 && PureAir(hj);
+        float G = 2.0 * hc.y * hj.y / (hc.y + hj.y + 1e-6) * ConductScale * HeatDt;
+        // liquid/gas against air: a free surface exchanges heat with air weakly (no forced flow),
+        // while the same fluid against a solid wall (boiling) exchanges strongly
+        if (airI && mj == 0 && !airJ) G *= FluidAirScale * hj.w;
+        else if (airJ && m == 0 && !airI) G *= FluidAirScale * hc.w;
+        if (airI && airJ)
+        {
+            // eddies in moving air mix it: a rising plume entrains and dilutes into its surroundings
+            float uf = k == 0 ? AirVelR[i].x : k == 1 ? AirVelR[j].x : k == 2 ? AirVelR[i].y : AirVelR[j].y;
+            float sp = abs(uf) + 0.25 * (abs(AirVelR[i].x) + abs(AirVelR[i].y) + abs(AirVelR[j].x) + abs(AirVelR[j].y));
+            G += min(hc.x, hj.x) * AirEddy * sp * HeatDt;
+        }
+        float Cred = hc.x * hj.x / (hc.x + hj.x);
+        dQ += min(G, 0.24 * Cred) * (Tj - T);
+    }
+    float Tn = T + dQ / hc.x;
+    if (m != 0) Tn += (AMBIENT_T - Tn) * saturate(Mats[m].ambient * HeatDt);
+    else if (airI)
+    {
+        // radiation / mixing with the environment: weak near the ground (moving air carries heat
+        // itself now), strong high above the skyline so warm plumes fade out; none under a roof
+        float h = (float)(q.y * 2 + 1 - SkyRaw[q.x * 2]);
+        float r = h > 0 ? AirAmbient + AirAmbientHigh * saturate((h - 60.0) / 200.0) : AirRefresh;
+        Tn += (AMBIENT_T - Tn) * saturate(r * HeatDt);
+    }
+    HeatTOut[i] = Tn;
+}
+
+[numthreads(TILE, TILE, 1)]
+void HeatFinish(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
+    uint i = (uint)CubeIndex(TileCube(gid, gtid));
+    float T = HeatTIn[i];
+    CellTemp[i] = T;      // solids: their temperature; empty cubes: air (and particles) temperature
+    HeatDelta[i] = T - HeatCell[i].z;
+}
+
+// ---------------------------------------------------------------- air (gas on the cube grid)
+// Compressible air with buoyancy: pressure from mass, temperature and the volume particles leave free;
+// velocities live on cube faces (x = right face, y = top face). Warm air is lighter and rises, cold air
+// sinks, a heated sealed tank keeps a warm pocket and builds pressure, particles displace air and drag it.
+[numthreads(TILE, TILE, 1)]
+void AirPressureK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
+    uint i = (uint)CubeIndex(TileCube(gid, gtid));
+    float p = 0;
+    if (CellMatR[i] == 0)
+    {
+        float vol = max(1.0 - AirPart[i].x * AirOcc, 0.15);
+        float th = (CellTemp[i] + 273.15) / 293.15;
+        p = AirK * (min(AirRho[i] * th / vol, 4.0) - 1.0);
+    }
+    AirP[i] = p;
+}
+
+// new velocity of one face of cube q: a = 0 right face, 1 top face
+float FaceVel(int2 q, uint i, int a)
+{
+    int2 d = a == 0 ? int2(1, 0) : int2(0, 1);
+    int2 qn = q + d;
+    if (!InCubes(qn)) return 0;
+    uint j = (uint)CubeIndex(qn);
+    if (CellMatR[j] != 0 || TileAct[TileOfCube(qn)] == 0) return 0;   // wall, or sleeping air
+    float u0 = a == 0 ? AirVel[i].x : AirVel[i].y;
+    float u = u0;
+    float rhoF = max(0.5 * (AirRho[i] + AirRho[j]), 0.2);
+    float acc = -(AirP[j] - AirP[i]) / rhoF;
+    if (a == 1)
+    {
+        float Tf = 0.5 * (CellTemp[i] + CellTemp[j]);
+        acc += AirBuoy * (Tf - AMBIENT_T) / (Tf + 273.15);
+    }
+    u += acc * AirDt;
+    float4 pa = AirPart[i], pb = AirPart[j];
+    float occ = 0.5 * (pa.x + pb.x);
+    if (occ > 0.01)
+    {
+        float va = a == 0 ? pa.y : pa.z, vb = a == 0 ? pb.y : pb.z;
+        float vp = (pa.x * va + pb.x * vb) / (pa.x + pb.x) * 0.5;   // units/s -> cubes/s
+        u += (vp - u) * saturate(occ * AirPartDrag * AirDt);
+    }
+    float lap = 0;
+    for (int k = 0; k < 4; k++)
+    {
+        int2 qk = q + N4[k];
+        float uk = u0;
+        if (InCubes(qk)) { float2 vk = AirVel[CubeIndex(qk)]; uk = a == 0 ? vk.x : vk.y; }
+        lap += uk - u0;
+    }
+    u += AirVisc * AirDt * lap;
+    u *= exp(-AirDrag * AirDt);
+    return clamp(u, -AirMaxV, AirMaxV);
+}
+
+[numthreads(TILE, TILE, 1)]
+void AirVelocityK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
+    int2 q = TileCube(gid, gtid);
+    uint i = (uint)CubeIndex(q);
+    float2 un = 0;
+    if (CellMatR[i] == 0) un = float2(FaceVel(q, i, 0), FaceVel(q, i, 1));
+    AirVelB[i] = un;
+}
+
+// donor-cell transport of air mass and heat (energy = mass * T is conserved)
+[numthreads(TILE, TILE, 1)]
+void AirAdvectK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
+    int2 q = TileCube(gid, gtid);
+    uint i = (uint)CubeIndex(q);
+    if (CellMatR[i] != 0) return;
+    float r = AirRho[i], T = CellTemp[i];
+    float2 u = AirVelB[i];
+    float mOut = 0, eOut = 0;
+    [unroll] for (int a = 0; a < 2; a++)
+    {
+        int2 d = a == 0 ? int2(1, 0) : int2(0, 1);
+        int2 qo = q + d;                       // face owned by this cube
+        if (u[a] != 0 && InCubes(qo))
+        {
+            uint j = (uint)CubeIndex(qo);
+            float f = u[a] * AirDt * (u[a] > 0 ? r : AirRho[j]);
+            mOut += f; eOut += f * (u[a] > 0 ? T : CellTemp[j]);
+        }
+        int2 qi = q - d;                       // face owned by the neighbour
+        if (InCubes(qi))
+        {
+            uint j = (uint)CubeIndex(qi);
+            float ui = AirVelB[j][a];
+            if (ui != 0)
+            {
+                float f = ui * AirDt * (ui > 0 ? AirRho[j] : r);
+                mOut -= f; eOut -= f * (ui > 0 ? CellTemp[j] : T);
+            }
+        }
+    }
+    float rn = r - mOut;
+    float Tn = rn > 0.02 ? (r * T - eOut) / rn : T;
+    AirRhoB[i] = max(rn, 0.02);
+    AirTB[i] = clamp(Tn, -100.0, 3000.0);
+}
+
+[numthreads(TILE, TILE, 1)]
+void AirCommitK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
+    uint i = (uint)CubeIndex(TileCube(gid, gtid));
+    if (CellMatR[i] == 0) { AirRho[i] = AirRhoB[i]; CellTemp[i] = AirTB[i]; }
+    AirVel[i] = AirVelB[i];
+}
+
+// Decides which tiles stay awake: anything away from ambient, moving air, particles. A tile that goes
+// to sleep has its air snapped to rest at ambient, so sleeping air needs no simulation at all.
+groupshared uint gBusy;
+
+[numthreads(TILE, TILE, 1)]
+void AirFinishK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gi : SV_GroupIndex)
+{
+    if (gi == 0) gBusy = 0;
+    GroupMemoryBarrierWithGroupSync();
+    uint i = (uint)CubeIndex(TileCube(gid, gtid));
+    uint m = CellMatR[i];
+    float T = CellTemp[i];
+    bool busy;
+    if (m != 0) busy = abs(T - AMBIENT_T) > 1.0;
+    else
+    {
+        float2 v = AirVel[i];
+        busy = !PureAir(HeatCell[i]) || abs(T - AMBIENT_T) > SleepT || abs(AirRho[i] - 1.0) > SleepRho || abs(v.x) + abs(v.y) > SleepV;
+    }
+    if (busy) InterlockedOr(gBusy, 1u);
+    GroupMemoryBarrierWithGroupSync();
+    uint t = ActiveTilesR[gid.x];
+    if (gi == 0) { TileKeep[t] = gBusy; TileMark[t] = 0; }
+    if (gBusy == 0 && m == 0) { AirRho[i] = 1.0; AirVel[i] = 0; CellTemp[i] = AMBIENT_T; }
+}
+
+// ---------------------------------------------------------------- active tiles
+[numthreads(1, 1, 1)]
+void TileReset(uint3 tid : SV_DispatchThreadID) { Counters[2] = 0; }
+
+[numthreads(64, 1, 1)]
+void TileBuild(uint3 tid : SV_DispatchThreadID)
+{
+    uint t = tid.x;
+    if (t >= (uint)(TilesW * TilesH)) return;
+    int2 tc = int2(t % (uint)TilesW, t / (uint)TilesW);
+    uint act = 0;
+    for (int dy = -1; dy <= 1; dy++)
+    for (int dx = -1; dx <= 1; dx++)
+    {
+        int2 n = tc + int2(dx, dy);
+        if (n.x < 0 || n.y < 0 || n.x >= TilesW || n.y >= TilesH) continue;
+        uint k = (uint)(n.y * TilesW + n.x);
+        act |= TileMark[k] | TileKeep[k];      // neighbours of busy tiles too, so heat and air can flow out
+    }
+    TileAct[t] = act;
+    if (act != 0)
+    {
+        uint idx;
+        InterlockedAdd(Counters[2], 1u, idx);
+        ActiveTiles[idx] = t;
+    }
+}
+
+[numthreads(1, 1, 1)]
+void TileArgsK(uint3 tid : SV_DispatchThreadID)
+{
+    TileDispatch[0] = Counters[2];
+    TileDispatch[1] = 1;
+    TileDispatch[2] = 1;
+}
+
+[numthreads(THREADS, 1, 1)]
+void ResetGrid(uint3 tid : SV_DispatchThreadID)
+{
+    uint i = tid.x;
+    if (i >= (uint)(CubesW * CubesH)) return;
+    CellMat[i] = 0;
+    CellTemp[i] = AMBIENT_T;
+    HeatCell[i] = float4(AirCap, AirCond, AMBIENT_T, 9.0);
+    HeatTIn[i] = AMBIENT_T;
+    HeatTOut[i] = AMBIENT_T;
+    HeatDelta[i] = 0;
+    for (int k = 0; k < 8; k++) HeatAccum[i * 8 + k] = 0;
+}
+
+[numthreads(THREADS, 1, 1)]
+void ResetAir(uint3 tid : SV_DispatchThreadID)
+{
+    uint i = tid.x;
+    if (i >= (uint)(CubesW * CubesH)) return;
+    AirRho[i] = 1.0;
+    AirVel[i] = 0;
+    AirVelB[i] = 0;
+    AirP[i] = 0;
+    AirPart[i] = 0;
+    CellFlags[i] = 0;
+}
+
+[numthreads(THREADS, 1, 1)]
+void HeatApply(uint3 tid : SV_DispatchThreadID)
+{
+    uint id = tid.x;
+    if (id >= Counters[1]) return;     // sorted count: this kernel appends new gas particles past it
+    Particle p = Particles[id];
+    if (p.mat == 0) return;
+    MatProps m = Mats[p.mat];
+    int2 pc = CellOf(p.pos);
+    uint i = (uint)CellIndex(pc);      // the particle's cube
+    int2 c0; float4 w;
+    HeatFootprint(p.pos, c0, w);
+    float dT = 0, T0 = 0;
+    for (int k = 0; k < 4; k++)
+    {
+        if (w[k] <= 0) continue;
+        uint j = (uint)CubeIndex(c0 + O4[k]);
+        dT += w[k] * HeatDeltaR[j];
+        T0 += w[k] * HeatCellR[j].z;
+    }
+    p.temp += dT + HeatMix * (T0 - p.temp);
+    p.temp += (AMBIENT_T - p.temp) * saturate(m.ambient * FrameTime);
+    float skyH = (float)(pc.y - SkyMaxR[pc.x]);      // height above the skyline: plume disperses higher up
+    if ((m.flags & FLAG_GAS) && skyH > 0 && Rand01(id * 613u + FrameSeed + 29u) < GasDissipate * saturate((skyH - 40.0) / 160.0) * FrameTime)
+    { Latent[id] = 0; Kill(id, p); return; }   // a plume in open air thins out with height
+
+    // condensation film: gas touching a colder solid wall gives heat to it strongly (one-way:
+    // a wall hotter than the gas does not heat it this way). The wall's share is queued in its
+    // HeatAccum slot and added at the next HeatInit, so energy is conserved.
+    if (m.condenseK > 0)
+    {
+        float Cp = m.heatCap * ParticleHeatScale;
+        int2 qc = pc >> 1;
+        for (int n = 0; n < 4; n++)
+        {
+            int2 nc = qc + N4[n];
+            if (!InCubes(nc)) continue;
+            uint j = (uint)CubeIndex(nc);
+            uint sm = CellMat[j];
+            if (sm == 0) continue;
+            float dTw = p.temp - CellTemp[j];
+            if (dTw <= 0) continue;
+            MatProps s = Mats[sm];
+            float G = 2.0 * m.condenseK * s.conductivity / (m.condenseK + s.conductivity) * ConductScale * CondenseScale * FrameTime;
+            float Q = min(G, 0.25 * Cp * s.heatCap / (Cp + s.heatCap)) * dTw;
+            p.temp -= Q / Cp;
+            InterlockedAdd(HeatAccum[j * 8 + 7], (int)(Q * FP_C + 0.5));
+        }
+    }
+
+    // Phase changes with latent heat: at the transition temperature extra heat goes into a
+    // per-particle store (in degrees of this material) until the latent heat is paid.
+    float store = Latent[id];
+    if (m.hotTo != 0 && (p.temp > m.hotT || store > 0))
+    {
+        if (p.temp > m.hotT) { store += p.temp - m.hotT; p.temp = m.hotT; }
+        else { float d = min(store, m.hotT - p.temp); store -= d; p.temp += d; }
+        bool toGas = (Mats[m.hotTo].flags & FLAG_GAS) != 0;
+        float need = toGas ? m.hotLatent / GasExpansion : m.hotLatent;
+        if (store >= need)
+        {
+            p.temp += store - need;
+            store = 0;
+            if (toGas)
+            {
+                // a liquid particle boils off in GasExpansion portions: each portion becomes one gas
+                // particle, so gas occupies ~GasExpansion times the volume of the liquid it came from
+                float2 off = (float2(Rand01(id * 131u + FrameSeed), Rand01(id * 71u + FrameSeed + 5u)) - 0.5) * 0.6;
+                SpawnAt(p.pos + off + float2(0, 0.3), (uint)m.hotTo, m.hotT);
+                if (Rand01(id * 977u + FrameSeed + 11u) < 1.0 / GasExpansion) { Latent[id] = 0; Kill(id, p); return; }
+            }
+            else p.mat = (uint)m.hotTo;
+        }
+    }
+    else if (m.coldTo != 0 && (p.temp < m.coldT || store < 0))
+    {
+        if (p.temp < m.coldT) { store -= m.coldT - p.temp; p.temp = m.coldT; }
+        else { float d = min(-store, p.temp - m.coldT); store += d; p.temp -= d; }
+        if (store <= -m.coldLatent)
+        {
+            MatProps t = Mats[m.coldTo];
+            if (t.flags & FLAG_SOLID)
+            {
+                // a whole cube needs PartPerCube particles: each freezing particle leaves and makes
+                // the cube with probability 1/PartPerCube
+                if (length(p.vel) < 6.0 && Rand01(id * 977u + FrameSeed) < 0.15)
+                {
+                    if (Rand01(id * 461u + FrameSeed + 7u) < 1.0 / PartPerCube)
+                    {
+                        uint orig;
+                        InterlockedCompareExchange(CellMat[i], 0u, (uint)m.coldTo, orig);
+                        if (orig == 0) CellTemp[i] = p.temp + store + m.coldLatent;
+                    }
+                    Latent[id] = 0;
+                    Kill(id, p);
+                    return;
+                }
+            }
+            else
+            {
+                p.temp += store + m.coldLatent;
+                store = 0;
+                // only a share survives: condensing gas merges back (~8 steam -> 1 water),
+                // cooling lava leaves far less slag than its own volume
+                if (Rand01(id * 389u + FrameSeed + 3u) >= m.coldKeep)
+                { Latent[id] = 0; Kill(id, p); return; }
+                p.mat = (uint)m.coldTo;
+            }
+        }
+    }
+    Latent[id] = store;
+    Particles[id] = p;
+}
+
+// a cube above its melting point turns into PartPerCube particles of its liquid as a whole
+[numthreads(TILE, TILE, 1)]
+void MeltCells(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
+    int2 q = TileCube(gid, gtid);
+    uint i = (uint)CubeIndex(q);
+    uint m = CellMat[i];
+    if (m == 0) return;
+    MatProps mp = Mats[m];
+    if (mp.hotTo == 0 || CellTemp[i] <= mp.hotT) return;
+    CellMat[i] = 0;
+    CellFlags[i] = 0;
+    float T = CellTemp[i] - mp.hotLatent;
+    uint n = PartsForCube(i * 31u + FrameSeed);
+    for (uint k = 0; k < n; k++) SpawnInCube(q, k, n, (uint)mp.hotTo, T, i * 13u + k);
+}
+
+// ---------------------------------------------------------------- powders (falling cubes)
+bool PowderFree(int2 q)
+{
+    if (!InCubes(q)) return false;
+    uint j = (uint)CubeIndex(q);
+    return CellMat[j] == 0 && AirPart[j].x < 0.95;
+}
+
+// Pass bit 0: which rows move (no two movers share a target), bit 1: slide direction.
+[numthreads(TILE, TILE, 1)]
+void PowderK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
+    int2 q = TileCube(gid, gtid);
+    if (((uint)q.y & 1u) != ((uint)PowderPass & 1u) || q.y == 0) return;
+    uint i = (uint)CubeIndex(q);
+    uint m = CellMat[i];
+    if (m == 0 || !(Mats[m].flags & FLAG_POWDER)) return;
+    int2 qd = q - int2(0, 1);
+    int2 target = int2(-1, -1);
+    bool valve = false;
+    uint fd = InCubes(qd) ? CellFlags[CubeIndex(qd)] : 0u;
+    if (PowderFree(qd)) target = qd;
+    else if ((fd & CELL_CONVEYOR) != 0) return;   // a belt holds what lies on it
+    else if ((fd & CELL_VALVE) != 0 && ValveDir(fd).y < 0)
+    {
+        // a downward valve: falls through it if let through and there is room below, else rests on it
+        if (!ValvePasses(fd, m)) return;
+        int2 qe = ValveExitW(qd, int2(0, -1));
+        if (qe.x < 0 || !PowderFree(qe)) return;
+        target = qe;
+        valve = true;
+    }
+    else
+    {
+        int dx = (PowderPass & 2) ? 1 : -1;
+        if (PowderFree(q + int2(dx, 0)) && PowderFree(qd + int2(dx, 0))) target = qd + int2(dx, 0);
+    }
+    if (target.x < 0) return;
+    uint j = (uint)CubeIndex(target);
+    bool wet = AirPart[j].x > 0.05;
+    if (wet && Mats[m].mass < 1.0) return;                              // lighter than water (logs, leaves): floats
+    float rate = wet ? PowderLiquidRate : PowderRate;                   // sinking through a liquid is slow
+    if (Rand01(i * 2654435761u + FrameSeed + (uint)PowderPass) >= rate) return;
+    if (valve)
+    {
+        // the cube below the valve may also be the target of a neighbour sliding off the valve's end
+        uint orig;
+        InterlockedCompareExchange(CellMat[j], 0u, m, orig);
+        if (orig != 0) return;
+    }
+    else CellMat[j] = m;
+    CellMat[i] = 0;
+    float t = CellTemp[j]; CellTemp[j] = CellTemp[i]; CellTemp[i] = t;
+    uint f = CellFlags[j]; CellFlags[j] = CellFlags[i]; CellFlags[i] = f;
+    float r = AirRho[j]; AirRho[j] = AirRho[i]; AirRho[i] = r;
+    TileKeep[TileOfCube(target)] = 1;
+    TileKeep[TileOfCube(q)] = 1;
+}
+
+// ---------------------------------------------------------------- dynamic objects (wheels)
+// A wheel is WHEEL_SECTORS sectors fixed to its body (they turn with it). Each sector has its own
+// temperature, exchanges heat with the cubes under three points along its middle and with the two
+// neighbouring sectors, so heat spreads around the wheel at a finite speed.
+groupshared float gWT[8][WHEEL_SECTORS];
+
+[numthreads(WHEEL_SECTORS, 8, 1)]
+void WheelHeatK(uint3 gtid : SV_GroupThreadID)
+{
+    uint s = gtid.x, w = gtid.y;
+    bool valid = w < (uint)WheelCount;
+    float T = AMBIENT_T, C = 1.0, Q = 0, kw = 1.0;
+    if (valid)
+    {
+        Wheel wh = Wheels[w];
+        MatProps mp = Mats[(uint)wh.mat];
+        kw = mp.conductivity;
+        T = WheelTemp[w * WHEEL_SECTORS + s];
+        C = max(wh.sectorCap, 0.1);
+        float a = wh.angle + (s + 0.5) * 6.2831853 / WHEEL_SECTORS;
+        float2 dir = float2(cos(a), sin(a));
+        for (int k = 0; k < 3; k++)
+        {
+            float2 pos = wh.center + dir * lerp(wh.hub, wh.radius, (k + 0.5) / 3.0);
+            int2 q = CubeOf(pos);
+            uint i = (uint)CubeIndex(q);
+            float4 hc = HeatCell[i];
+            float Tc = CellTemp[i];
+            float Cc = max(hc.x, 0.01);
+            float G = 2.0 * kw * hc.y / (kw + hc.y + 1e-6) * ConductScale * FrameTime * WheelContact;
+            float dq = min(G, 0.25 * C * Cc / (C + Cc)) * (Tc - T);
+            Q += dq;
+            InterlockedAdd(HeatAccum[i * 8 + 7], (int)round(-dq * FP_C));
+            if (abs(Tc - T) > 1.0) TileKeep[TileOfCube(q)] = 1;
+        }
+    }
+    gWT[w][s] = T;
+    GroupMemoryBarrierWithGroupSync();
+    if (valid)
+    {
+        float Gm = min(kw * ConductScale * FrameTime * SectorLink, 0.2 * C);
+        Q += Gm * (gWT[w][(s + 1) % WHEEL_SECTORS] - T) + Gm * (gWT[w][(s + WHEEL_SECTORS - 1) % WHEEL_SECTORS] - T);
+        WheelTemp[w * WHEEL_SECTORS + s] = clamp(T + Q / C, -100.0, 3000.0);
+    }
+}
+
+// Highest solid cube per unit column (in units), then widened (max over +-8 columns) so small openings
+// such as a chimney do not count as open sky.
+[numthreads(64, 1, 1)]
+void SkyRawK(uint3 tid : SV_DispatchThreadID)
+{
+    int x = (int)tid.x;
+    if (x >= GridW) return;
+    int top = -1;
+    for (int y = CubesH - 1; y >= 0; y--)
+        if (CellMat[CubeIndex(int2(x >> 1, y))] != 0) { top = y * 2 + 1; break; }
+    SkyRaw[x] = top;
+}
+
+[numthreads(64, 1, 1)]
+void SkyMaxK(uint3 tid : SV_DispatchThreadID)
+{
+    int x = (int)tid.x;
+    if (x >= GridW) return;
+    int m = -1;
+    for (int dx = -8; dx <= 8; dx++) m = max(m, SkyRaw[clamp(x + dx, 0, GridW - 1)]);
+    SkyMax[x] = m;
+}
+
+// ---------------------------------------------------------------- editor brushes (whole cubes)
+bool InBrush(int2 q) { return distance(float2(q) * 2.0 + 1.0, BrushPos) <= BrushRadius + 0.5; }
+
+[numthreads(8, 8, 1)]
+void BrushCells(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= (uint)BrushW || tid.y >= (uint)BrushH) return;
+    int2 q = int2(BrushMinX, BrushMinY) + int2(tid.xy);
+    if (!InCubes(q) || !InBrush(q)) return;
+    uint i = (uint)CubeIndex(q);
+    TileKeep[TileOfCube(q)] = 1;   // wake the tile so the edit takes part in heat and air flow
+    if (BrushMode == 0) { CellMat[i] = (uint)BrushMat; CellTemp[i] = BrushTemp; CellFlags[i] = BrushFlagsVal; }
+    else if (BrushMode == 1)
+    {
+        uint m = CellMat[i];
+        if (m != 0) InterlockedAdd(CollectBuf[(CellFlags[i] & CELL_BUILT) ? MAT_COUNT + m : m], 1);
+        CellMat[i] = 0; CellTemp[i] = AMBIENT_T; CellFlags[i] = 0; AirRho[i] = 1.0;
+    }
+    else if (BrushMode == 2) { if (CellMat[i] != 0) CellTemp[i] = clamp(CellTemp[i] + BrushHeat * FrameTime, -50.0, 3000.0); }
+    else if (BrushMode == 4)
+    {
+        // heat tool: BrushHeat of heat per cube volume, never above IgniteCap (lights wood, not coal)
+        uint m = CellMat[i];
+        float T = CellTemp[i];
+        float add = m != 0 ? BrushHeat / Mats[m].heatCap : 150.0;   // air: a puff of hot gas
+        if (T < IgniteCap) CellTemp[i] = min(T + add, IgniteCap);
+    }
+    else if (BrushMode == 3)
+    {
+        uint bit = tid.y * BuildN + tid.x;
+        uint word = bit < 32u ? BuildMaskLo : BuildMaskHi;
+        if (((word >> (bit & 31u)) & 1u) == 0u || CellMat[i] != 0) return;   // overlap with what stands there is free
+        CellMat[i] = (uint)BrushMat; CellTemp[i] = BrushTemp; CellFlags[i] = BuildFlags;
+        if (BuildSpend != 0) InterlockedAdd(CollectBuf[MAT_COUNT + BrushMat], -1);
+    }
+}
+
+[numthreads(THREADS, 1, 1)]
+void BrushParticles(uint3 tid : SV_DispatchThreadID)
+{
+    uint id = tid.x;
+    if (!Live(id)) return;
+    Particle p = Particles[id];
+    if (p.mat == 0) return;
+    if (distance(p.pos, BrushPos) > BrushRadius) return;
+    if (BrushMode == 1) { InterlockedAdd(CollectBuf[p.mat], 1); Kill(id, p); return; }
+    if (BrushMode == 2)
+    {
+        p.temp = clamp(p.temp + BrushHeat * FrameTime, -50.0, 3000.0);
+        Particles[id] = p;
+    }
+    if (BrushMode == 4 && p.temp < IgniteCap)
+    {
+        p.temp = min(p.temp + BrushHeat / Mats[p.mat].heatCap, IgniteCap);
+        Particles[id] = p;
+    }
+}
+
+// fills empty cubes under the brush with PartPerCube particles each
+[numthreads(8, 8, 1)]
+void SpawnCells(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= (uint)BrushW || tid.y >= (uint)BrushH) return;
+    int2 q = int2(BrushMinX, BrushMinY) + int2(tid.xy);
+    if (!InCubes(q) || !InBrush(q)) return;
+    uint i = (uint)CubeIndex(q);
+    if (CellMat[i] != 0) return;
+    float4 ap = AirPart[i];
+    if (ap.x > 0.3) return;                  // already holds particles (last heat step or this stroke)
+    uint n = PartsForCube(i * 7u + FrameSeed);
+    for (uint k = 0; k < n; k++) SpawnInCube(q, k, n, (uint)BrushMat, BrushTemp, i * 7u + k);
+    ap.x = 1.0;                              // mark occupied until the next heat step
+    AirPart[i] = ap;
+}
+
+// ---------------------------------------------------------------- diagnostics
+[numthreads(THREADS, 1, 1)]
+void StatsParticles(uint3 tid : SV_DispatchThreadID)
+{
+    uint id = tid.x;
+    if (!Live(id)) return;
+    Particle p = Particles[id];
+    if (p.mat == 0) return;
+    InterlockedAdd(StatsBuf[p.mat], 1);
+    InterlockedMax(StatsBuf[MAT_COUNT + p.mat], (int)p.temp);
+    if (id == 0) StatsBuf[2 * MAT_COUNT] = (int)Counters[2];
+}
+
+[numthreads(THREADS, 1, 1)]
+void StatsCells(uint3 tid : SV_DispatchThreadID)
+{
+    uint id = tid.x;
+    if (id >= (uint)(CubesW * CubesH)) return;
+    float2 av = AirVel[id];
+    if (isnan(CellTemp[id]) || isinf(CellTemp[id])) InterlockedAdd(StatsBuf[2 * MAT_COUNT + 1], 1);
+    if (any(isnan(av)) || isnan(AirRho[id])) InterlockedAdd(StatsBuf[2 * MAT_COUNT + 2], 1);
+    uint m = CellMat[id];
+    if (m == 0) return;
+    InterlockedAdd(StatsBuf[m], 1);
+    InterlockedMax(StatsBuf[MAT_COUNT + m], (int)CellTemp[id]);
+}
+
+[numthreads(1, 1, 1)]
+void Probe(uint3 tid : SV_DispatchThreadID)
+{
+    int2 c = int2(floor(ProbePos));
+    if (!InGrid(c)) { ProbeBuf[0] = -1; return; }
+    uint i = (uint)CellIndex(c);
+    uint m = CellMat[i];
+    uint b = BucketIndex(BucketOf(ProbePos));
+    uint cnt = BucketCount[b];
+    ProbeBuf[0] = (float)m;
+    ProbeBuf[1] = m != 0 ? CellTemp[i] : HeatCell[i].z;
+    ProbeBuf[2] = (float)cnt;
+    ProbeBuf[3] = (cnt > 0 && m == 0 && BucketStart[b] < Counters[0]) ? (float)Particles[BucketStart[b]].mat : 0.0;
+}
+
+// ---------------------------------------------------------------- player tools and machines
+uint MaskBit(uint2 t)
+{
+    uint bit = t.y * BuildN + t.x;
+    uint word = bit < 32u ? BuildMaskLo : BuildMaskHi;
+    return (word >> (bit & 31u)) & 1u;
+}
+
+void ClearCube(uint i)
+{
+    CellMat[i] = 0; CellTemp[i] = AMBIENT_T; CellFlags[i] = 0; AirRho[i] = 1.0;
+}
+
+// On a block of cubes (BrushMinX/Y, BrushW/H):
+// ToolMode 0 - mining: natural cubes of ToolMat crumble into the loose ToolMat2 (it falls by itself)
+// ToolMode 1 - deconstruct: built cubes are removed and refunded 1:1 (CollectBuf, built slot)
+// ToolMode 2 - drill: every natural cube is removed and counted in OpBuf[OpSlot * MAT_COUNT + material]
+[numthreads(8, 8, 1)]
+void MineK(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= (uint)BrushW || tid.y >= (uint)BrushH) return;
+    int2 q = int2(BrushMinX, BrushMinY) + int2(tid.xy);
+    if (!InCubes(q)) return;
+    if (ToolUseMask != 0 && MaskBit(tid.xy) == 0u) return;
+    uint i = (uint)CubeIndex(q);
+    uint m = CellMat[i];
+    if (m == 0) return;
+    bool built = (CellFlags[i] & CELL_BUILT) != 0;
+    if (ToolMode == 0)
+    {
+        if (built || m != ToolMat) return;
+        CellMat[i] = ToolMat2;
+    }
+    else if (ToolMode == 1)
+    {
+        if (!built) return;
+        InterlockedAdd(CollectBuf[MAT_COUNT + m], 1);
+        ClearCube(i);
+    }
+    else
+    {
+        if (built) return;
+        InterlockedAdd(OpBuf[OpSlot * MAT_COUNT + m], 1);
+        ClearCube(i);
+    }
+    TileKeep[TileOfCube(q)] = 1;
+}
+
+// Grab hook: takes loose cubes of ToolMat under the brush until the hand is full. OpBuf[OpSlot*MAT_COUNT]
+// counts attempts (the CPU clamps it to GrabCap), [+1] sums the temperatures of the cubes taken.
+[numthreads(8, 8, 1)]
+void GrabK(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= (uint)BrushW || tid.y >= (uint)BrushH) return;
+    int2 q = int2(BrushMinX, BrushMinY) + int2(tid.xy);
+    if (!InCubes(q) || !InBrush(q)) return;
+    uint i = (uint)CubeIndex(q);
+    if (CellMat[i] != ToolMat || !(Mats[ToolMat].flags & FLAG_POWDER)) return;
+    int prev;
+    InterlockedAdd(OpBuf[OpSlot * MAT_COUNT], 1, prev);
+    if ((uint)prev >= GrabCap) return;
+    InterlockedAdd(OpBuf[OpSlot * MAT_COUNT + 1], (int)round(CellTemp[i]));
+    ClearCube(i);
+    TileKeep[TileOfCube(q)] = 1;
+}
+
+// Drops DropCount loose cubes of ToolMat into free cubes under the brush; OpBuf[OpSlot*MAT_COUNT] counts them.
+[numthreads(8, 8, 1)]
+void DropK(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= (uint)BrushW || tid.y >= (uint)BrushH) return;
+    int2 q = int2(BrushMinX, BrushMinY) + int2(tid.xy);
+    if (!InCubes(q) || !InBrush(q)) return;
+    uint i = (uint)CubeIndex(q);
+    if (CellMat[i] != 0 || AirPart[i].x > 0.3) return;
+    int prev;
+    InterlockedAdd(OpBuf[OpSlot * MAT_COUNT], 1, prev);
+    if (prev >= DropCount) return;
+    CellMat[i] = ToolMat; CellTemp[i] = ToolTemp; CellFlags[i] = 0;
+    TileKeep[TileOfCube(q)] = 1;
+}
+
+// Tree collapse: listed cubes turn into the given (loose) material.
+[numthreads(THREADS, 1, 1)]
+void ConvertListK(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= ConvCount) return;
+    uint v = ConvList[tid.x];
+    uint i = v & 0xFFFFFFu;
+    if (CellMat[i] == 0) return;
+    CellMat[i] = v >> 24;
+    TileKeep[TileOfCube(int2(i % (uint)CubesW, i / (uint)CubesW))] = 1;
+}
+
+// Conveyors: a loose cube resting on a belt (directly or on up to three loose cubes stacked on it) moves one
+// cube along the belt. A belt cube in the way is a step of a diagonal belt: the cube climbs over it.
+[numthreads(TILE, TILE, 1)]
+void ConveyorK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
+    int2 q = TileCube(gid, gtid);
+    uint i = (uint)CubeIndex(q);
+    uint m = CellMat[i];
+    if (m == 0 || !(Mats[m].flags & FLAG_POWDER)) return;
+    int dir = 0;
+    for (int k = 1; k <= 4; k++)
+    {
+        int2 b = q - int2(0, k);
+        if (!InCubes(b)) break;
+        uint j = (uint)CubeIndex(b);
+        uint bm = CellMat[j];
+        if (bm == 0) break;
+        uint f = CellFlags[j];
+        if (f & CELL_CONVEYOR) { dir = (f & CELL_LEFT) ? -1 : 1; break; }
+        if (!(Mats[bm].flags & FLAG_POWDER)) break;
+    }
+    if (dir == 0) return;
+    TileKeep[TileOfCube(q)] = 1;    // a belt carrying something stays awake between its steps
+    if (ConveyorPhase < 0 || ((uint)q.x & 1u) != (uint)ConveyorPhase) return;
+    int2 t = q + int2(dir, 0);
+    if (!InCubes(t)) return;
+    uint ti = (uint)CubeIndex(t);
+    uint tf = CellFlags[ti];
+    if (CellMat[ti] != 0 && (tf & CELL_VALVE) != 0)
+    {
+        // a valve across the belt's end: the cube is pushed through it if the valve runs the same way
+        if (ValveDir(tf).x != dir || !ValvePasses(tf, m)) return;
+        t = ValveExitW(t, int2(dir, 0));
+        if (t.x < 0) return;
+        ti = (uint)CubeIndex(t);
+        if (CellMat[ti] != 0) return;
+    }
+    else if (CellMat[ti] != 0)
+    {
+        if (!(CellFlags[ti] & CELL_CONVEYOR)) return;
+        t += int2(0, 1);
+        if (!InCubes(t)) return;
+        ti = (uint)CubeIndex(t);
+        if (CellMat[ti] != 0) return;
+    }
+    if (AirPart[ti].x > 0.95) return;
+    uint orig;
+    InterlockedCompareExchange(CellMat[ti], 0u, m, orig);
+    if (orig != 0) return;
+    CellMat[i] = 0;
+    CellTemp[ti] = CellTemp[i]; CellTemp[i] = AMBIENT_T;
+    CellFlags[ti] = CellFlags[i]; CellFlags[i] = 0;
+    float r = AirRho[ti]; AirRho[ti] = AirRho[i]; AirRho[i] = r;
+    TileKeep[TileOfCube(t)] = 1;
+    TileKeep[TileOfCube(q)] = 1;
+}
+
+// ---------------------------------------------------------------- fire
+// A combustible cube hotter than its ignition point with air next to it burns for burnHeat / burnPower seconds,
+// giving off burnPower of heat per second: first into itself, up to its flame temperature, the rest into the air
+// next to it (hot gases that rise; capped at the flame temperature too). So fuel on lava, which is hotter than the
+// flame, still burns and heats the air above it. Progress is kept in CellFlags (8 bits), so it travels with a
+// falling cube. Once lit it keeps burning down to 80 % of the ignition point; water or no air puts it out.
+// A burnt-out cube leaves hot air and, with probability `ash`, a slag particle (the same ash cooling lava leaves).
+static const int BurnAirOrder[4] = { 2, 0, 1, 3 };
+
+[numthreads(TILE, TILE, 1)]
+void BurnK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
+    int2 q = TileCube(gid, gtid);
+    uint i = (uint)CubeIndex(q);
+    uint m = CellMat[i];
+    if (m == 0) return;
+    MatProps mp = Mats[m];
+    uint f = CellFlags[i];
+    if (mp.igniteT <= 0)
+    {
+        if ((f & CELL_BURNING) != 0u) CellFlags[i] = f & ~CELL_BURNING;
+        return;
+    }
+    float T = CellTemp[i];
+    bool lit = (f & CELL_BURNING) != 0u;
+    if (T < (lit ? 0.8 * mp.igniteT : mp.igniteT))
+    {
+        if (lit) CellFlags[i] = f & ~CELL_BURNING;
+        return;
+    }
+    int airJ = -1;                    // open air next to it (not flooded with liquid or steam): above, sides, below
+    for (int k = 0; k < 4; k++)
+    {
+        int2 nq = q + N4[BurnAirOrder[k]];
+        if (!InCubes(nq)) continue;
+        uint j = (uint)CubeIndex(nq);
+        if (CellMat[j] == 0 && PureAir(HeatCellR[j])) { airJ = (int)j; break; }
+    }
+    if (airJ < 0)
+    {
+        if (lit) CellFlags[i] = f & ~CELL_BURNING;
+        return;
+    }
+    float Q = mp.burnPower * FrameTime;
+    float own = min(Q, max(mp.flameT - T, 0.0) * mp.heatCap);
+    T += own / mp.heatCap;
+    float Ta = CellTemp[airJ];        // the rest heats the air (its hot gases), not above the flame
+    if (Ta < mp.flameT) CellTemp[airJ] = min(Ta + (Q - own) / (AirCap * max(AirRho[airJ], 0.05)), mp.flameT);
+    float steps = Q / mp.burnHeat * 255.0;
+    uint inc = (uint)steps + (Rand01(i * 2654435761u + FrameSeed * 5u + 101u) < frac(steps) ? 1u : 0u);
+    uint prog = ((f >> BURN_SHIFT) & 255u) + inc;
+    TileKeep[TileOfCube(q)] = 1;
+    if (prog >= 255u)
+    {
+        CellMat[i] = 0;
+        CellFlags[i] = 0;
+        CellTemp[i] = T;          // its hot gases
+        AirRho[i] = 1.0;
+        if (Rand01(i * 7919u + FrameSeed + 3u) < mp.ash) SpawnInCube(q, 4u, 1u, MAT_SLAG, min(T, 600.0), i * 31u + 7u);
+        return;
+    }
+    CellFlags[i] = (f & ~(255u << BURN_SHIFT)) | (prog << BURN_SHIFT) | CELL_BURNING;
+    CellTemp[i] = T;
+}
