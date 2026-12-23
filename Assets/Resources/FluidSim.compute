@@ -8,7 +8,9 @@
 // runs only over live particles (indirect dispatch). Spawning appends at the end of the array.
 #pragma kernel ClearBuckets
 #pragma kernel ExternalForces
-#pragma kernel ScanBuckets
+#pragma kernel ScanBlocks
+#pragma kernel ScanTotals
+#pragma kernel ScanAdd
 #pragma kernel Scatter
 #pragma kernel FinalizeCount
 #pragma kernel CopyBack
@@ -29,6 +31,7 @@
 #pragma kernel StatsCells
 #pragma kernel Probe
 #pragma kernel SkyRawK
+#pragma kernel HardTopK
 #pragma kernel SkyMaxK
 #pragma kernel ResetGrid
 #pragma kernel TileReset
@@ -45,14 +48,21 @@
 #pragma kernel MineK
 #pragma kernel GrabK
 #pragma kernel DropK
+#pragma kernel GrabFluidK
+#pragma kernel DropFluidK
 #pragma kernel ConvertListK
 #pragma kernel ConveyorK
 #pragma kernel BurnK
+#pragma kernel PortK
+#pragma kernel SinkK
+#pragma kernel RevealK
+#pragma kernel RainK
+#pragma kernel RestGrid
+#pragma kernel CopyBlockK
 
 #include "SimCommon.hlsl"
 
 #define THREADS 256
-#define SCAN_THREADS 1024
 #define INVALID 0xFFFFFFFFu
 #define TORQUE_SCALE 100.0
 #define FP_C 65536.0
@@ -75,7 +85,7 @@ RWStructuredBuffer<uint> PBucket;
 RWStructuredBuffer<uint> Counters;      // [0] particles in array, [1] live count after sort
 RWBuffer<uint> DispatchArgs;            // indirect args for per-particle kernels
 StructuredBuffer<MatProps> Mats;
-StructuredBuffer<float2> Reactions;     // [a*MAT_COUNT+b] = (product for a, probability per substep)
+StructuredBuffer<float2> Reactions;     // [a*MAT_COUNT+b] = (product for a, probability per substep); y > 0: the two mix
 RWStructuredBuffer<uint> CellMat;
 RWStructuredBuffer<float> CellTemp;
 RWStructuredBuffer<uint> BucketCount;
@@ -92,6 +102,7 @@ RWStructuredBuffer<int> WheelTorque;
 RWStructuredBuffer<int> StatsBuf;       // [m] count, [MAT_COUNT+m] max temperature, [2*MAT_COUNT] active tiles
 RWStructuredBuffer<float> ProbeBuf;
 RWStructuredBuffer<int> SkyRaw;
+RWStructuredBuffer<int> HardTop;
 RWStructuredBuffer<int> SkyMax;
 RWStructuredBuffer<uint> TileMark;      // tile holds particles this frame
 RWStructuredBuffer<uint> TileKeep;      // tile is not at ambient (or was edited) -> keep simulating
@@ -99,6 +110,9 @@ RWStructuredBuffer<uint> ActiveTiles;
 StructuredBuffer<uint> ActiveTilesR;    // read-only views (D3D11.0 allows 8 UAVs per kernel)
 StructuredBuffer<uint> CellMatR;
 StructuredBuffer<int> SkyMaxR;
+StructuredBuffer<int> SkyRawR;
+StructuredBuffer<int> SurfaceR;         // the terrain as generated: ground level per unit column
+RWStructuredBuffer<uint2> BlockOut;     // CopyBlockK: material and flags of the cubes the CPU asked for
 RWStructuredBuffer<uint> CellFlags;     // per cube: CELL_BUILT
 RWStructuredBuffer<uint> TileAct;       // per tile: simulated this frame
 RWStructuredBuffer<float> AirRho;       // air mass per cube (1 = ambient)
@@ -108,14 +122,23 @@ RWStructuredBuffer<float> AirP;
 RWStructuredBuffer<float2> AirVel;      // cubes/s on the right (x) and top (y) face of each cube
 RWStructuredBuffer<float2> AirVelB;
 StructuredBuffer<float2> AirVelR;
+StructuredBuffer<float4> AirPartR;
 RWStructuredBuffer<float4> AirPart;     // particles in the cube: occupancy, mean velocity (units/s), count
 RWStructuredBuffer<float> WheelTemp;    // per wheel sector
 RWBuffer<uint> TileDispatch;            // indirect args for tile kernels
 RWStructuredBuffer<int> CollectBuf;     // per material: cells / particles picked up by the collect tool
-RWStructuredBuffer<int> OpBuf;          // player / drill tools: slots of MAT_COUNT counters read back by the CPU
-StructuredBuffer<uint> ConvList;        // cube index | new material << 24 (tree collapse)
+RWStructuredBuffer<int> OpBuf;          // player / drill tools: slots of OP_STRIDE counters read back by the CPU
+StructuredBuffer<uint> DropMask;        // DropK, DropFluidK: the cubes of the block that may be filled, a bit each
+StructuredBuffer<uint> ConvList;        // cube index | new material << 24 (tree collapse, growth)
 StructuredBuffer<uint> CellFlagsR;      // read-only view of CellFlags (particle kernels)
-StructuredBuffer<uint> ValveMask;       // per valve id: bit m set = material m passes
+StructuredBuffer<uint2> ValveMask;      // per valve id: material mask (HasMat) of what passes
+StructuredBuffer<uint4> PortList;       // machine ports this step (see PortK)
+struct Sink { int2 lo, hi; uint2 mask; uint room, pad; };   // intake of a casting machine: cubes lo..hi (see SinkK)
+StructuredBuffer<Sink> SinkList;
+RWStructuredBuffer<uint> SinkResult;    // per intake: particles taken
+RWStructuredBuffer<uint> BlockSum;       // sort: particles in each 256-bucket block, then before it
+RWStructuredBuffer<float> Reveal;       // per cube: solid cubes between it and open air (see RevealK)
+RWStructuredBuffer<uint> PortResult;    // per port: material taken (input) / 1 if a cube was put out (output)
 
 uint Capacity;
 int BucketsW, BucketsH;
@@ -137,6 +160,7 @@ float K_SpikyPow2, K_SpikyPow3, K_DSpikyPow2, K_DSpikyPow3, K_Poly6;
 float MaxSpeed;
 float ParticleRadius;
 float ReactDist;
+float MeltStir;           // liquids that mix: share of gravity that stirs them where they touch
 float ParticleHeatScale;
 float PartPerCube;        // particles in one cube of liquid at rest density
 float ConductScale;
@@ -144,12 +168,14 @@ float HeatDt;
 float HeatMix;
 float AirCap, AirCond, AirAmbient;
 float AirAmbientHigh;      // 1/s: extra loss for open air high above the skyline (plumes fade out)
+float FlameAir;            // share of a fire's heat that may warm the air right at it; the rest rises with the flames
 float AirRefresh;          // 1/s: exchange with the environment for air with solids above it (rooms, caves)
 float AirK;                // pressure stiffness (sound speed^2, cubes^2/s^2)
 float AirBuoy;             // buoyancy acceleration scale (cubes/s^2 per relative temperature excess)
 float AirDrag, AirVisc;    // 1/s damping, velocity diffusion (cubes^2/s)
 float AirPartDrag;         // 1/s at full occupancy: particles drag the air along
 float AirMaxV;             // cubes/s
+float CalmV;               // units/s: liquid slower than this does not move the air (see Still)
 float AirDt;               // air substep
 float AirOcc;              // share of a fully occupied cube that particles take from the air
 float CondenseScale;
@@ -174,25 +200,39 @@ float IgniteCap;    // heat tool: it heats nothing above this temperature
 int BrushMinX, BrushMinY, BrushW, BrushH;
 uint BuildN;                    // build tile side in cubes; mask bit (y * BuildN + x), y up
 uint BuildMaskLo, BuildMaskHi;  // 64-bit shape mask (tile up to 8x8)
-int BuildSpend;                 // 1: each placed cube is taken from the inventory (via CollectBuf, built slot)
 uint BuildFlags;                // CellFlags of built cubes (CELL_BUILT, conveyors add CELL_CONVEYOR / CELL_LEFT)
 uint BrushFlagsVal;             // CellFlags of painted cubes: CELL_BUILT, or 0 for natural (test scenes)
-int ToolMode;                   // MineK: 0 crumble natural ToolMat into ToolMat2, 1 deconstruct built, 2 drill out natural
+int ToolMode;                   // MineK: what it does to the block, see there
 uint ToolMat, ToolMat2;
 int ToolUseMask;                // MineK: only cubes whose BuildMask bit is set
-int OpSlot;                     // OpBuf slot (MAT_COUNT counters) of this operation
+int OpSlot;                     // OpBuf slot (OP_STRIDE counters) of this operation
 float ToolTemp;
 uint GrabCap;                   // grab: cubes the hand can still take this grab
 int DropCount;                  // drop: cubes to place
+int DropMasked;                 // drop: only into the cubes of DropMask, else anywhere under the brush
 uint ConvCount;
-int ConveyorPhase;              // which column parity moves this pass, -1: nothing moves (keeps tiles awake)
-float BeltSpeed;                // units/s: liquids resting on a belt are dragged towards it
+int ConvGrow;                   // ConvertListK: 1 = only cubes nobody built whose material is in the mask (bit 0: empty ones)
+uint ConvMaskLo, ConvMaskHi;
+uint ConveyorFrame;             // frame number, each belt derives its own steps from it
+float ConveyorEvery;            // frames between the steps of a belt at the default speed
+float BeltSpeed;                // units/s: liquids resting on a belt are dragged towards it (times its beltSpeed)
+uint PortCount;
+uint SinkCount;
+float4 RainArea;                // RainK: middle, half width, sideways speed, height above the highest thing in the column
+uint RainCount, RainLimit;
+float2 DepthCool;               // ground temperature: degrees per cube of depth, the most it takes off (0: no cooling, test scenes)
+float EvapFrom, EvapDepth;      // evaporation: degrees where it starts, cubes of water that halve it
 float2 ProbePos;
 
 static const int2 N4[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
 static const int2 N8[8] = { int2(0, 1), int2(1, 0), int2(-1, 0), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
 
 // ---------------------------------------------------------------- helpers
+// The temperature things settle at: AMBIENT_T at the surface and above, cooler down in the ground. Heat flows by the
+// difference from it (HeatDiffuse, FaceVel, AirPressureK), so the undisturbed ground is at rest and its tiles sleep.
+float RestAt(int surface, int y) { return AMBIENT_T - clamp((surface * 0.5 - y - 0.5) * DepthCool.x, 0.0, DepthCool.y); }
+float RestT(int2 q) { return RestAt(SurfaceR[clamp(q.x, 0, CubesW - 1) * 2], q.y); }
+float RestOf(uint i) { return RestT(int2(i % (uint)CubesW, i / (uint)CubesW)); }
 float DensityK(float d) { float v = SmoothingRadius - d; return v * v * K_SpikyPow2; }
 float NearK(float d) { float v = SmoothingRadius - d; return v * v * v * K_SpikyPow3; }
 float DDensityK(float d) { float v = SmoothingRadius - d; return -v * K_DSpikyPow2; }
@@ -221,7 +261,7 @@ int2 CellOf(float2 p) { return clamp(int2(floor(p)), int2(0, 0), int2(GridW - 1,
 // the valve's direction, and is let through by its filter (ValveMask) comes out right away in the first cube
 // beyond the body, if that cube is free: a short teleport through the wall. Everything else meets a solid wall
 // (heat is conducted by the body's material like any other cube; air does not pass).
-bool ValvePasses(uint f, uint mat) { return ((ValveMask[(f >> VALVE_ID_SHIFT) & 255u] >> mat) & 1u) != 0u; }
+bool ValvePasses(uint f, uint mat) { return HasMat(ValveMask[(f >> VALVE_ID_SHIFT) & 255u], mat); }
 
 // First cube past the valve body when entering valve cube q along d, (-1, -1) outside the world.
 // (particle kernels read the flags through the SRV, grid kernels through the UAV: never both in one kernel)
@@ -354,31 +394,45 @@ void ExternalForces(uint3 tid : SV_DispatchThreadID)
     PBucket[id] = b;
 }
 
-groupshared uint gsum[SCAN_THREADS];
-
-[numthreads(SCAN_THREADS, 1, 1)]
-void ScanBuckets(uint3 gtid : SV_GroupThreadID)
+// Prefix sum over the bucket table in three passes (blocks, their totals, back to the blocks), so the whole card
+// takes part: one big group doing it all ran on a single core of the GPU and cost more than the physics itself.
+#define SCAN_BLOCK 256                    // buckets per block; SCAN_BLOCK * SCAN_BLOCK = the whole table
+groupshared uint gsum[SCAN_BLOCK];
+void PrefixSum(uint t)
 {
-    uint t = gtid.x;
-    uint n = 1u << (2 * HASH_BITS);
-    uint per = (n + SCAN_THREADS - 1) / SCAN_THREADS;
-    uint begin = t * per;
-    uint end = min(begin + per, n);
-    uint s = 0;
-    for (uint i = begin; i < end; i++) s += BucketCount[i];
-    gsum[t] = s;
     GroupMemoryBarrierWithGroupSync();
-    for (uint off = 1; off < SCAN_THREADS; off <<= 1)
+    for (uint off = 1; off < SCAN_BLOCK; off <<= 1)
     {
         uint v = (t >= off) ? gsum[t - off] : 0;
         GroupMemoryBarrierWithGroupSync();
         gsum[t] += v;
         GroupMemoryBarrierWithGroupSync();
     }
-    uint run = (t > 0) ? gsum[t - 1] : 0;
-    for (uint j = begin; j < end; j++) { BucketStart[j] = run; run += BucketCount[j]; }
-    if (t == SCAN_THREADS - 1) Counters[1] = gsum[t];
 }
+
+[numthreads(SCAN_BLOCK, 1, 1)]
+void ScanBlocks(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
+    uint t = gtid.x, i = gid.x * SCAN_BLOCK + t;
+    uint n = BucketCount[i];
+    gsum[t] = n;
+    PrefixSum(t);
+    BucketStart[i] = gsum[t] - n;
+    if (t == SCAN_BLOCK - 1) BlockSum[gid.x] = gsum[t];
+}
+
+[numthreads(SCAN_BLOCK, 1, 1)]
+void ScanTotals(uint3 gtid : SV_GroupThreadID)
+{
+    uint t = gtid.x, n = BlockSum[t];
+    gsum[t] = n;
+    PrefixSum(t);
+    BlockSum[t] = gsum[t] - n;
+    if (t == SCAN_BLOCK - 1) Counters[1] = gsum[t];
+}
+
+[numthreads(SCAN_BLOCK, 1, 1)]
+void ScanAdd(uint3 gid : SV_GroupID, uint3 tid : SV_DispatchThreadID) { BucketStart[tid.x] += BlockSum[gid.x]; }
 
 [numthreads(THREADS, 1, 1)]
 void Scatter(uint3 tid : SV_DispatchThreadID)
@@ -482,6 +536,7 @@ void CalcForces(uint3 tid : SV_DispatchThreadID)
     float dG = DensityK(0);                 // density of grains around this particle (incl. self)
     float wAll = 0, wLiquid = 0;            // to tell a bubble inside liquid from gas in open air
     float mLiqSum = 0;
+    float wMix = 0;
     int2 bc = BucketOf(p.pred);
     for (int oy = -1; oy <= 1; oy++)
     for (int ox = -1; ox <= 1; ox++)
@@ -508,11 +563,17 @@ void CalcForces(uint3 tid : SV_DispatchThreadID)
             float pJ = PressureOf(mj, mJ, dJ.x);
             float npJ = NearPressureMul * mj.stiffness * dJ.y * mJ;
             float pPair = (pI + pJ) * 0.5;
-            if (q.mat != p.mat) pPair = max(pPair, 0.0);   // cohesion only within one material
+            bool mixes = false;
+            [branch] if (q.mat != p.mat)
+            {
+                mixes = Reactions[p.mat * MAT_COUNT + q.mat].y > 0.0;
+                if (!mixes) pPair = max(pPair, 0.0);   // cohesion only within one material and between melts that alloy
+            }
             force += dir * DDensityK(d) * (pPair / dJ.x);
             force += dir * DNearK(d) * ((npI + npJ) * 0.5 / dJ.y);
             float w = ViscK(d);
             wAll += w;
+            if (mixes) wMix += w;
             if (!(mj.flags & FLAG_GAS)) { wLiquid += w; mLiqSum += w * mJ; }
             if (mj.flags & FLAG_GRANULAR) { gvSum += q.vel * w; gwSum += w; dG += DensityK(d); }
             w *= min(mj.viscosity, viscI) / viscI;   // a pair rubs with the lower of the two viscosities
@@ -526,6 +587,14 @@ void CalcForces(uint3 tid : SV_DispatchThreadID)
         // explicit Archimedes lift for bubbles: SPH alone gives none next to a floor (no fluid below)
         float lift = clamp(mLiqSum / wLiquid / mI - 1.0, 0.0, 4.0) * (wLiquid / wAll);
         v.y -= GravityY * lift * DeltaTime;
+    }
+    if (wMix > 0)
+    {
+        // melts that alloy do not lie in layers: slowly drifting eddies stir them where they touch, until all is alike
+        float2 a = p.pos * 0.7 + float2(sin(SimTime * 1.3), cos(SimTime * 1.1)) * 3.0;
+        float2 b = p.pos * 0.27 + float2(cos(SimTime * 0.7), sin(SimTime * 0.9)) * 3.0;
+        float2 eddy = float2(-sin(a.x) * sin(a.y), -cos(a.x) * cos(a.y)) + float2(-sin(b.x) * sin(b.y), -cos(b.x) * cos(b.y));
+        v -= eddy * GravityY * MeltStir * saturate(3.0 * wMix / wAll) * DeltaTime;
     }
     if (wSum > 0)
     {
@@ -631,7 +700,11 @@ void Integrate(uint3 tid : SV_DispatchThreadID)
     if (InGrid(bc))
     {
         uint bf = CellFlagsR[CellIndex(bc)];
-        if ((bf & CELL_CONVEYOR) != 0 && IsSolid(bc)) v.x += (((bf & CELL_LEFT) ? -BeltSpeed : BeltSpeed) - v.x) * 0.25;
+        if ((bf & CELL_CONVEYOR) != 0 && IsSolid(bc))
+        {
+            float bv = BeltSpeed * Mats[CellMat[CellIndex(bc)]].beltSpeed;
+            v.x += (((bf & CELL_LEFT) ? -bv : bv) - v.x) * 0.25;
+        }
     }
 
     uint pend = Pending[id];
@@ -723,7 +796,7 @@ void HeatInit(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     {
         MatProps mp = Mats[m];
         T = CellTemp[i] + queued / mp.heatCap;
-        hc = float4(mp.heatCap, mp.conductivity, T, 0);
+        hc = float4(mp.heatCap, mp.conductivity * ((CellFlagsR[i] & (CELL_TROUGH | CELL_CONVEYOR | CELL_VALVE)) != 0u && mp.igniteT <= 0 ? LINING : 1.0), T, 0);
         AirPart[i] = 0;
     }
     else
@@ -754,6 +827,7 @@ void HeatDiffuse(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     float dQ = 0;
     uint m = CellMat[i];
     bool airI = m == 0 && PureAir(hc);
+    float rest = RestT(q), over = T - rest;
     for (int k = 0; k < 4; k++)
     {
         int2 nq = q + N4[k];
@@ -776,17 +850,17 @@ void HeatDiffuse(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
             G += min(hc.x, hj.x) * AirEddy * sp * HeatDt;
         }
         float Cred = hc.x * hj.x / (hc.x + hj.x);
-        dQ += min(G, 0.24 * Cred) * (Tj - T);
+        dQ += min(G, 0.24 * Cred) * (Tj - RestT(nq) - over);
     }
     float Tn = T + dQ / hc.x;
-    if (m != 0) Tn += (AMBIENT_T - Tn) * saturate(Mats[m].ambient * HeatDt);
+    if (m != 0) Tn += (rest - Tn) * saturate(Mats[m].ambient * HeatDt);
     else if (airI)
     {
         // radiation / mixing with the environment: weak near the ground (moving air carries heat
         // itself now), strong high above the skyline so warm plumes fade out; none under a roof
         float h = (float)(q.y * 2 + 1 - SkyRaw[q.x * 2]);
         float r = h > 0 ? AirAmbient + AirAmbientHigh * saturate((h - 60.0) / 200.0) : AirRefresh;
-        Tn += (AMBIENT_T - Tn) * saturate(r * HeatDt);
+        Tn += (rest - Tn) * saturate(r * HeatDt);
     }
     HeatTOut[i] = Tn;
 }
@@ -807,16 +881,21 @@ void HeatFinish(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 [numthreads(TILE, TILE, 1)]
 void AirPressureK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 {
-    uint i = (uint)CubeIndex(TileCube(gid, gtid));
+    int2 q = TileCube(gid, gtid);
+    uint i = (uint)CubeIndex(q);
     float p = 0;
     if (CellMatR[i] == 0)
     {
         float vol = max(1.0 - AirPart[i].x * AirOcc, 0.15);
-        float th = (CellTemp[i] + 273.15) / 293.15;
+        float th = 1.0 + (CellTemp[i] - RestT(q)) / 293.15;
         p = AirK * (min(AirRho[i] * th / vol, 4.0) - 1.0);
     }
     AirP[i] = p;
 }
+
+// Liquid at rest and at room temperature (a lake, a full tank). Its particles tremble all the time, and through the
+// drag and the space they leave that pumped a breeze over every pond, keeping a dome of 170 tiles awake around it.
+bool Still(uint i) { float4 p = AirPart[i]; return p.w > 0.5 && abs(CellTemp[i] - RestOf(i)) < 1.5 && dot(p.yz, p.yz) < CalmV * CalmV; }
 
 // new velocity of one face of cube q: a = 0 right face, 1 top face
 float FaceVel(int2 q, uint i, int a)
@@ -826,6 +905,7 @@ float FaceVel(int2 q, uint i, int a)
     if (!InCubes(qn)) return 0;
     uint j = (uint)CubeIndex(qn);
     if (CellMatR[j] != 0 || TileAct[TileOfCube(qn)] == 0) return 0;   // wall, or sleeping air
+    if (Still(i) || Still(j)) return 0;                                // still water is a wall too
     float u0 = a == 0 ? AirVel[i].x : AirVel[i].y;
     float u = u0;
     float rhoF = max(0.5 * (AirRho[i] + AirRho[j]), 0.2);
@@ -833,7 +913,7 @@ float FaceVel(int2 q, uint i, int a)
     if (a == 1)
     {
         float Tf = 0.5 * (CellTemp[i] + CellTemp[j]);
-        acc += AirBuoy * (Tf - AMBIENT_T) / (Tf + 273.15);
+        acc += AirBuoy * (Tf - 0.5 * (RestT(q) + RestT(qn))) / (Tf + 273.15);
     }
     u += acc * AirDt;
     float4 pa = AirPart[i], pb = AirPart[j];
@@ -867,14 +947,16 @@ void AirVelocityK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     AirVelB[i] = un;
 }
 
-// donor-cell transport of air mass and heat (energy = mass * T is conserved)
+// donor-cell transport of air mass and heat (energy = mass * T is conserved). T is counted from the rest temperature of the
+// place: a draught through a shaft would otherwise carry the surface's warmth down and keep all of its tiles awake.
 [numthreads(TILE, TILE, 1)]
 void AirAdvectK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 {
     int2 q = TileCube(gid, gtid);
     uint i = (uint)CubeIndex(q);
     if (CellMatR[i] != 0) return;
-    float r = AirRho[i], T = CellTemp[i];
+    float rest = RestT(q);
+    float r = AirRho[i], T = CellTemp[i] - rest;
     float2 u = AirVelB[i];
     float mOut = 0, eOut = 0;
     [unroll] for (int a = 0; a < 2; a++)
@@ -885,7 +967,7 @@ void AirAdvectK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
         {
             uint j = (uint)CubeIndex(qo);
             float f = u[a] * AirDt * (u[a] > 0 ? r : AirRho[j]);
-            mOut += f; eOut += f * (u[a] > 0 ? T : CellTemp[j]);
+            mOut += f; eOut += f * (u[a] > 0 ? T : CellTemp[j] - RestT(qo));
         }
         int2 qi = q - d;                       // face owned by the neighbour
         if (InCubes(qi))
@@ -895,14 +977,14 @@ void AirAdvectK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
             if (ui != 0)
             {
                 float f = ui * AirDt * (ui > 0 ? AirRho[j] : r);
-                mOut -= f; eOut -= f * (ui > 0 ? CellTemp[j] : T);
+                mOut -= f; eOut -= f * (ui > 0 ? CellTemp[j] - RestT(qi) : T);
             }
         }
     }
     float rn = r - mOut;
     float Tn = rn > 0.02 ? (r * T - eOut) / rn : T;
     AirRhoB[i] = max(rn, 0.02);
-    AirTB[i] = clamp(Tn, -100.0, 3000.0);
+    AirTB[i] = clamp(Tn + rest, -100.0, 3000.0);
 }
 
 [numthreads(TILE, TILE, 1)]
@@ -922,21 +1004,22 @@ void AirFinishK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gi :
 {
     if (gi == 0) gBusy = 0;
     GroupMemoryBarrierWithGroupSync();
-    uint i = (uint)CubeIndex(TileCube(gid, gtid));
+    int2 q = TileCube(gid, gtid);
+    uint i = (uint)CubeIndex(q);
     uint m = CellMatR[i];
-    float T = CellTemp[i];
+    float T = CellTemp[i], rest = RestT(q);
     bool busy;
-    if (m != 0) busy = abs(T - AMBIENT_T) > 1.0;
+    if (m != 0) busy = abs(T - rest) > 1.0;
     else
     {
         float2 v = AirVel[i];
-        busy = !PureAir(HeatCell[i]) || abs(T - AMBIENT_T) > SleepT || abs(AirRho[i] - 1.0) > SleepRho || abs(v.x) + abs(v.y) > SleepV;
+        busy = !PureAir(HeatCell[i]) || abs(T - rest) > SleepT || abs(AirRho[i] - 1.0) > SleepRho || abs(v.x) + abs(v.y) > SleepV;
     }
     if (busy) InterlockedOr(gBusy, 1u);
     GroupMemoryBarrierWithGroupSync();
     uint t = ActiveTilesR[gid.x];
     if (gi == 0) { TileKeep[t] = gBusy; TileMark[t] = 0; }
-    if (gBusy == 0 && m == 0) { AirRho[i] = 1.0; AirVel[i] = 0; CellTemp[i] = AMBIENT_T; }
+    if (gBusy == 0 && m == 0) { AirRho[i] = 1.0; AirVel[i] = 0; CellTemp[i] = rest; }
 }
 
 // ---------------------------------------------------------------- active tiles
@@ -981,12 +1064,21 @@ void ResetGrid(uint3 tid : SV_DispatchThreadID)
     uint i = tid.x;
     if (i >= (uint)(CubesW * CubesH)) return;
     CellMat[i] = 0;
-    CellTemp[i] = AMBIENT_T;
-    HeatCell[i] = float4(AirCap, AirCond, AMBIENT_T, 9.0);
-    HeatTIn[i] = AMBIENT_T;
-    HeatTOut[i] = AMBIENT_T;
     HeatDelta[i] = 0;
     for (int k = 0; k < 8; k++) HeatAccum[i * 8 + k] = 0;
+}
+
+// Everything at rest: after ResetGrid, and once the terrain is there.
+[numthreads(THREADS, 1, 1)]
+void RestGrid(uint3 tid : SV_DispatchThreadID)
+{
+    uint i = tid.x;
+    if (i >= (uint)(CubesW * CubesH)) return;
+    float T = RestOf(i);
+    CellTemp[i] = T;
+    HeatCell[i] = float4(AirCap, AirCond, T, 9.0);
+    HeatTIn[i] = T;
+    HeatTOut[i] = T;
 }
 
 [numthreads(THREADS, 1, 1)]
@@ -1001,6 +1093,27 @@ void ResetAir(uint3 tid : SV_DispatchThreadID)
     AirPart[i] = 0;
     CellFlags[i] = 0;
 }
+
+// How fast a particle of water at p dries away, as a multiple of what a lone drop does at 20 degrees:
+// - nothing at EvapFrom degrees and below (deep ground is colder than that), quickly more above it;
+// - by its contact with anything that is not water, so the inside of a pool gives nothing;
+// - much slower over a lot of water: a pool EvapDepth cubes deep at half the rate, a lake hardly at all. The depth is a mean
+//   over 5 columns around it, so the shallow rim of a lake belongs to the lake and a wet floor is a puddle however wide.
+float Drying(float2 p, float t)
+{
+    float warm = (t - EvapFrom) / (AMBIENT_T - EvapFrom);
+    if (warm <= 0.0) return 0.0;
+    int2 q = CubeOf(p);
+    float touch = 0;
+    for (int k = 0; k < 4; k++) { int2 n = q + N4[k]; touch += InCubes(n) ? 1.0 - AirPartR[CubeIndex(n)].x : 1.0; }
+    if (touch <= 0.05) return 0.0;
+    float deep = 0;
+    for (int dx = -8; dx <= 8; dx += 4)
+        for (int dy = -7; dy <= 7; dy++) { int2 n = q + int2(dx, dy); if (InCubes(n)) deep += AirPartR[CubeIndex(n)].x; }
+    float d = deep / 5.0 / EvapDepth;
+    return min(warm * warm, 10.0) * touch * 0.25 / (1.0 + d * d * d);
+}
+#define EVAP_TURNS 64.0      // a particle is looked at once in so many frames, with the chance of all of them at once
 
 [numthreads(THREADS, 1, 1)]
 void HeatApply(uint3 tid : SV_DispatchThreadID)
@@ -1023,10 +1136,16 @@ void HeatApply(uint3 tid : SV_DispatchThreadID)
         T0 += w[k] * HeatCellR[j].z;
     }
     p.temp += dT + HeatMix * (T0 - p.temp);
-    p.temp += (AMBIENT_T - p.temp) * saturate(m.ambient * FrameTime);
+    p.temp += (RestT(pc >> 1) - p.temp) * saturate(m.ambient * FrameTime);
     float skyH = (float)(pc.y - SkyMaxR[pc.x]);      // height above the skyline: plume disperses higher up
     if ((m.flags & FLAG_GAS) && skyH > 0 && Rand01(id * 613u + FrameSeed + 29u) < GasDissipate * saturate((skyH - 40.0) / 160.0) * FrameTime)
     { Latent[id] = 0; Kill(id, p); return; }   // a plume in open air thins out with height
+
+    // Water dries up particle by particle. Everyone draws lots, so the work is spread evenly over the frames and what
+    // dries does not depend on how much water there is elsewhere.
+    if (m.evaporate > 0 && Rand01(id * 1543u + FrameSeed + 41u) * EVAP_TURNS < 1.0
+        && Rand01(id * 787u + FrameSeed + 97u) < m.evaporate * FrameTime * EVAP_TURNS * Drying(p.pos, p.temp))
+    { Latent[id] = 0; Kill(id, p); return; }
 
     // condensation film: gas touching a colder solid wall gives heat to it strongly (one-way:
     // a wall hotter than the gas does not heat it this way). The wall's share is queued in its
@@ -1086,8 +1205,10 @@ void HeatApply(uint3 tid : SV_DispatchThreadID)
             if (t.flags & FLAG_SOLID)
             {
                 // a whole cube needs PartPerCube particles: each freezing particle leaves and makes
-                // the cube with probability 1/PartPerCube
-                if (length(p.vel) < 6.0 && Rand01(id * 977u + FrameSeed) < 0.15)
+                // the cube with probability 1/PartPerCube. Only on something solid: a drop falling past a wall
+                // stays liquid until it lands, or a trickle would build a pillar in mid-air
+                int2 bed = (pc >> 1) - int2(0, 1);
+                if (length(p.vel) < 6.0 && (!InCubes(bed) || CellMat[CubeIndex(bed)] != 0) && Rand01(id * 977u + FrameSeed) < 0.15)
                 {
                     if (Rand01(id * 461u + FrameSeed + 7u) < 1.0 / PartPerCube)
                     {
@@ -1125,7 +1246,7 @@ void MeltCells(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     uint m = CellMat[i];
     if (m == 0) return;
     MatProps mp = Mats[m];
-    if (mp.hotTo == 0 || CellTemp[i] <= mp.hotT) return;
+    if (mp.hotTo == 0 || CellTemp[i] <= ((CellFlags[i] & CELL_RICH) != 0u ? RICH_MELT : mp.hotT)) return;
     CellMat[i] = 0;
     CellFlags[i] = 0;
     float T = CellTemp[i] - mp.hotLatent;
@@ -1155,16 +1276,17 @@ void PowderK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     bool valve = false;
     uint fd = InCubes(qd) ? CellFlags[CubeIndex(qd)] : 0u;
     if (PowderFree(qd)) target = qd;
-    else if ((fd & CELL_CONVEYOR) != 0) return;   // a belt holds what lies on it
     else if ((fd & CELL_VALVE) != 0 && ValveDir(fd).y < 0)
     {
-        // a downward valve: falls through it if let through and there is room below, else rests on it
+        // a downward valve: falls through it if let through and there is room below, else rests on it. One that was
+        // put into a belt is a belt on top too (ConveyorK): what does not fall through rides on
         if (!ValvePasses(fd, m)) return;
         int2 qe = ValveExitW(qd, int2(0, -1));
         if (qe.x < 0 || !PowderFree(qe)) return;
         target = qe;
         valve = true;
     }
+    else if ((fd & CELL_CONVEYOR) != 0) return;   // a belt holds what lies on it
     else
     {
         int dx = (PowderPass & 2) ? 1 : -1;
@@ -1174,6 +1296,7 @@ void PowderK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     uint j = (uint)CubeIndex(target);
     bool wet = AirPart[j].x > 0.05;
     if (wet && Mats[m].mass < 1.0) return;                              // lighter than water (logs, leaves): floats
+    TileKeep[TileOfCube(q)] = 1;    // it can fall: awake until it does, else a cube missed by the dice hangs in the air
     float rate = wet ? PowderLiquidRate : PowderRate;                   // sinking through a liquid is slow
     if (Rand01(i * 2654435761u + FrameSeed + (uint)PowderPass) >= rate) return;
     if (valve)
@@ -1189,7 +1312,6 @@ void PowderK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     uint f = CellFlags[j]; CellFlags[j] = CellFlags[i]; CellFlags[i] = f;
     float r = AirRho[j]; AirRho[j] = AirRho[i]; AirRho[i] = r;
     TileKeep[TileOfCube(target)] = 1;
-    TileKeep[TileOfCube(q)] = 1;
 }
 
 // ---------------------------------------------------------------- dynamic objects (wheels)
@@ -1251,6 +1373,22 @@ void SkyRawK(uint3 tid : SV_DispatchThreadID)
     SkyRaw[x] = top;
 }
 
+// Highest solid cube of every column of cubes; loose ones do not count: they will not stay there.
+// Runs only while a launcher is being placed (FluidSim.ReadHardTop).
+[numthreads(64, 1, 1)]
+void HardTopK(uint3 tid : SV_DispatchThreadID)
+{
+    int x = (int)tid.x;
+    if (x >= CubesW) return;
+    int top = -1;
+    for (int y = CubesH - 1; y >= 0; y--)
+    {
+        uint m = CellMat[CubeIndex(int2(x, y))];
+        if (m != 0 && !(Mats[m].flags & FLAG_POWDER)) { top = y; break; }
+    }
+    HardTop[x] = top;
+}
+
 [numthreads(64, 1, 1)]
 void SkyMaxK(uint3 tid : SV_DispatchThreadID)
 {
@@ -1264,6 +1402,9 @@ void SkyMaxK(uint3 tid : SV_DispatchThreadID)
 // ---------------------------------------------------------------- editor brushes (whole cubes)
 bool InBrush(int2 q) { return distance(float2(q) * 2.0 + 1.0, BrushPos) <= BrushRadius + 0.5; }
 
+// What is put into the world at room temperature is as warm as the place.
+float NewTemp(int2 q) { return BrushTemp == AMBIENT_T ? RestT(q) : BrushTemp; }
+
 [numthreads(8, 8, 1)]
 void BrushCells(uint3 tid : SV_DispatchThreadID)
 {
@@ -1272,12 +1413,12 @@ void BrushCells(uint3 tid : SV_DispatchThreadID)
     if (!InCubes(q) || !InBrush(q)) return;
     uint i = (uint)CubeIndex(q);
     TileKeep[TileOfCube(q)] = 1;   // wake the tile so the edit takes part in heat and air flow
-    if (BrushMode == 0) { CellMat[i] = (uint)BrushMat; CellTemp[i] = BrushTemp; CellFlags[i] = BrushFlagsVal; }
+    if (BrushMode == 0) { CellMat[i] = (uint)BrushMat; CellTemp[i] = NewTemp(q); CellFlags[i] = BrushFlagsVal; }
     else if (BrushMode == 1)
     {
         uint m = CellMat[i];
         if (m != 0) InterlockedAdd(CollectBuf[(CellFlags[i] & CELL_BUILT) ? MAT_COUNT + m : m], 1);
-        CellMat[i] = 0; CellTemp[i] = AMBIENT_T; CellFlags[i] = 0; AirRho[i] = 1.0;
+        CellMat[i] = 0; CellTemp[i] = RestT(q); CellFlags[i] = 0; AirRho[i] = 1.0;
     }
     else if (BrushMode == 2) { if (CellMat[i] != 0) CellTemp[i] = clamp(CellTemp[i] + BrushHeat * FrameTime, -50.0, 3000.0); }
     else if (BrushMode == 4)
@@ -1293,8 +1434,7 @@ void BrushCells(uint3 tid : SV_DispatchThreadID)
         uint bit = tid.y * BuildN + tid.x;
         uint word = bit < 32u ? BuildMaskLo : BuildMaskHi;
         if (((word >> (bit & 31u)) & 1u) == 0u || CellMat[i] != 0) return;   // overlap with what stands there is free
-        CellMat[i] = (uint)BrushMat; CellTemp[i] = BrushTemp; CellFlags[i] = BuildFlags;
-        if (BuildSpend != 0) InterlockedAdd(CollectBuf[MAT_COUNT + BrushMat], -1);
+        CellMat[i] = (uint)BrushMat; CellTemp[i] = NewTemp(q); CellFlags[i] = BuildFlags;
     }
 }
 
@@ -1331,7 +1471,7 @@ void SpawnCells(uint3 tid : SV_DispatchThreadID)
     float4 ap = AirPart[i];
     if (ap.x > 0.3) return;                  // already holds particles (last heat step or this stroke)
     uint n = PartsForCube(i * 7u + FrameSeed);
-    for (uint k = 0; k < n; k++) SpawnInCube(q, k, n, (uint)BrushMat, BrushTemp, i * 7u + k);
+    for (uint k = 0; k < n; k++) SpawnInCube(q, k, n, (uint)BrushMat, NewTemp(q), i * 7u + k);
     ap.x = 1.0;                              // mark occupied until the next heat step
     AirPart[i] = ap;
 }
@@ -1369,13 +1509,35 @@ void Probe(uint3 tid : SV_DispatchThreadID)
     int2 c = int2(floor(ProbePos));
     if (!InGrid(c)) { ProbeBuf[0] = -1; return; }
     uint i = (uint)CellIndex(c);
-    uint m = CellMat[i];
+    uint m = CellMatR[i];
     uint b = BucketIndex(BucketOf(ProbePos));
     uint cnt = BucketCount[b];
     ProbeBuf[0] = (float)m;
     ProbeBuf[1] = m != 0 ? CellTemp[i] : HeatCell[i].z;
     ProbeBuf[2] = (float)cnt;
     ProbeBuf[3] = (cnt > 0 && m == 0 && BucketStart[b] < Counters[0]) ? (float)Particles[BucketStart[b]].mat : 0.0;
+    // for the card of what is under the cursor: what kind of cube it is (FluidSim.Probe*), how deep it is hidden, else
+    // the particle nearest to the point, and the temperature of the one or the other
+    uint f = CellFlagsR[i];
+    ProbeBuf[4] = (float)((f & 31u) | ((f & CELL_TROUGH) != 0u ? 32u : 0u) | ((f & CELL_RICH) != 0u ? 64u : 0u));
+    ProbeBuf[5] = Reveal[i];
+    float best = 1.5, T = CellTemp[i];
+    uint near = 0;
+    if (m == 0)
+        for (int k = 0; k < 9; k++)
+        {
+            uint nb = BucketIndex(BucketOf(ProbePos) + int2(k % 3 - 1, k / 3 - 1));
+            uint first = BucketStart[nb], n = min(BucketCount[nb], 64u);
+            for (uint j = first; j < first + n && j < Counters[0]; j++)
+            {
+                Particle p = Particles[j];
+                float d = distance(p.pos, ProbePos);
+                if (p.mat == 0 || d >= best) continue;
+                best = d; near = p.mat; T = p.temp;
+            }
+        }
+    ProbeBuf[6] = (float)near;
+    ProbeBuf[7] = T;
 }
 
 // ---------------------------------------------------------------- player tools and machines
@@ -1388,13 +1550,18 @@ uint MaskBit(uint2 t)
 
 void ClearCube(uint i)
 {
-    CellMat[i] = 0; CellTemp[i] = AMBIENT_T; CellFlags[i] = 0; AirRho[i] = 1.0;
+    CellMat[i] = 0; CellTemp[i] = RestOf(i); CellFlags[i] = 0; AirRho[i] = 1.0;
 }
 
 // On a block of cubes (BrushMinX/Y, BrushW/H):
 // ToolMode 0 - mining: natural cubes of ToolMat crumble into the loose ToolMat2 (it falls by itself)
-// ToolMode 1 - deconstruct: built cubes are removed and refunded 1:1 (CollectBuf, built slot)
-// ToolMode 2 - drill: every natural cube is removed and counted in OpBuf[OpSlot * MAT_COUNT + material]
+// ToolMode 1 - deconstruct: built cubes are removed and counted in OpBuf[OpSlot * OP_STRIDE + material]
+//              (conveyor cubes apart, at + MAT_COUNT: a belt has a price of its own)
+// ToolMode 2 - drill: every natural cube is removed and counted the same way; a cube of a rich vein is counted at
+//              + MAT_COUNT and stays, unless its BuildMask bit says this was the last of its ore
+// ToolMode 3 - clear a building site: loose cubes are removed and counted
+// ToolMode 4 - take down a machine's body: built cubes are removed, not counted (its price is known to the CPU)
+// ToolMode 5 - look at a machine's body, nothing changes: built cubes are counted, burning ones also at + MAT_COUNT
 [numthreads(8, 8, 1)]
 void MineK(uint3 tid : SV_DispatchThreadID)
 {
@@ -1408,25 +1575,44 @@ void MineK(uint3 tid : SV_DispatchThreadID)
     bool built = (CellFlags[i] & CELL_BUILT) != 0;
     if (ToolMode == 0)
     {
-        if (built || m != ToolMat) return;
+        if (built || m != ToolMat || (CellFlags[i] & CELL_RICH) != 0u) return;
         CellMat[i] = ToolMat2;
     }
     else if (ToolMode == 1)
     {
         if (!built) return;
-        InterlockedAdd(CollectBuf[MAT_COUNT + m], 1);
+        InterlockedAdd(OpBuf[OpSlot * OP_STRIDE + ((CellFlags[i] & CELL_CONVEYOR) ? MAT_COUNT : 0) + m], 1);
         ClearCube(i);
+    }
+    else if (ToolMode == 3)
+    {
+        if (!(Mats[m].flags & FLAG_POWDER)) return;
+        InterlockedAdd(OpBuf[OpSlot * OP_STRIDE + m], 1);
+        ClearCube(i);
+    }
+    else if (ToolMode == 4)
+    {
+        if (!built) return;
+        ClearCube(i);
+    }
+    else if (ToolMode == 5)
+    {
+        if (!built) return;
+        InterlockedAdd(OpBuf[OpSlot * OP_STRIDE + m], 1);
+        if ((CellFlags[i] & CELL_BURNING) != 0u) InterlockedAdd(OpBuf[OpSlot * OP_STRIDE + MAT_COUNT + m], 1);
+        return;
     }
     else
     {
         if (built) return;
-        InterlockedAdd(OpBuf[OpSlot * MAT_COUNT + m], 1);
-        ClearCube(i);
+        bool rich = (CellFlags[i] & CELL_RICH) != 0u;
+        InterlockedAdd(OpBuf[OpSlot * OP_STRIDE + (rich ? MAT_COUNT : 0) + m], 1);
+        if (!rich || MaskBit(tid.xy) != 0u) ClearCube(i);
     }
     TileKeep[TileOfCube(q)] = 1;
 }
 
-// Grab hook: takes loose cubes of ToolMat under the brush until the hand is full. OpBuf[OpSlot*MAT_COUNT]
+// Grab hook: takes loose cubes of ToolMat under the brush until the hand is full. OpBuf[OpSlot * OP_STRIDE]
 // counts attempts (the CPU clamps it to GrabCap), [+1] sums the temperatures of the cubes taken.
 [numthreads(8, 8, 1)]
 void GrabK(uint3 tid : SV_DispatchThreadID)
@@ -1437,43 +1623,98 @@ void GrabK(uint3 tid : SV_DispatchThreadID)
     uint i = (uint)CubeIndex(q);
     if (CellMat[i] != ToolMat || !(Mats[ToolMat].flags & FLAG_POWDER)) return;
     int prev;
-    InterlockedAdd(OpBuf[OpSlot * MAT_COUNT], 1, prev);
+    InterlockedAdd(OpBuf[OpSlot * OP_STRIDE], 1, prev);
     if ((uint)prev >= GrabCap) return;
-    InterlockedAdd(OpBuf[OpSlot * MAT_COUNT + 1], (int)round(CellTemp[i]));
+    InterlockedAdd(OpBuf[OpSlot * OP_STRIDE + 1], (int)round(CellTemp[i]));
     ClearCube(i);
     TileKeep[TileOfCube(q)] = 1;
 }
 
-// Drops DropCount loose cubes of ToolMat into free cubes under the brush; OpBuf[OpSlot*MAT_COUNT] counts them.
+#define DROP_WET 0.3        // a cube that holds more liquid than this is not free
+// The hook lets go only where its load can get to from the cursor (Reach.cs); refunds and the like use the whole brush.
+bool DropHere(uint2 t, int2 q)
+{
+    if (DropMasked == 0) return InBrush(q);
+    uint n = t.y * (uint)BrushW + t.x;
+    return ((DropMask[n >> 5] >> (n & 31u)) & 1u) != 0u;
+}
+
+// Drops DropCount loose cubes of ToolMat into free cubes under the brush; OpBuf[OpSlot * OP_STRIDE] counts them.
 [numthreads(8, 8, 1)]
 void DropK(uint3 tid : SV_DispatchThreadID)
 {
     if (tid.x >= (uint)BrushW || tid.y >= (uint)BrushH) return;
     int2 q = int2(BrushMinX, BrushMinY) + int2(tid.xy);
-    if (!InCubes(q) || !InBrush(q)) return;
+    if (!InCubes(q) || !DropHere(tid.xy, q)) return;
     uint i = (uint)CubeIndex(q);
-    if (CellMat[i] != 0 || AirPart[i].x > 0.3) return;
+    if (CellMat[i] != 0 || AirPart[i].x > DROP_WET) return;
     int prev;
-    InterlockedAdd(OpBuf[OpSlot * MAT_COUNT], 1, prev);
+    InterlockedAdd(OpBuf[OpSlot * OP_STRIDE], 1, prev);
     if (prev >= DropCount) return;
     CellMat[i] = ToolMat; CellTemp[i] = ToolTemp; CellFlags[i] = 0;
     TileKeep[TileOfCube(q)] = 1;
 }
 
-// Tree collapse: listed cubes turn into the given (loose) material.
+// Grab hook, liquids: takes particles of ToolMat under the brush. Counts like GrabK, but in particles.
+[numthreads(THREADS, 1, 1)]
+void GrabFluidK(uint3 tid : SV_DispatchThreadID)
+{
+    uint id = tid.x;
+    if (!Live(id)) return;
+    Particle p = Particles[id];
+    if (p.mat != ToolMat || distance(p.pos, BrushPos) > BrushRadius) return;
+    int prev;
+    InterlockedAdd(OpBuf[OpSlot * OP_STRIDE], 1, prev);
+    if ((uint)prev >= GrabCap) return;
+    InterlockedAdd(OpBuf[OpSlot * OP_STRIDE + 1], (int)round(p.temp));
+    Kill(id, p);
+}
+
+// Pours DropCount particles of ToolMat into the cubes under the brush, as many into each as it has room for;
+// OpBuf[OpSlot * OP_STRIDE] counts them.
+[numthreads(8, 8, 1)]
+void DropFluidK(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= (uint)BrushW || tid.y >= (uint)BrushH) return;
+    int2 q = int2(BrushMinX, BrushMinY) + int2(tid.xy);
+    if (!InCubes(q) || !DropHere(tid.xy, q)) return;
+    uint i = (uint)CubeIndex(q);
+    if (CellMat[i] != 0) return;
+    float4 ap = AirPart[i];
+    if (ap.x > DROP_WET) return;
+    int n = (int)PartsForCube(i * 7u + FrameSeed), prev;
+    InterlockedAdd(OpBuf[OpSlot * OP_STRIDE], n, prev);
+    n = min(n, DropCount - prev);
+    if (n <= 0) return;
+    for (int k = 0; k < n; k++) SpawnInCube(q, (uint)k, (uint)n, ToolMat, ToolTemp, i * 7u + (uint)k);
+    ap.x = 1.0;                              // occupied until the next heat step
+    AirPart[i] = ap;
+}
+
+// Tree collapse: listed cubes turn into the given (loose) material. Tree growth (ConvGrow): the same for empty cubes
+// too, 0 clears a cube, but what the player built and materials outside the mask are left alone.
 [numthreads(THREADS, 1, 1)]
 void ConvertListK(uint3 tid : SV_DispatchThreadID)
 {
     if (tid.x >= ConvCount) return;
     uint v = ConvList[tid.x];
-    uint i = v & 0xFFFFFFu;
-    if (CellMat[i] == 0) return;
-    CellMat[i] = v >> 24;
+    uint i = v & 0xFFFFFFu, m = CellMat[i], to = v >> 24;
+    if (ConvGrow != 0)
+    {
+        if (!HasMat(uint2(ConvMaskLo, ConvMaskHi), m) || (m != 0 && (CellFlags[i] & CELL_BUILT) != 0u)) return;
+        if (to == 0u) ClearCube(i);
+        else if (m == 0u) CellFlags[i] = 0;
+    }
+    else if (m == 0) return;
+    if (to != 0u) CellMat[i] = to;
     TileKeep[TileOfCube(int2(i % (uint)CubesW, i / (uint)CubesW))] = 1;
 }
 
 // Conveyors: a loose cube resting on a belt (directly or on up to three loose cubes stacked on it) moves one
-// cube along the belt. A belt cube in the way is a step of a diagonal belt: the cube climbs over it.
+// cube along the belt. Belt cubes in the way are a step of an inclined belt, or the underside of one that crosses
+// this belt: the cube goes up through them (at most BELT_CLIMB) and lands on top, so crossing belts merge.
+// A belt steps every ConveyorEvery / beltSpeed frames; even and odd columns take turns.
+#define BELT_CLIMB 3
 [numthreads(TILE, TILE, 1)]
 void ConveyorK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 {
@@ -1482,6 +1723,7 @@ void ConveyorK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     uint m = CellMat[i];
     if (m == 0 || !(Mats[m].flags & FLAG_POWDER)) return;
     int dir = 0;
+    uint beltMat = 0;
     for (int k = 1; k <= 4; k++)
     {
         int2 b = q - int2(0, k);
@@ -1490,12 +1732,13 @@ void ConveyorK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
         uint bm = CellMat[j];
         if (bm == 0) break;
         uint f = CellFlags[j];
-        if (f & CELL_CONVEYOR) { dir = (f & CELL_LEFT) ? -1 : 1; break; }
+        if (f & CELL_CONVEYOR) { dir = (f & CELL_LEFT) ? -1 : 1; beltMat = bm; break; }
         if (!(Mats[bm].flags & FLAG_POWDER)) break;
     }
     if (dir == 0) return;
     TileKeep[TileOfCube(q)] = 1;    // a belt carrying something stays awake between its steps
-    if (ConveyorPhase < 0 || ((uint)q.x & 1u) != (uint)ConveyorPhase) return;
+    uint every = (uint)max(1.0, round(ConveyorEvery / max(Mats[beltMat].beltSpeed, 0.05)));
+    if (ConveyorFrame % every != 0u || ((uint)q.x & 1u) != ((ConveyorFrame / every) & 1u)) return;
     int2 t = q + int2(dir, 0);
     if (!InCubes(t)) return;
     uint ti = (uint)CubeIndex(t);
@@ -1506,36 +1749,202 @@ void ConveyorK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
         if (ValveDir(tf).x != dir || !ValvePasses(tf, m)) return;
         t = ValveExitW(t, int2(dir, 0));
         if (t.x < 0) return;
+        // put into a rising belt: that goes on higher up behind the valve
+        for (int s = BELT_CLIMB; s > 0; s--)
+        {
+            int2 b = t + int2(0, s - 1);
+            if (!InCubes(b + int2(0, 1))) continue;
+            uint bi = (uint)CubeIndex(b);
+            if (CellMat[bi] == 0 || (CellFlags[bi] & (CELL_CONVEYOR | CELL_SLOPE)) != (CELL_CONVEYOR | CELL_SLOPE)) continue;
+            t = b + int2(0, 1);
+            break;
+        }
         ti = (uint)CubeIndex(t);
         if (CellMat[ti] != 0) return;
     }
     else if (CellMat[ti] != 0)
     {
-        if (!(CellFlags[ti] & CELL_CONVEYOR)) return;
-        t += int2(0, 1);
-        if (!InCubes(t)) return;
-        ti = (uint)CubeIndex(t);
+        for (int up = 0; up < BELT_CLIMB && CellMat[ti] != 0; up++)
+        {
+            if (!(CellFlags[ti] & CELL_CONVEYOR)) return;
+            t += int2(0, 1);
+            if (!InCubes(t)) return;
+            ti = (uint)CubeIndex(t);
+        }
         if (CellMat[ti] != 0) return;
     }
     if (AirPart[ti].x > 0.95) return;
     uint orig;
     InterlockedCompareExchange(CellMat[ti], 0u, m, orig);
     if (orig != 0) return;
-    CellMat[i] = 0;
-    CellTemp[ti] = CellTemp[i]; CellTemp[i] = AMBIENT_T;
+    CellTemp[ti] = CellTemp[i]; CellTemp[i] = RestT(q);
     CellFlags[ti] = CellFlags[i]; CellFlags[i] = 0;
     float r = AirRho[ti]; AirRho[ti] = AirRho[i]; AirRho[i] = r;
+    CellMat[i] = 0;                 // freed last: where belts of different speeds meet, a neighbour may step in at once
     TileKeep[TileOfCube(t)] = 1;
     TileKeep[TileOfCube(q)] = 1;
+}
+
+// ---------------------------------------------------------------- machine ports
+// Storages and sawmills keep their contents on the CPU; their ports are cubes of the wall, listed by the CPU
+// every conveyor step. Entry: x = port cube index, y = outward direction (VALVE_DIR index) | 4 for an output,
+// zw = input: mask of the materials it takes (HasMat) / output: z = the material to put out, w = its temperature
+// (0: ambient; ingots come out of the casting machine hot). An input takes one loose cube lying
+// right outside it (brought by a belt, or a heap leaning on it), or one cube higher or lower: a belt may end a
+// little off, an inclined one above all. An output puts one cube there if the cube is free
+// (on top of a belt cube in the way), so goods leave no faster than a belt carries them off.
+// y | 8: an output that works only onto a belt; the result is 2 while there is none (z = 0 just asks).
+// y | 16: an output of a bowl (drill, planter): the cube comes from the bowl's bottom row behind the port, z cubes wide.
+[numthreads(64, 1, 1)]
+void PortK(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= PortCount) return;
+    uint4 e = PortList[tid.x];
+    int2 o0 = int2(e.x % (uint)CubesW, e.x / (uint)CubesW), o = o0 + VALVE_DIR[e.y & 3u];
+    uint res = 0;
+    if ((e.y & 4u) != 0u)
+    {
+        int2 u = o - int2(0, 1);
+        bool belt = InCubes(u) && CellMat[CubeIndex(u)] != 0 && (CellFlags[CubeIndex(u)] & CELL_CONVEYOR) != 0u;
+        if (InCubes(o) && CellMat[CubeIndex(o)] != 0 && (CellFlags[CubeIndex(o)] & CELL_CONVEYOR) != 0u) { o.y += 1; belt = true; }
+        if ((e.y & 8u) != 0u && !belt) res = 2;
+        else if (InCubes(o) && e.z != 0u)
+        {
+            uint j = (uint)CubeIndex(o);
+            if (CellMat[j] == 0 && AirPart[j].x < 0.3)
+            {
+                uint put = e.z, flags = 0, from = INVALID, orig;
+                float temp = e.w != 0u ? (float)e.w : RestT(o);
+                if ((e.y & 16u) != 0u)
+                {
+                    put = 0;
+                    for (uint n = 1; n <= e.z && put == 0u; n++)
+                    {
+                        int2 s = o0 - VALVE_DIR[e.y & 3u] * (int)n;
+                        if (!InCubes(s)) continue;
+                        uint si = (uint)CubeIndex(s);
+                        uint sm = CellMat[si];
+                        if (sm == 0u || !(Mats[sm].flags & FLAG_POWDER)) continue;
+                        InterlockedCompareExchange(CellMat[si], sm, 0u, orig);      // two ports may share a bowl
+                        if (orig != sm) continue;
+                        put = sm; from = si; temp = CellTemp[si]; flags = CellFlags[si];
+                    }
+                }
+                if (put != 0u)
+                {
+                    InterlockedCompareExchange(CellMat[j], 0u, put, orig);
+                    if (orig == 0u)
+                    {
+                        CellTemp[j] = temp; CellFlags[j] = flags; res = 1; TileKeep[TileOfCube(o)] = 1;
+                        if (from != INVALID) { ClearCube(from); TileKeep[TileOfCube(o0)] = 1; }
+                    }
+                    else if (from != INVALID) CellMat[from] = put;                  // no room after all: back into the bowl
+                }
+            }
+        }
+    }
+    else for (int k = 0; k < 3 && res == 0u; k++)
+    {
+        int2 o2 = o + int2(0, k == 2 ? -1 : k);
+        if (!InCubes(o2)) continue;
+        uint j = (uint)CubeIndex(o2);
+        uint m = CellMat[j];
+        if (m != 0u && (Mats[m].flags & FLAG_POWDER) && HasMat(e.zw, m))   // walls and belts are never powder
+        {
+            uint orig;     // two ports may face the same cube: only one of them takes it
+            InterlockedCompareExchange(CellMat[j], m, 0u, orig);
+            if (orig == m) { CellTemp[j] = RestT(o2); CellFlags[j] = 0; AirRho[j] = 1.0; res = m; TileKeep[TileOfCube(o2)] = 1; }
+        }
+    }
+    PortResult[tid.x] = res;
+}
+
+// Intakes of casting machines: a particle of a wanted liquid inside an intake's rectangle of cubes is taken in, up
+// to the number the machine has room for. SinkResult may overshoot that number (the CPU clamps it).
+[numthreads(THREADS, 1, 1)]
+void SinkK(uint3 tid : SV_DispatchThreadID)
+{
+    uint id = tid.x;
+    if (!Live(id)) return;
+    Particle p = Particles[id];
+    if (p.mat == 0) return;
+    int2 q = int2(floor(p.pos * 0.5));
+    for (uint s = 0; s < SinkCount; s++)
+    {
+        Sink k = SinkList[s];
+        if (any(q < k.lo) || any(q > k.hi) || !HasMat(k.mask, p.mat)) continue;
+        uint prev;
+        InterlockedAdd(SinkResult[s], 1u, prev);
+        if (prev < k.room) Kill(id, p);
+        return;
+    }
+}
+
+// Copies the block BrushMinX/Y, BrushW/H out, so that the CPU reads just that and not whole rows of the world.
+// Bit 31 of the flags (FluidSim.BlockWet): liquid stands there.
+[numthreads(8, 8, 1)]
+void CopyBlockK(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= (uint)BrushW || tid.y >= (uint)BrushH) return;
+    uint i = (uint)CubeIndex(int2(BrushMinX, BrushMinY) + int2(tid.xy));
+    BlockOut[tid.y * (uint)BrushW + tid.x] = uint2(CellMat[i], CellFlags[i] | (AirPart[i].x > DROP_WET ? 1u << 31 : 0u));
+}
+
+// ---------------------------------------------------------------- weather
+// Drops start a little above whatever is highest in their column, not at the cloud: the fall from there is only drawn
+// (FluidRender.compute), so a wall of rain costs a few hundred particles in the air and a thin strip of active tiles.
+[numthreads(64, 1, 1)]
+void RainK(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= RainCount || Counters[0] >= RainLimit) return;
+    uint s = tid.x * 7919u + FrameSeed;
+    float x = RainArea.x + (Rand01(s) * 2.0 - 1.0) * RainArea.y;
+    if (x < 1.0 || x >= GridW - 1.0) return;
+    float y = SkyMaxR[(int)x] + RainArea.w * (0.7 + 0.6 * Rand01(s + 31u));
+    if (y >= GridH - 2.0) return;
+    uint idx;
+    InterlockedAdd(Counters[0], 1u, idx);
+    if (idx >= Capacity) return;
+    Particle p;
+    p.pos = float2(x, y); p.pred = p.pos; p.vel = float2(RainArea.z, -70.0); p.temp = AMBIENT_T; p.mat = MAT_WATER;
+    Particles[idx] = p;
+    Latent[idx] = 0;
+}
+
+// ---------------------------------------------------------------- sight
+// How far every cube is from open air the player could look from, in cubes of solid ground (Reveal). Air costs
+// nothing, so a dug shaft or a cave broken into shows its walls. Values only ever go down: what has been seen
+// stays seen. One relaxation pass per frame: new places open up at one cube per frame, no CPU involved.
+int4 SightBox;                  // RevealK: corner and size of the block of cubes to do, from FluidSim.Look
+[numthreads(THREADS, 1, 1)]
+void RevealK(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= (uint)(SightBox.z * SightBox.w)) return;
+    int2 q = SightBox.xy + int2(tid.x % (uint)SightBox.z, tid.x / (uint)SightBox.z);
+    uint i = CubeIndex(q);
+    float r = Reveal[i];
+    if (r <= 0.0) return;
+    bool solid = CellMat[i] != 0;
+    if (!solid && q.y * 2 > SkyMaxR[q.x * 2]) { Reveal[i] = 0.0; return; }
+    float best = 1e3;
+    for (int dy = -1; dy <= 1; dy++)
+    for (int dx = -1; dx <= 1; dx++)
+    {
+        int2 n = q + int2(dx, dy);
+        if ((dx == 0 && dy == 0) || !InCubes(n)) continue;
+        best = min(best, Reveal[CubeIndex(n)] + (solid ? (dx != 0 && dy != 0 ? 1.414 : 1.0) : 0.0));
+    }
+    if (best < r) Reveal[i] = best;
 }
 
 // ---------------------------------------------------------------- fire
 // A combustible cube hotter than its ignition point with air next to it burns for burnHeat / burnPower seconds,
 // giving off burnPower of heat per second: first into itself, up to its flame temperature, the rest into the air
-// next to it (hot gases that rise; capped at the flame temperature too). So fuel on lava, which is hotter than the
-// flame, still burns and heats the air above it. Progress is kept in CellFlags (8 bits), so it travels with a
+// next to it (hot gases that rise; capped at the flame temperature too), what is left into the solid above the flames.
+// So fuel on lava, which is hotter than the flame, still burns and heats the air above it. Progress is kept in CellFlags (8 bits), so it travels with a
 // falling cube. Once lit it keeps burning down to 80 % of the ignition point; water or no air puts it out.
-// A burnt-out cube leaves hot air and, with probability `ash`, a slag particle (the same ash cooling lava leaves).
+// A burnt-out cube leaves hot air or, with probability `ash`, a loose cube of ash.
+#define FLAME_REACH 10      // cubes the flames of a burning cube reach up
 static const int BurnAirOrder[4] = { 2, 0, 1, 3 };
 
 [numthreads(TILE, TILE, 1)]
@@ -1547,7 +1956,7 @@ void BurnK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     if (m == 0) return;
     MatProps mp = Mats[m];
     uint f = CellFlags[i];
-    if (mp.igniteT <= 0)
+    if (mp.igniteT <= 0 || (f & CELL_RICH) != 0u)
     {
         if ((f & CELL_BURNING) != 0u) CellFlags[i] = f & ~CELL_BURNING;
         return;
@@ -1576,18 +1985,37 @@ void BurnK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     float own = min(Q, max(mp.flameT - T, 0.0) * mp.heatCap);
     T += own / mp.heatCap;
     float Ta = CellTemp[airJ];        // the rest heats the air (its hot gases), not above the flame
-    if (Ta < mp.flameT) CellTemp[airJ] = min(Ta + (Q - own) / (AirCap * max(AirRho[airJ], 0.05)), mp.flameT);
+    float ca = AirCap * max(AirRho[airJ], 0.05);
+    float toAir = min((Q - own) * FlameAir, max(mp.flameT - Ta, 0.0) * ca);
+    CellTemp[airJ] = Ta + toAir / ca;
+    // what the air at it cannot take rises with the flames into the first solid cube above, no hotter than the air
+    // there: a closed furnace gets its roof to the flame's heat, in the open the gases have cooled on the way
+    float up = Q - own - toAir;
+    if (up > 0.0)
+    {
+        float Tg = mp.flameT;
+        for (int r = 1; r <= FLAME_REACH; r++)
+        {
+            int2 uq = q + int2(0, r);
+            if (!InCubes(uq)) break;
+            uint uj = (uint)CubeIndex(uq);
+            uint um = CellMat[uj];
+            if (um == 0) { if (!PureAir(HeatCellR[uj])) break; Tg = min(mp.flameT, CellTemp[uj]); continue; }
+            float Tu = CellTemp[uj];
+            if (Tu < Tg) CellTemp[uj] = min(Tu + up / Mats[um].heatCap, Tg);
+            break;
+        }
+    }
     float steps = Q / mp.burnHeat * 255.0;
     uint inc = (uint)steps + (Rand01(i * 2654435761u + FrameSeed * 5u + 101u) < frac(steps) ? 1u : 0u);
     uint prog = ((f >> BURN_SHIFT) & 255u) + inc;
     TileKeep[TileOfCube(q)] = 1;
     if (prog >= 255u)
     {
-        CellMat[i] = 0;
+        CellMat[i] = Rand01(i * 7919u + FrameSeed + 3u) < mp.ash ? MAT_ASH : 0;
         CellFlags[i] = 0;
         CellTemp[i] = T;          // its hot gases
         AirRho[i] = 1.0;
-        if (Rand01(i * 7919u + FrameSeed + 3u) < mp.ash) SpawnInCube(q, 4u, 1u, MAT_SLAG, min(T, 600.0), i * 31u + 7u);
         return;
     }
     CellFlags[i] = (f & ~(255u << BURN_SHIFT)) | (prog << BURN_SHIFT) | CELL_BURNING;

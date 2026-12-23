@@ -4,24 +4,26 @@ using UnityEngine;
 
 /// Player tools of the bottom bar: heat tool, grab hook and mining on the left of the build menu,
 /// deconstruction on its right.
-/// - The heat tool (a torch) heats a small spot under the cursor with every click, but never above
-///   FluidSim.IgniteCap: enough to light wood and leaves, not coal, and far too little to run a boiler.
-/// - Mining works on the build grid (4 x 4 cube tiles): every click is a hit on the material clicked;
-///   after its number of hits the natural cubes of that material in the tile crumble into a loose material
-///   that falls. A felled tree: every tree cube no longer connected to the ground crumbles too. Damage
-///   heals after a minute without hits. At most 5 hits per second; one click made during the cooldown is
-///   kept and lands as soon as it ends, further clicks are ignored.
-/// - The grab hook takes up to 16 loose cubes of one material while the button is held, and drops them
-///   where it is released.
-/// - Deconstruction removes what the player built: a machine under the cursor (only the machine), else the
-///   built cubes of the tile; everything goes back to the inventory 1:1.
+/// - The heat tool (a torch) comes with an upgrade. It heats a small spot under the cursor with every click, but never
+///   above the cap of its level (Upgrades.HeatCaps): branches and leaves light first, then planks and logs, then coal.
+/// - Mining works on a spot of cubes around the cursor (MineShape, 3 x 3 at first, upgrades make it grow): every click
+///   is a hit on all natural cubes there of the material clicked. Damage belongs to the cube: after its material's number of hits
+///   it crumbles into a loose material that falls. A felled tree: every tree cube no longer connected to the ground
+///   crumbles too. Damage heals after a minute without hits. At most 5 hits per second; one click made during the
+///   cooldown is kept and lands as soon as it ends, further clicks are ignored.
+/// - The grab hook takes loose cubes while the button is held, HandCapacity at most, all of the material it took first
+///   (others it passes over stay where they are), and drops them where it is released; released over a machine it puts
+///   them inside, over a building site it pays with them (the surplus falls down). With the upgrade for it, it carries
+///   liquids too: they are counted in particles, PartPerCube to a cube, so none is lost on the way.
+/// - Deconstruction removes what the player built: a building site (gives back what was brought), a machine
+///   under the cursor (only the machine), else the built cubes of a 4 x 4 block around the cursor. The price goes back to a storage that
+///   keeps that material, else onto the ground. A storage with goods inside is refused.
 public class PlayerTools
 {
     public enum Tool { None, Grab, Mine, Deconstruct, Ignite }
 
     public const float HitInterval = 0.2f;     // 5 hits per second
-    public const float DamageForget = 60f;     // seconds without hits before a tile heals
-    public const int HandCapacity = 16;        // cubes: one build tile
+    public const float DamageForget = 60f;     // seconds without hits before a cube heals
     public const float GrabRadius = 5f;        // world units
     public const float IgniteInterval = 0.15f; // heat tool: clicks per second at most ~7
     public const float IgniteRadius = 3f;      // world units: about 3 x 3 cubes
@@ -32,20 +34,41 @@ public class PlayerTools
     readonly FluidSim sim;
     readonly GameAudio audio;
     readonly DrillSystem drills;
-    readonly float[] inventory;
     public ValveSystem Valves;
+    public MachineSystem Machines;
+    public ConstructionSystem Sites;
+    public Upgrades Ups;
     public Action<string> Flash = _ => { };
+    public Func<bool> Free = () => false;            // debug: everything is open without upgrades
 
-    public PlayerTools(FluidSim sim, GameAudio audio, DrillSystem drills, float[] inventory)
+    /// 0: the player has no heat tool yet.
+    public int HeatLevel => Ups.Level("heat") > 0 ? Ups.Level("heat") : Free() ? Upgrades.HeatCaps.Length - 1 : 0;
+
+    public int HandCapacity => Ups.HandCapacity;     // cubes
+
+    public PlayerTools(FluidSim sim, GameAudio audio, DrillSystem drills)
     {
-        this.sim = sim; this.audio = audio; this.drills = drills; this.inventory = inventory;
+        this.sim = sim; this.audio = audio; this.drills = drills;
     }
 
-    public static Vector2Int TileAt(Vector2 world) => BuildUI.TileAt(world);
+    /// The block the deconstruction tool works on: N x N cubes around the cursor.
+    static Vector2Int BlockAt(Vector2 world) => BuildUI.BlockAt(world, N, N);
+
+    /// How far around the cursor the picked tool works, world units.
+    public float SpotRadius => Current == Tool.Mine ? (MineShape.Reach(Ups.MineCells) + 1) * Cube
+        : Current == Tool.Deconstruct ? N * Cube * 0.5f : Current == Tool.Grab ? GrabRadius : Current == Tool.Ignite ? IgniteRadius : 0f;
+
+    /// Where the popup and the label of the load were drawn last (empty: not there), for others to keep clear of them.
+    public Rect HintRect { get; private set; }
+    public Rect HeldRect { get; private set; }
 
     // ------------------------------------------------------------ input
     Vector2 mouseWorld;
     bool overUI;
+
+    /// Where the mouse is, also while no tool is picked (hints over building sites).
+    public void SetMouse(Vector2 world, bool overUI) { mouseWorld = world; this.overUI = overUI; }
+    public bool Quiet;              // no hints: a build item is on the cursor with its own label
 
     /// Called every frame from the sandbox while the mouse is in the world (or a stroke started there).
     public void HandleWorld(Vector2 world, bool overUI, bool down, bool held, bool up)
@@ -74,18 +97,28 @@ public class PlayerTools
                 if (up && grabbing) GrabEnd(world);
                 break;
             case Tool.Deconstruct:
-                var tile = TileAt(world);
-                if (down && !overUI) { lastDecon = new Vector2Int(int.MinValue, 0); deconStroke = true; }
+                var block = BlockAt(world);
+                if (down && !overUI) { deconStroke = true; Dismantle(world, block); lastDecon = block; }
                 if (!held) deconStroke = false;
-                if (deconStroke && held && tile != lastDecon) { Dismantle(world, tile); lastDecon = tile; }
+                if (!deconStroke || block == lastDecon) break;
+                // a fast mouse skips cubes: walk the way in steps of half a block
+                var way = block - lastDecon;
+                int n = Mathf.CeilToInt(Mathf.Max(Mathf.Abs(way.x), Mathf.Abs(way.y)) / (N * 0.5f));
+                for (int k = 1; k <= n; k++)
+                {
+                    var back = (Vector2)way * (1f - k / (float)n);
+                    Dismantle(world - back * Cube, block - Vector2Int.RoundToInt(back));
+                }
+                lastDecon = block;
                 break;
         }
     }
 
-    /// Timers that run whatever the mouse does (buffered hit, healing of damaged tiles, effects).
+    /// Timers that run whatever the mouse does (buffered hit, healing of damaged cubes, effects).
     public void Update(float dt)
     {
         if (Current == Tool.Mine && buffered && Time.time >= nextHit) { buffered = false; Hit(mouseWorld); }
+        if (Current == Tool.Ignite && HeatLevel == 0) Current = Tool.None;       // a new game
         if (Current == Tool.Ignite && buffered && Time.time >= nextHit) { buffered = false; Ignite(mouseWorld); }
         if (Current != Tool.Mine && Current != Tool.Ignite) buffered = false;
         if (Current != Tool.Grab && grabbing) GrabEnd(mouseWorld);
@@ -99,6 +132,11 @@ public class PlayerTools
     public void Select(Tool t)
     {
         if (Current == Tool.Grab && grabbing) GrabEnd(mouseWorld);
+        if (t == Tool.Ignite && HeatLevel == 0)
+        {
+            Flash($"Нагрев: откройте в улучшениях (U), до него {Ups.Find("heat").PathCost} мон.");
+            t = Tool.None;
+        }
         Current = Current == t ? Tool.None : t;
     }
 
@@ -110,7 +148,7 @@ public class PlayerTools
         nextHit = Time.time + IgniteInterval;
         swing = 1f;
         IgniteClicks++;
-        sim.Ignite(world, IgniteRadius);
+        sim.Ignite(world, IgniteRadius, Upgrades.HeatCaps[HeatLevel], Upgrades.HeatClicks[HeatLevel]);
         audio.Play(GameAudio.Sfx.Ignite, 0.7f, 0.12f);
         Gfx.Debris(world, new Color(1f, 0.75f, 0.2f), 4, 18f);
         Gfx.Debris(world, new Color(1f, 0.35f, 0.05f), 3, 12f);
@@ -119,12 +157,11 @@ public class PlayerTools
     // ------------------------------------------------------------ mining
     class Damage
     {
-        public int mat, hits, need;
+        public int mat, hits;
         public float last;
-        public bool[] cubes = new bool[N * N];   // cubes of the tile made of the target material (crack overlay)
     }
 
-    readonly Dictionary<Vector2Int, Damage> damage = new Dictionary<Vector2Int, Damage>();
+    readonly Dictionary<Vector2Int, Damage> damage = new Dictionary<Vector2Int, Damage>();     // by cube
     readonly List<Vector2Int> healList = new List<Vector2Int>();
     float nextHit, swing;
     bool buffered;
@@ -133,70 +170,85 @@ public class PlayerTools
     {
         nextHit = Time.time + HitInterval;
         swing = 1f;
-        var tile = TileAt(world);
-        var q = new Vector2Int(Mathf.FloorToInt(world.x / Cube), Mathf.FloorToInt(world.y / Cube));
-        sim.ReadRows(tile.y * N, N, (mats, flags) => OnHit(tile, q, world, mats, flags));
+        var q = BuildUI.CubeAt(world);
+        var cells = Ups.MineCells;
+        int r = MineShape.Reach(cells), y0 = Mathf.Max(0, q.y - r);
+        bool seen = false;       // what is hidden deep in the ground cannot be dug (nor told by its sound)
+        sim.ReadSeen(q.x, q.y, ok => seen = ok);
+        sim.ReadRows(y0, q.y + r - y0 + 1, (mats, flags) => { if (seen) OnHit(q, cells, r, world, y0, mats, flags); });
     }
 
-    void OnHit(Vector2Int tile, Vector2Int q, Vector2 world, uint[] mats, uint[] flags)
+    void OnHit(Vector2Int q, Vector2Int[] cells, int r, Vector2 world, int y0, uint[] mats, uint[] flags)
     {
-        int cx0 = tile.x * N;
-        int Mat_(int x, int y) => (int)mats[y * FluidSim.CubesW + cx0 + x];
-        bool Built(int x, int y) => (flags[y * FluidSim.CubesW + cx0 + x] & 1u) != 0;
-        bool Minable(int x, int y) { int m = Mat_(x, y); return m != 0 && !Built(x, y) && MaterialDB.MineHits[m] > 0; }
+        const int W = FluidSim.CubesW;
+        int Mat_(Vector2Int c) { int i = (c.y - y0) * W + c.x; return c.x < 0 || c.x >= W || c.y < y0 || i >= mats.Length ? 0 : (int)mats[i]; }
+        bool Built(Vector2Int c) => (flags[(c.y - y0) * W + c.x] & 1u) != 0;
+        bool Rich(Vector2Int c) => (flags[(c.y - y0) * W + c.x] & FluidSim.FlagRich) != 0;
+        bool Minable(Vector2Int c) { int m = Mat_(c); return m != 0 && !Built(c) && !Rich(c) && MaterialDB.MineHits[m] > 0; }
 
-        int lx = q.x - cx0, ly = q.y - tile.y * N;
-        int target = 0;
-        if (lx >= 0 && ly >= 0 && lx < N && ly < N && Minable(lx, ly)) target = Mat_(lx, ly);
-        damage.TryGetValue(tile, out var dmg);
-        if (target == 0 && dmg != null)
-            for (int i = 0; i < N * N && target == 0; i++) if (Minable(i % N, i / N) && Mat_(i % N, i / N) == dmg.mat) target = dmg.mat;
+        if (Mat_(q) != 0 && Rich(q))      // not the rock around it either: the player means the vein
+        {
+            Flash("Богатая жила: киркой не взять, ставьте над ней бур");
+            audio.PlayHit(MaterialDB.Sound[Mat_(q)]);
+            return;
+        }
+        // the material under the cursor, else what is being dug here already, else the most common one around
+        int target = Minable(q) ? Mat_(q) : 0;
         if (target == 0)
         {
-            // the most common minable material of the tile
             var count = new int[Mat.Count];
-            for (int i = 0; i < N * N; i++) if (Minable(i % N, i / N)) count[Mat_(i % N, i / N)]++;
-            int best = 0;
-            for (int m = 1; m < Mat.Count; m++) if (count[m] > count[best]) best = m;
-            target = count[best] > 0 ? best : 0;
+            foreach (var d0 in cells)
+            {
+                var c = q + d0;
+                if (Minable(c)) count[Mat_(c)] += damage.TryGetValue(c, out var d) && d.mat == Mat_(c) ? 1000 : 1;
+            }
+            for (int m = 1; m < Mat.Count; m++) if (count[m] > count[target]) target = m;
         }
         if (target == 0)
         {
-            int cm = lx >= 0 && ly >= 0 && lx < N && ly < N ? Mat_(lx, ly) : 0;
-            if (cm != 0 && Built(lx, ly)) Flash("Это постройка: её убирает «Разбор» (X)");
+            int cm = Mat_(q);
+            if (cm != 0 && Built(q)) Flash("Это постройка: её убирает «Разбор» (X)");
             else if (MaterialDB.IsPowder(cm)) Flash("Сыпучее не копают — его носят захватом (G)");
             if (cm != 0) audio.PlayHit(MaterialDB.Sound[cm], 0.4f);
             return;
         }
-        if (dmg == null || dmg.mat != target)
-        {
-            dmg = new Damage { mat = target, need = MaterialDB.MineHits[target] };
-            damage[tile] = dmg;
-        }
-        dmg.hits++;
-        dmg.last = Time.time;
-        for (int i = 0; i < N * N; i++) dmg.cubes[i] = Minable(i % N, i / N) && Mat_(i % N, i / N) == target;
         audio.PlayHit(MaterialDB.Sound[target]);
         Color col = sim.MatTable[target].color;
         Gfx.Debris(world, col, 5);
-        if (dmg.hits < dmg.need) return;
+        var broken = new HashSet<Vector2Int>();
+        foreach (var d0 in cells)
+        {
+            var c = q + d0;
+            if (!Minable(c) || Mat_(c) != target) continue;
+            if (!damage.TryGetValue(c, out var d) || d.mat != target) damage[c] = d = new Damage { mat = target };
+            d.last = Time.time;
+            if (++d.hits < MaterialDB.MineHits[target]) continue;
+            damage.Remove(c);
+            broken.Add(c);
+            Gfx.Debris(((Vector2)c + Vector2.one * 0.5f) * Cube, col, 2, 14f);
+        }
+        if (broken.Count == 0) return;
 
-        // broken: the material crumbles into its loose form
-        damage.Remove(tile);
-        sim.Crumble(cx0, tile.y * N, N, target, MaterialDB.LooseOf[target]);
+        // they crumble into the loose form of the material; the mask of one pass covers 8 x 8 cubes
+        const int M = 8;
+        for (int by = q.y - r; by <= q.y + r; by += M)
+        for (int bx = q.x - r; bx <= q.x + r; bx += M)
+        {
+            ulong mask = 0;
+            for (int i = 0; i < M * M; i++) if (broken.Contains(new Vector2Int(bx + i % M, by + i / M))) mask |= 1ul << i;
+            if (mask != 0) sim.Crumble(bx, by, M, mask, target, MaterialDB.LooseOf[target]);
+        }
         audio.Play(GameAudio.Sfx.Crumble, 0.7f);
-        for (int i = 0; i < N * N; i++)
-            if (dmg.cubes[i]) Gfx.Debris(new Vector2((cx0 + i % N + 0.5f) * Cube, (tile.y * N + i / N + 0.5f) * Cube), col, 2, 14f);
-        if (target == Mat.Wood || target == Mat.Leaves) Fell(tile);
+        if (target == Mat.Wood || target == Mat.Leaves) Fell(q, r);
     }
 
     /// Tree cubes (natural wood and leaves) that lost their connection to the ground crumble as well.
-    /// The read-back is queued after the crumble, so the cut tile already reads as loose.
-    void Fell(Vector2Int tile)
+    /// The read-back is queued after the crumble, so the cut already reads as loose.
+    void Fell(Vector2Int cut, int r)
     {
         const int Side = 32, Up = 72;
-        int y0 = Mathf.Max(0, tile.y * N - 2);
-        int x0 = Mathf.Max(0, tile.x * N - Side), x1 = Mathf.Min(FluidSim.CubesW, tile.x * N + N + Side);
+        int y0 = Mathf.Max(0, cut.y - r - 2);
+        int x0 = Mathf.Max(0, cut.x - r - Side), x1 = Mathf.Min(FluidSim.CubesW, cut.x + r + 1 + Side);
         sim.ReadRows(y0, Up, (mats, flags) =>
         {
             int rows = mats.Length / FluidSim.CubesW, w = x1 - x0;
@@ -256,67 +308,179 @@ public class PlayerTools
 
     public int LastFelled;   // autotest: cubes of the last felled tree
 
+    public int LastInserted;   // autotest: cubes the hook has put into machines
+
+    /// Autotest: the hook holding `count` cubes of `mat` is released at a world point.
+    public void TestRelease(Vector2 world, int mat, int count)
+    {
+        HeldMat = mat; Held = count;
+        Release(world);
+    }
+
     /// Autotest: a mouse click at a world point with the current tool.
     public void TestClick(Vector2 world) { HandleWorld(world, false, true, true, false); HandleWorld(world, false, false, false, true); }
 
-    /// Autotest: hits landed on the tile under a world point (0 if undamaged).
-    public int TestDamage(Vector2 world) => damage.TryGetValue(TileAt(world), out var d) ? d.hits : 0;
+    /// Autotest: hits landed on the cube under a world point (0 if undamaged).
+    public int TestDamage(Vector2 world) => damage.TryGetValue(BuildUI.CubeAt(world), out var d) ? d.hits : 0;
 
     // ------------------------------------------------------------ grab hook
-    public int HeldMat, Held;
+    public int HeldMat, Held;       // Held: cubes, of a liquid particles
+    bool Liquid => MaterialDB.IsLiquid(HeldMat);
+    /// What the hand holds when full, counted as Held.
+    int HandRoom => Liquid ? Mathf.RoundToInt(HandCapacity * FluidSim.PartPerCube) : HandCapacity;
+    public string HeldText => (Liquid ? (Held / FluidSim.PartPerCube).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) : Held.ToString()) + $"/{HandCapacity}";
     float heldTemp = 20f;
     bool grabbing, dropping;
-    int grabBase, grabSession;
+    bool releasing;                 // button is up, but read-backs of cubes already taken are still on their way
+    Vector2 releaseAt;
+    int grabBase, grabsInFlight;
     float lastPickupSfx;
 
     void GrabStart()
     {
-        if (dropping || Held >= HandCapacity) return;
+        if (dropping || releasing || Held >= HandRoom) return;
         grabbing = true;
+        toldLiquid = false;
         grabBase = Held;
-        grabSession++;
-        sim.GrabBegin(HandCapacity - Held);
+        sim.GrabBegin(HandRoom - Held);
     }
 
     void GrabStep(Vector2 world)
     {
-        if (Held >= HandCapacity || dropping) return;
-        if (HeldMat == 0)
+        if (Held >= HandRoom || dropping) return;
+        if (HeldMat == 0)     // the first loose material touched is the only one until the hand is empty again
         {
             int m = (int)sim.ProbeData[0];
-            if (!MaterialDB.IsPowder(m)) return;
+            if (m == 0 && sim.ProbeData[2] > 0f) m = (int)sim.ProbeData[3];
+            if (MaterialDB.IsLiquid(m) && !Ups.Liquids)
+            {
+                if (!toldLiquid) Flash("Жидкости крюк пока не держит: откройте «Захват жидкостей» в улучшениях (U)");
+                toldLiquid = true;
+                return;
+            }
+            if (!MaterialDB.IsPowder(m) && !MaterialDB.IsLiquid(m)) return;
             HeldMat = m;
+            sim.GrabBegin(HandRoom);     // the room depends on what it is
         }
-        int session = grabSession, baseCount = grabBase;
+        int baseCount = grabBase;
+        grabsInFlight++;
         float baseTemp = heldTemp * baseCount;
         sim.Grab(world, GrabRadius, HeldMat, (count, tempSum) =>
         {
-            if (session != grabSession) return;   // a read-back of an earlier grab
-            int now = baseCount + count;
-            if (now > Held && Time.time - lastPickupSfx > 0.12f) { audio.Play(GameAudio.Sfx.Pickup, 0.6f); lastPickupSfx = Time.time; }
-            if (now > Held) Gfx.Debris(mouseWorld, sim.MatTable[HeldMat].color, 2, 10f);
-            Held = now;
-            if (now > 0) heldTemp = (baseTemp + tempSum) / now;
+            grabsInFlight--;
+            if (count >= 0)
+            {
+                int now = baseCount + count;
+                if (now > Held && Time.time - lastPickupSfx > 0.12f) { audio.Play(GameAudio.Sfx.Pickup, 0.6f); lastPickupSfx = Time.time; }
+                if (now > Held) Gfx.Debris(mouseWorld, sim.MatTable[HeldMat].color, 2, 10f);
+                Held = Mathf.Max(Held, now);
+                if (now > 0) heldTemp = (baseTemp + tempSum) / now;
+            }
+            if (releasing && grabsInFlight == 0) { releasing = false; Release(releaseAt); }
         });
     }
+
+    bool toldLiquid;
+
+    /// Lets go of what is being carried: the mouse goes elsewhere (the upgrades screen).
+    public void EndStroke() { if (grabbing) GrabEnd(mouseWorld); deconStroke = false; buffered = false; }
 
     void GrabEnd(Vector2 world)
     {
         grabbing = false;
-        grabSession++;
-        if (Held <= 0) { if (Held == 0) HeldMat = 0; return; }
-        dropping = true;
-        int mat = HeldMat, count = Held;
-        bool ok = sim.Drop(world, mat, count, heldTemp, placed =>
-        {
-            dropping = false;
-            Held = Mathf.Max(0, Held - placed);
-            if (Held == 0) HeldMat = 0;
-            else Flash("Здесь не хватает места — часть осталась в захвате");
-        });
-        if (!ok) dropping = false;
-        else audio.Play(GameAudio.Sfx.DropPile, 0.7f);
+        if (grabsInFlight == 0) { Release(world); return; }
+        releasing = true;      // what the last frames took is still being counted: let go when it is all here
+        releaseAt = world;
     }
+
+    /// The bowl on top of a planter is open: whatever the planter does not take is simply dropped there.
+    bool IntoBowl(Machine m) => m.kind == MachineKind.Planter && HeldMat != Mat.Sapling;
+
+    void Release(Vector2 world)
+    {
+        if (Held <= 0) { if (Held == 0) HeldMat = 0; return; }
+        var site = Sites?.At(world);
+        var machine = Machines?.At(world);
+        if (machine != null && IntoBowl(machine)) machine = null;
+        if (Liquid) { ReleaseLiquid(world, machine); return; }
+        if (site != null && site.item == HeldMat)
+        {
+            int used = Sites.Deliver(site, HeldMat, Held);
+            audio.Play(GameAudio.Sfx.DropPile, 0.6f);
+            Gfx.Debris(world, sim.MatTable[HeldMat].color, 4, 10f);
+            LastDelivered += used;
+            Held -= used;
+            // the site's place may be solid by now: the surplus goes on top of it
+            if (Held > 0) Machines.DropAt(site.Above, HeldMat, Held);
+            Held = 0;
+            HeldMat = 0;
+            return;
+        }
+        if (site != null && machine == null) Flash($"Стройке «{site.name}» нужно другое: {site.Progress}");
+        if (machine != null)
+        {
+            // released over a machine: the load goes inside, what does not fit stays in the hand
+            int taken = Machines.Insert(machine, HeldMat, Held, out string why);
+            if (taken > 0)
+            {
+                audio.Play(GameAudio.Sfx.DropPile, 0.6f);
+                Gfx.Debris(world, sim.MatTable[HeldMat].color, 4, 10f);
+                LastInserted += taken;
+            }
+            Held -= taken;
+            if (Held == 0) HeldMat = 0;
+            if (why != null) Flash(why);
+            return;
+        }
+        audio.Play(GameAudio.Sfx.DropPile, 0.7f);
+        dropping = true;
+        LetGo(world, 3);
+    }
+
+    readonly uint[] reachMask = new uint[(Reach.W * Reach.H + 31) / 32];
+
+    /// The load falls into the free space around the cursor and never through a wall or a belt (Reach); what finds no
+    /// room there stays in the hand. The cubes looked at are a few frames old when it lands: what was taken in the
+    /// meantime is tried again.
+    void LetGo(Vector2 at, int tries)
+    {
+        var block = Reach.Block(at);
+        void NoRoom() { dropping = false; Flash("Здесь не хватает места — остальное в захвате, отпустите в другом месте"); }
+        sim.ReadBlock(block.x, block.y, block.width, block.height, (mats, flags) =>
+        {
+            // a poured cube takes a little more or less than PartPerCube particles: some cubes to spare
+            int want = Liquid ? Mathf.CeilToInt(Held / FluidSim.PartPerCube * 1.1f) + 1 : Held;
+            int found = Reach.Find(block, mats, flags, at, want, reachMask);
+            if (found == 0) { NoRoom(); return; }
+            bool ok = sim.DropInto(block, reachMask, HeldMat, Held, heldTemp, placed =>
+            {
+                Held = Mathf.Max(0, Held - placed);
+                if (Held == 0) { HeldMat = 0; dropping = false; }
+                else if (tries > 1 && found >= want) LetGo(at, tries - 1);
+                else NoRoom();
+            });
+            if (!ok) dropping = false;
+        }, () => dropping = false);
+    }
+
+    /// A liquid goes into the cup of a casting machine set to it, else where the hook lets go of it.
+    void ReleaseLiquid(Vector2 world, Machine machine)
+    {
+        if (machine != null)
+        {
+            int taken = Machines.PourIn(machine, HeldMat, Held, out string why);
+            if (taken > 0) { audio.Play(GameAudio.Sfx.DropPile, 0.5f); LastInserted += taken; }
+            Held -= taken;
+            if (Held == 0) HeldMat = 0;
+            if (why != null) Flash(why);
+            return;
+        }
+        audio.Play(GameAudio.Sfx.DropPile, 0.5f);
+        dropping = true;
+        LetGo(world, 3);
+    }
+
+    public int LastDelivered;   // autotest: cubes the hook has brought to building sites
 
     // ------------------------------------------------------------ deconstruction
     Vector2Int lastDecon = new Vector2Int(int.MinValue, 0);
@@ -324,12 +488,37 @@ public class PlayerTools
 
     WheelSystem.Wheel WheelAt(Vector2 world) => sim.Wheels.List.Find(w => Vector2.Distance(w.center, world) < w.radius);
 
-    void Dismantle(Vector2 world, Vector2Int tile)
+    public int Refused;   // autotest: deconstructions refused (storage not empty)
+
+    void Dismantle(Vector2 world, Vector2Int block)
     {
+        var st = Sites?.At(world);
+        if (st != null)
+        {
+            Sites.Cancel(st);
+            audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
+            return;
+        }
+        var mc = Machines?.At(world);
+        if (mc != null)
+        {
+            if (mc.kind == MachineKind.Storage && mc.Total > 0)
+            {
+                Refused++;
+                Flash($"Склад не пуст: внутри {mc.Total} — сначала вывезите всё через выходы");
+                audio.PlayHit(MaterialDB.HitSound.Stone, 0.4f);
+                return;
+            }
+            Machines.Remove(mc);
+            audio.Play(GameAudio.Sfx.Dismantle);
+            Gfx.Debris(world, sim.MatTable[mc.mat].color, 10);
+            return;
+        }
         var d = drills.At(world);
         if (d != null)
         {
-            drills.Remove(d, inventory);
+            drills.Remove(d);
+            Machines.Refund(d.Apex, d.Price.item, d.Price.count);
             audio.Play(GameAudio.Sfx.Dismantle);
             Gfx.Debris(world, sim.MatTable[d.mat].color, 8);
             return;
@@ -337,8 +526,9 @@ public class PlayerTools
         var v = Valves?.At(world);
         if (v != null)
         {
-            sim.Deconstruct(v.tile.x * N, v.tile.y * N, N, v.cells);
+            sim.RemoveBuilt(v.pos.x, v.pos.y, N, v.cells);
             Valves.Remove(v);
+            Machines.Refund(v.Center, MaterialDB.ItemOf[v.mat], BuildCatalog.CubePrice(2 * N));
             audio.Play(GameAudio.Sfx.Dismantle);
             Gfx.Debris(world, sim.MatTable[v.mat].color, 6);
             return;
@@ -347,34 +537,40 @@ public class PlayerTools
         if (w != null)
         {
             sim.Wheels.Remove(w);
-            inventory[w.mat] += w.Area / (Cube * Cube);
+            Machines.Refund(w.center, MaterialDB.ItemOf[w.mat], BuildCatalog.CubePrice(w.Area / (Cube * Cube)));
             audio.Play(GameAudio.Sfx.Dismantle);
             Gfx.Debris(w.center, sim.MatTable[w.mat].color, 8);
             return;
         }
-        sim.Deconstruct(tile.x * N, tile.y * N, N);
+        // walls and lines; the bodies of machines, rigs and valves the block touches stay whole
+        ulong mask = 0;
+        for (int i = 0; i < N * N; i++)
+        {
+            var c = block + new Vector2Int(i % N, i / N);
+            if (!Machines.Covers(c) && !drills.Covers(c) && Valves?.AtCube(c) == null) mask |= 1ul << i;
+        }
+        if (mask == 0) return;
+        var mid = ((Vector2)block + Vector2.one * (N * 0.5f)) * Cube;
+        sim.Deconstruct(block.x, block.y, N, counts => Machines.RefundCubes(mid, counts), mask);
         audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
     }
 
     // ------------------------------------------------------------ drawing
-    /// World overlays: cracks of damaged tiles, the tile under the cursor, debris. Call after Gfx.SetView.
+    /// World overlays: cracks of damaged cubes, the cubes under the cursor, debris. Call after Gfx.SetView.
     public void DrawWorld()
     {
+        HintRect = Rect.zero;
         var cracks = ToolIcons.Cracks;
         foreach (var kv in damage)
         {
             var d = kv.Value;
-            int stage = Mathf.Clamp(Mathf.CeilToInt(d.hits / (float)d.need * cracks.Length) - 1, 0, cracks.Length - 1);
-            float fresh = Mathf.Clamp01(1f - (Time.time - d.last) / 0.12f);   // a short shake on every hit
-            var jitter = fresh > 0 ? new Vector2(UnityEngine.Random.Range(-1f, 1f), UnityEngine.Random.Range(-1f, 1f)) * fresh * 1.5f : Vector2.zero;
-            for (int i = 0; i < N * N; i++)
-            {
-                if (!d.cubes[i]) continue;
-                var r = Gfx.CubeRect(kv.Key.x * N + i % N, kv.Key.y * N + i / N);
-                r.position += jitter;
-                Gfx.Fill(r, new Color(0, 0, 0, 0.06f + 0.22f * d.hits / d.need));
-                GUI.DrawTextureWithTexCoords(r, cracks[stage], new Rect((i % N) / (float)N, (i / N) / (float)N, 1f / N, 1f / N));
-            }
+            int need = MaterialDB.MineHits[d.mat];
+            int stage = Mathf.Clamp(Mathf.CeilToInt(d.hits / (float)need * cracks.Length) - 1, 0, cracks.Length - 1);
+            var r = Gfx.CubeRect(kv.Key.x, kv.Key.y);
+            if (Time.time - d.last < 0.12f)      // a short shake on every hit, all cubes together
+                r.position += new Vector2(Mathf.Sin(Time.time * 190f), Mathf.Cos(Time.time * 230f)) * (1f - (Time.time - d.last) / 0.12f) * 1.5f;
+            Gfx.Fill(r, new Color(0, 0, 0, 0.06f + 0.22f * d.hits / need));
+            GUI.DrawTextureWithTexCoords(r, cracks[stage], new Rect((kv.Key.x & 3) / 4f, (kv.Key.y & 3) / 4f, 0.25f, 0.25f));
         }
         if (!overUI && Current == Tool.Ignite)
         {
@@ -384,16 +580,38 @@ public class PlayerTools
         }
         if (!overUI && Current == Tool.Mine)
         {
-            var t = TileAt(mouseWorld);
-            Gfx.Frame(Gfx.CubeRect(t.x * N, t.y * N, N), new Color(1f, 1f, 1f, 0.55f), Mathf.Max(1f, Gfx.Ppc * 0.25f));
+            var q = BuildUI.CubeAt(mouseWorld);
+            DrawSpot(q, Ups.MineCells, new Color(1f, 1f, 1f, 0.55f), Mathf.Max(1f, Gfx.Ppc * 0.25f));
         }
-        if (!overUI && Current == Tool.Deconstruct)
+        var hs = !overUI ? Sites?.At(mouseWorld) : null;
+        var hm = !overUI ? Machines?.At(mouseWorld) : null;
+        if (hs != null && Current == Tool.Deconstruct) Hint($"Отменить стройку «{hs.name}»" + (hs.have > 0 ? $": принесённое ({hs.have}) вернётся" : ""), false);
+        else if (hs != null && !Quiet && (Current == Tool.None || Current == Tool.Grab))
         {
-            var dr = drills.At(mouseWorld);
-            var vv = dr == null ? Valves?.At(mouseWorld) : null;
-            var w = dr == null && vv == null ? WheelAt(mouseWorld) : null;
-            if (dr != null)
-                Gfx.Frame(Gfx.WorldRect((dr.ShaftX - N) * Cube, dr.tile.y * N * Cube, (dr.ShaftX + 2 * N) * Cube, dr.Apex.y + Cube), new Color(1f, 0.35f, 0.3f, 0.9f), 2f);
+            bool fits = Held > 0 && HeldMat == hs.item;
+            Hint($"<b>{(hs.replaces ? "Замена" : "Стройка")}: {hs.name}</b>\n{hs.Progress}\n" + (fits ? "Отпустите — отдать на стройку" : "Возьмётся со складов само, когда появится, или принесите захватом (G)"), false);
+        }
+        else if (hm != null && Current == Tool.Grab && Held > 0 && !IntoBowl(hm))
+        {
+            foreach (var p in MachineSystem.Parts(hm.kind, hm.origin)) Gfx.Frame(MachineSystem.GuiRect(p), new Color(0.4f, 1f, 0.5f, 0.9f), 2f);
+            Hint(Liquid ? (hm.kind == MachineKind.Caster ? "Отпустите — вылить в чашу" : "Жидкость сюда не нальёшь")
+                : hm.kind == MachineKind.Storage ? "Отпустите — положить на склад" : hm.kind == MachineKind.Launcher ? "Отпустите — погрузить: улетит со следующим выстрелом" : hm.kind == MachineKind.Caster ? "Литейная машина принимает только расплав"
+                : hm.kind == MachineKind.Splitter || hm.kind == MachineKind.Crossing ? $"{MachineSystem.NameOf(hm.kind)} берёт груз только с ленты" : $"Отпустите — положить: {MachineSystem.NameOf(hm.kind).ToLowerInvariant()}", false);
+        }
+        if (hs == null && !overUI && Current == Tool.Deconstruct)
+        {
+            var dr = hm == null ? drills.At(mouseWorld) : null;
+            var vv = dr == null && hm == null ? Valves?.At(mouseWorld) : null;
+            var w = dr == null && vv == null && hm == null ? WheelAt(mouseWorld) : null;
+            if (hm != null)
+            {
+                bool locked = hm.kind == MachineKind.Storage && hm.Total > 0;
+                foreach (var p in MachineSystem.Parts(hm.kind, hm.origin)) Gfx.Frame(MachineSystem.GuiRect(p), locked ? new Color(0.6f, 0.6f, 0.62f, 0.9f) : new Color(1f, 0.35f, 0.3f, 0.9f), 2f);
+                if (locked) Hint($"Склад не пуст: внутри {hm.Total}.\nРазобрать нельзя — сначала вывезите всё через выходы", true);
+                else Hint(hm.Total > 0 ? $"Разобрать: содержимое ({hm.Total}) высыплется" : $"Разобрать {MachineSystem.ObjectOf(hm.kind)}", false);
+            }
+            else if (dr != null)
+                Gfx.Frame(Gfx.WorldRect((dr.ShaftX - 1) * Cube, dr.pos.y * Cube, (dr.ShaftX + N + 1) * Cube, (dr.pos.y + DrillSystem.Height) * Cube), new Color(1f, 0.35f, 0.3f, 0.9f), 2f);
             else if (vv != null) Gfx.Frame(Valves.GuiRect(vv), new Color(1f, 0.35f, 0.3f, 0.9f), 2f);
             else if (w != null)
             {
@@ -402,8 +620,8 @@ public class PlayerTools
             }
             else
             {
-                var t = TileAt(mouseWorld);
-                var r = Gfx.CubeRect(t.x * N, t.y * N, N);
+                var b = BlockAt(mouseWorld);
+                var r = Gfx.CubeRect(b.x, b.y, N);
                 Gfx.Fill(r, new Color(1f, 0.3f, 0.25f, 0.18f));
                 Gfx.Frame(r, new Color(1f, 0.35f, 0.3f, 0.8f), Mathf.Max(1f, Gfx.Ppc * 0.25f));
             }
@@ -411,11 +629,48 @@ public class PlayerTools
         Gfx.DrawDebris();
     }
 
+    /// Outline of a spot of cubes.
+    static void DrawSpot(Vector2Int q, Vector2Int[] cells, Color c, float w)
+    {
+        if (spotOf != cells) { spotOf = cells; spot = new HashSet<Vector2Int>(cells); }
+        foreach (var d in cells)
+        {
+            var r = Gfx.CubeRect(q.x + d.x, q.y + d.y);
+            if (!spot.Contains(d + Vector2Int.left)) Gfx.Fill(new Rect(r.x, r.y, w, r.height), c);
+            if (!spot.Contains(d + Vector2Int.right)) Gfx.Fill(new Rect(r.xMax - w, r.y, w, r.height), c);
+            if (!spot.Contains(d + Vector2Int.up)) Gfx.Fill(new Rect(r.x, r.y, r.width, w), c);
+            if (!spot.Contains(d + Vector2Int.down)) Gfx.Fill(new Rect(r.x, r.yMax - w, r.width, w), c);
+        }
+    }
+    static Vector2Int[] spotOf;
+    static HashSet<Vector2Int> spot;
+
+    GUIStyle hintStyle;
+
+    /// Popup next to the cursor (what the tool would do to the machine under it).
+    void Hint(string text, bool warn)
+    {
+        if (hintStyle == null)
+        {
+            hintStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, richText = true, wordWrap = true, padding = new RectOffset(8, 8, 5, 5) };
+            hintStyle.normal.textColor = new Color(0.94f, 0.94f, 0.92f);
+        }
+        var g = Gfx.ToGui(mouseWorld);
+        const float w = 300f;
+        float h = hintStyle.CalcHeight(new GUIContent(text), w);
+        var r = new Rect(Mathf.Min(g.x + 22, Screen.width - w - 4), Mathf.Max(4, g.y - h - 12), w, h);
+        HintRect = r;
+        Gfx.Fill(r, warn ? new Color(0.35f, 0.06f, 0.04f, 0.92f) : new Color(0.08f, 0.08f, 0.1f, 0.9f));
+        Gfx.Frame(r, warn ? new Color(1f, 0.45f, 0.35f, 0.9f) : new Color(1f, 0.8f, 0.35f, 0.6f));
+        GUI.Label(r, text, hintStyle);
+    }
+
     /// The tool icon replaces the system cursor while a tool is picked and the mouse is over the world.
     public bool CursorShown => Current != Tool.None && !overUI;
 
     public void DrawCursor(Vector2 mouseGui, GUIStyle label)
     {
+        HeldRect = Rect.zero;
         if (!CursorShown) return;
         Texture2D icon;
         Vector2 hot, pivot;   // hotspot and swing pivot in icon fractions (GUI, y down)
@@ -445,14 +700,13 @@ public class PlayerTools
 
         if (Current == Tool.Grab && Held > 0)
         {
-            var sw = new Rect(mouseGui.x + 16, mouseGui.y + 10, 14, 14);
-            Color c = sim.MatTable[HeldMat].color;
-            Gfx.Fill(sw, new Color(c.r, c.g, c.b, 1f));
-            Gfx.Frame(sw, new Color(0, 0, 0, 0.7f));
-            string txt = $"{MaterialDB.Names[HeldMat]} {Held}/{HandCapacity}";
-            var lr = new Rect(sw.xMax + 4, sw.y - 3, 220, 20);
+            var sw = new Rect(mouseGui.x + 14, mouseGui.y + 7, 20, 20);
+            GUI.DrawTexture(sw, ToolIcons.Item(HeldMat));
+            string txt = $"{MaterialDB.Names[HeldMat]} {HeldText}";
+            var lr = new Rect(sw.xMax + 4, sw.y, 220, 20);
             Gfx.Fill(new Rect(lr.x - 2, lr.y + 1, label.CalcSize(new GUIContent(txt)).x + 6, 18), new Color(0, 0, 0, 0.55f));
             GUI.Label(lr, txt, label);
+            HeldRect = new Rect(sw.x, sw.y, lr.x - sw.x + label.CalcSize(new GUIContent(txt)).x + 4, 20);
         }
     }
 
@@ -460,7 +714,7 @@ public class PlayerTools
     public const float ButtonW = 64f;
 
     /// Draws a tool button; returns the hover text if the mouse is over it.
-    public string DrawButton(Rect r, Tool t, Texture2D icon, string name, string key, string hint, GUIStyle caption)
+    public string DrawButton(Rect r, Tool t, Texture2D icon, string name, string key, string hint, GUIStyle caption, bool locked = false)
     {
         bool on = Current == t;
         var prev = GUI.backgroundColor;
@@ -468,7 +722,10 @@ public class PlayerTools
         if (GUI.Button(r, GUIContent.none)) Select(t);
         GUI.backgroundColor = prev;
         if (on) Gfx.Frame(r, new Color(1f, 0.78f, 0.3f), 2f);
+        if (locked) GUI.color = new Color(0.45f, 0.47f, 0.52f, 0.9f);
         GUI.DrawTexture(new Rect(r.center.x - 13, r.y + 2, 26, 26), icon);
+        GUI.color = Color.white;
+        if (locked) GUI.DrawTexture(new Rect(r.center.x + 4, r.y + 12, 16, 16), ToolIcons.Lock);
         GUI.Label(new Rect(r.x, r.y + 26, r.width, 16), $"{name} <color=#888>{key}</color>", caption);
         return r.Contains(Event.current.mousePosition) ? $"<b>{name}</b>  <color=#aaa>{key}</color>\n{hint}" : null;
     }

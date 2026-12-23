@@ -4,7 +4,7 @@
 /// pitch so repeated hits do not sound identical.
 public class GameAudio
 {
-    public enum Sfx { ChopWood, DigDirt, HitStone, Crumble, TreeFall, Pickup, DropPile, Dismantle, Place, Ignite, Count }
+    public enum Sfx { ChopWood, DigDirt, HitStone, Crumble, TreeFall, Pickup, DropPile, Dismantle, Place, Ignite, Launch, Coins, Count }
 
     const int Rate = 44100;
     readonly AudioClip[] clips = new AudioClip[(int)Sfx.Count];
@@ -30,6 +30,8 @@ public class GameAudio
         clips[(int)Sfx.DropPile] = Make("drop", 0.3f, (t, r) => Shuffle(t, r, 0.3f, 900f) * 1.2f);
         clips[(int)Sfx.Dismantle] = Make("dismantle", 0.18f, Dismantle);
         clips[(int)Sfx.Ignite] = Make("ignite", 0.6f, Ignite);
+        clips[(int)Sfx.Launch] = Make("launch", 1.5f, Launch);
+        clips[(int)Sfx.Coins] = Make("coins", 0.9f, Coins);
         clips[(int)Sfx.Place] = Make("place", 0.12f, (t, r) => Mathf.Sin(t * 2f * Mathf.PI * 520f) * Mathf.Exp(-t * 45f) * 0.6f + Noise(r) * Mathf.Exp(-t * 300f) * 0.3f);
     }
 
@@ -165,6 +167,32 @@ public class GameAudio
         float whoosh = ft > 0 ? LowPass(ref lp2, n, 500f + 900f * Mathf.Exp(-ft * 6f)) * Mathf.Min(1f, ft * 14f) * Mathf.Exp(-ft * 4.5f) * 3.5f : 0f;
         float crackle = ft > 0 && r.NextDouble() < 0.01 ? Noise(r) * 1.4f : 0f;
         return strike + sparks + whoosh + crackle;
+    }
+
+    /// Mass driver: the snap of the coils, a deep thump and the air tearing behind the capsule.
+    static float Launch(float t, System.Random r)
+    {
+        if (t == 0) lp1 = lp2 = 0;
+        float n = Noise(r);
+        float snap = (n - LowPass(ref lp1, n, 2600f)) * Mathf.Exp(-t * 55f) * 1.3f;
+        float zap = Mathf.Sin(2f * Mathf.PI * (70f * t + 100f * (1f - Mathf.Exp(-t * 9f)))) * Mathf.Exp(-t * 7f) * 0.7f;      // 970 -> 70 Hz
+        float boom = Mathf.Sin(2f * Mathf.PI * (38f * t + 6.4f * (1f - Mathf.Exp(-t * 14f)))) * Mathf.Exp(-t * 3.6f) * 1.5f;   // 128 -> 38 Hz
+        float air = LowPass(ref lp2, n, 300f + 2200f * Mathf.Exp(-t * 3f)) * Mathf.Min(1f, t * 30f) * Mathf.Exp(-t * 3.2f) * 2.2f;
+        return snap + zap + boom + air;
+    }
+
+    /// Money: a few small bells one after the other, up a major chord.
+    static float Coins(float t, System.Random r)
+    {
+        float s = 0f;
+        for (int k = 0; k < 4; k++)
+        {
+            float bt = t - k * 0.075f, f = k == 0 ? 1568f : k == 1 ? 1976f : k == 2 ? 2349f : 3136f;
+            if (bt < 0f) continue;
+            float hit = Mathf.Min(1f, bt * 900f);
+            s += hit * (Sin(bt, f) * Mathf.Exp(-bt * 7f) + 0.45f * Sin(bt, f * 2.76f) * Mathf.Exp(-bt * 16f) + 0.2f * Sin(bt, f * 5.4f) * Mathf.Exp(-bt * 34f)) * (k == 3 ? 1f : 0.65f);
+        }
+        return s;
     }
 
     /// Dismantling: a ratchet click and a light metal tap.

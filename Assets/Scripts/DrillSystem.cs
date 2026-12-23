@@ -2,48 +2,54 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-/// Drills: a derrick 12 cubes wide (three build tiles) whose head digs the middle tile column, one 4 x 4
-/// tile per trip: it goes down the shaft, drills the next tile out (all materials of the tile, mixed),
-/// rides up with the load and throws it out on top - to both sides (spread) or pushed off one side, e.g.
-/// onto a conveyor standing next to the rig. The deeper the shaft, the longer the trips. Digging is
+/// Drills: a rig 6 cubes wide whose head digs the four columns between its legs, one 4 x 4
+/// block (row) per trip (a row with a rich vein in it again and again, until its ore runs out): it goes down the shaft, drills the next tile out (all materials of the tile, mixed),
+/// rides up with the load and tips it into the bowl on top. The bowl holds real loose cubes: the grab hook takes them,
+/// and belts at the two outlets, left and right, are fed from its bottom row (PortK, bowl outputs). A full bowl stops
+/// the drill. The deeper the shaft, the longer the trips. Digging is
 /// 10x slower than the player: the head lands one hit every 2 s (the player up to 5 per second).
 public class DrillSystem
 {
     const int N = BuildCatalog.N, Cube = FluidSim.Cube;
-    public const int Width = 12;                  // cubes: wings of 4 on both sides of the 4-wide shaft
-    public const int Cost = 24;                   // head and derrick; the two posts are built cubes (4 each)
-    public const int PostCubes = 2 * N;
+    public const int BowlW = N + 2, BowlH = 5, Floor = N;       // cubes: outer width, inner height, row of the bowl's floor
+    public const int Height = Floor + 1 + BowlH;
+    const int BodyCubes = 2 * Height + N;
     public const int MaxDepth = 60;               // tiles below the rig
     public const float HitsPerSecond = 0.5f;      // player: 1 / PlayerTools.HitInterval = 5
     public const float HeadSpeed = 16f;           // units/s along the shaft
     const float DumpTime = 0.7f;
 
     public enum State { Probe, WaitProbe, Down, Dig, WaitDig, Up, Dump, Blocked }
-    public enum Throw { Left = -1, Spread = 0, Right = 1 }
 
     public class Drill
     {
-        public Vector2Int tile;          // shaft tile in the rig row
+        public Vector2Int pos;           // bottom-left cube of the shaft in the rig row; rows are blocks of N cubes, the rig is row 0
         public int mat;                  // what it is built from
-        public Throw mode = Throw.Spread;
         public bool running = true;
         public State state = State.Probe;
         public float headY;              // world units, bottom of the head
         public float timer, need;
-        public int target;               // tile row being drilled
-        public int deepest;              // lowest tile row cleared so far
+        public int target;               // row being drilled (negative: below the rig)
+        public readonly List<int> rich = new List<int>();   // cubes of a rich vein in that row (index in the world)
+        public int deepest;              // lowest row cleared so far
         public readonly int[] load = new int[Mat.Count];   // by loose material
         public MaterialDB.HitSound digSound;
         public Color digColor;
         public string status = "";
+        public Site site;                // being rebuilt from another material: stands still until that is done
+        public BuildCatalog.Option Price => BuildCatalog.OptionOf(BuildCatalog.Kind.Drill, mat);
+        public float speed = 1f;         // of its material
         public float nextHit;
+        public float nextCheck;          // when its body is looked at next
 
-        public int ShaftX => tile.x * N;                    // first cube of the shaft
-        public float ParkY => (tile.y + 1) * N * Cube;      // head parked on top of the rig row
+        public int ShaftX => pos.x;                         // first cube of the shaft
+        public int RowY(int row) => pos.y + row * N;        // bottom cube of a row
+        public float ParkY => RowY(0) * Cube;      // head parked between the legs, under the bowl
+        public int dropping;                       // drops into the bowl whose result is not read yet
         public float CenterX => (ShaftX + N * 0.5f) * Cube;
-        public int Depth => tile.y + 1 - deepest;           // tiles drilled
+        public int Depth => 1 - deepest;                    // blocks drilled
         public int LoadTotal { get { int s = 0; foreach (int v in load) s += v; return s; } }
-        public Vector2 Apex => new Vector2(CenterX, (tile.y + 2) * N * Cube + Cube);
+        public Vector2 Apex => new Vector2(CenterX, (pos.y + Height + 1) * Cube);     // right above the bowl
     }
 
     public readonly List<Drill> List = new List<Drill>();
@@ -53,50 +59,107 @@ public class DrillSystem
 
     public DrillSystem(FluidSim sim, GameAudio audio) { this.sim = sim; this.audio = audio; }
 
-    public void Clear() { List.Clear(); Selected = null; }
+    public void Clear() { List.Clear(); Selected = null; richLeft.Clear(); }
 
-    /// Rig footprint in tiles: the shaft tile and one tile on each side, the rig row and the derrick above.
-    public bool Overlaps(Vector2Int tile) => List.Exists(d => Mathf.Abs(d.tile.x - tile.x) < 3 && Mathf.Abs(d.tile.y - tile.y) < 2);
+    /// Ore left in the cubes of rich veins that have been drilled (index in the world); the others are untouched.
+    readonly Dictionary<int, int> richLeft = new Dictionary<int, int>();
+    int LeftIn(int cube) => richLeft.TryGetValue(cube, out int n) ? n : WorldConfig.Current.rich.yield;
+
+    /// Ore left in the rich cubes the drill is working on.
+    public int RichLeft(Drill d) { int s = 0; foreach (int q in d.rich) s += LeftIn(q); return s; }
+
+    /// The rig's cubes: legs, shaft between them and the bowl.
+    public static RectInt Footprint(Vector2Int pos) => new RectInt(pos.x - 1, pos.y, BowlW, Height);
+    /// Its built cubes, local to the footprint.
+    public static bool Body(int x, int y) => x == 0 || x == BowlW - 1 || y == Floor;
+    public static RectInt Bowl(Vector2Int pos) => new RectInt(pos.x, pos.y + Floor + 1, N, BowlH);
+    /// Outlet on a side (-1 left, 1 right): the cube of the bowl's wall level with its bottom row...
+    public static Vector2Int PortCube(Vector2Int pos, int side) => new Vector2Int(side < 0 ? pos.x - 1 : pos.x + N, pos.y + Floor + 1);
+    /// ...and the end of a belt that takes from it.
+    public static Vector2Int Foot(Vector2Int pos, int side) => PortCube(pos, side) + new Vector2Int(side, -1);
+
+    public bool Overlaps(RectInt cubes) => List.Exists(d => Footprint(d.pos).Overlaps(cubes));
+    public bool Covers(Vector2Int cube) => List.Exists(d => Footprint(d.pos).Contains(cube));
 
     public Drill At(Vector2 world)
     {
         foreach (var d in List)
         {
-            float x0 = (d.ShaftX - N) * Cube, x1 = (d.ShaftX + 2 * N) * Cube;
-            float y0 = Mathf.Min(d.headY, d.tile.y * N * Cube), y1 = d.Apex.y + Cube;
-            bool inRig = world.x >= x0 && world.x < x1 && world.y >= d.tile.y * N * Cube && world.y < y1;
+            float x0 = (d.ShaftX - 1) * Cube, x1 = (d.ShaftX + N + 1) * Cube;
+            float y0 = Mathf.Min(d.headY, d.pos.y * Cube), y1 = (d.pos.y + Height) * Cube;
+            bool inRig = world.x >= x0 && world.x < x1 && world.y >= d.pos.y * Cube && world.y < y1;
             bool inShaft = world.x >= d.ShaftX * Cube && world.x < (d.ShaftX + N) * Cube && world.y >= y0 && world.y < y1;
             if (inRig || inShaft) return d;
         }
         return null;
     }
 
-    static ulong ColumnMask(int x)
+    /// Places a rig whose shaft starts at the cube `pos`: two legs next to the shaft and a bowl on them.
+    /// `spill` takes the loose cubes that lay where it goes.
+    public Drill Add(Vector2Int pos, int mat, Action<int[]> spill)
     {
-        ulong m = 0;
-        for (int y = 0; y < N; y++) m |= 1ul << (y * N + x);
-        return m;
-    }
-
-    /// Places a rig whose shaft is `tile`: two posts of built cubes next to the shaft (they only fill empty cubes).
-    public Drill Add(Vector2Int tile, int mat, bool spendPosts)
-    {
-        var d = new Drill { tile = tile, mat = mat, deepest = tile.y + 1 };
+        var d = new Drill { pos = pos, mat = mat, deepest = 1 };
+        d.speed = d.Price.speed;
         d.headY = d.ParkY;
+        d.nextCheck = Time.time + 3f;       // the body is put up within a few frames
         List.Add(d);
-        sim.BuildShape((tile.x - 1) * N, tile.y * N, N, ColumnMask(N - 1), mat, spendPosts, N);
-        sim.BuildShape((tile.x + 1) * N, tile.y * N, N, ColumnMask(0), mat, spendPosts, N);
+        var r = Footprint(pos);
+        sim.ClearLoose(r.x, r.y, r.width, r.height, ulong.MaxValue, spill, () => ForBody(pos, (cx, cy, mask) => sim.BuildShape(cx, cy, N, mask, mat)));
         return d;
     }
 
-    /// Takes the rig down: posts are refunded as built cubes, returns the rest of its cost; the load falls out.
-    public void Remove(Drill d, float[] inventory)
+    /// The body can burn or melt: a rig that lost a quarter of it collapses, its load falls out.
+    void CheckBodies()
+    {
+        foreach (var rig in List)
+        {
+            if (Time.time < rig.nextCheck) continue;
+            var d = rig;
+            float asked = d.nextCheck = Time.time + 1f;
+            if (!sim.CountBuilt(d.pos.x - 1, d.pos.y, BowlW, Height, counts =>
+            {
+                if (d.nextCheck != asked || !List.Contains(d)) return;
+                int left = 0;
+                for (int m = 1; m < Mat.Count; m++) left += counts[m];
+                if (left >= BodyCubes * 3 / 4) return;
+                Remove(d);
+                Gfx.Debris(d.Apex, sim.MatTable[d.mat].color, 12);
+                Notify("Бур разрушен");
+            })) { d.nextCheck = 0f; return; }
+        }
+    }
+    public Action<string> Notify = _ => { };
+
+    static void ForBody(Vector2Int pos, Action<int, int, ulong> block)
+    {
+        for (int by = 0; by < Height; by += N)
+        for (int bx = 0; bx < BowlW; bx += N)
+        {
+            ulong mask = 0;
+            for (int i = 0; i < N * N; i++)
+            {
+                int x = bx + i % N, y = by + i / N;
+                if (x < BowlW && y < Height && Body(x, y)) mask |= 1ul << i;
+            }
+            block(pos.x - 1 + bx, pos.y + by, mask);
+        }
+    }
+
+    /// The same rig from another material: depth, load and settings stay.
+    public void Rebuild(Drill d, int mat)
+    {
+        d.mat = mat;
+        d.speed = d.Price.speed;
+        d.nextCheck = Time.time + 3f;
+        ForBody(d.pos, (cx, cy, mask) => { sim.RemoveBuilt(cx, cy, N, mask); sim.BuildShape(cx, cy, N, mask, mat); });
+    }
+
+    /// Takes the rig down (the caller gives its price back); the load falls out.
+    public void Remove(Drill d)
     {
         List.Remove(d);
         if (Selected == d) Selected = null;
-        inventory[d.mat] += Cost;
-        sim.Deconstruct((d.tile.x - 1) * N, d.tile.y * N, N, ColumnMask(N - 1));
-        sim.Deconstruct((d.tile.x + 1) * N, d.tile.y * N, N, ColumnMask(0));
+        ForBody(d.pos, (cx, cy, mask) => sim.RemoveBuilt(cx, cy, N, mask));
         for (int m = 1; m < Mat.Count; m++)
             if (d.load[m] > 0) sim.Drop(new Vector2(d.CenterX, d.ParkY + Cube), m, d.load[m], 20f, _ => { });
     }
@@ -104,7 +167,10 @@ public class DrillSystem
     // ------------------------------------------------------------ simulation
     public void Update(float dt, Rect viewWorld)
     {
-        for (int i = 0; i < List.Count; i++) Step(List[i], dt, viewWorld);
+        CheckBodies();
+        for (int i = 0; i < List.Count; i++)
+            if (List[i].site == null) Step(List[i], dt * List[i].speed, viewWorld);
+            else List[i].status = "Перестраивается";
     }
 
     void Step(Drill d, float dt, Rect view)
@@ -113,19 +179,18 @@ public class DrillSystem
         {
             case State.Probe:
                 if (!d.running) { d.status = "Остановлен"; return; }
-                if (d.LoadTotal > 3 * N * N) { d.state = State.Up; d.status = "Нет места для выгрузки"; return; }
                 Probe(d);
                 break;
             case State.Down:
-                d.status = $"Спуск к блоку {d.tile.y - d.target + 1}";
+                d.status = $"Спуск к блоку {1 - d.target}";
                 d.headY -= HeadSpeed * dt;
-                float stop = (d.target + 1) * N * Cube;
+                float stop = d.RowY(d.target + 1) * Cube;
                 if (d.headY <= stop) { d.headY = stop; d.state = State.Dig; d.timer = 0; d.nextHit = 0; }
                 break;
             case State.Dig:
                 if (!d.running) { d.status = "Остановлен"; return; }
                 d.timer += dt;
-                d.status = $"Бурит: {Mathf.FloorToInt(d.timer / d.need * 100f)}%";
+                d.status = $"Бурит: {Mathf.FloorToInt(d.timer / d.need * 100f)}%" + (d.rich.Count > 0 ? $" · богатая жила, осталось {RichLeft(d)}" : "");
                 if (d.timer >= d.nextHit)
                 {
                     d.nextHit += 1f / HitsPerSecond;
@@ -133,17 +198,19 @@ public class DrillSystem
                     Gfx.Debris(hitAt, d.digColor, 5, 16f);
                     if (view.Contains(hitAt)) audio.PlayHit(d.digSound, 0.35f);
                 }
-                if (d.timer >= d.need && sim.DrillOut(d.ShaftX, d.target * N, N, counts => OnDug(d, counts))) d.state = State.WaitDig;
+                if (d.timer >= d.need && sim.DrillOut(d.ShaftX, d.RowY(d.target), N, Spent(d), counts => OnDug(d, counts))) d.state = State.WaitDig;
                 break;
             case State.Up:
                 d.status = d.LoadTotal > 0 ? $"Подъём с грузом ({d.LoadTotal})" : "Подъём";
                 d.headY += HeadSpeed * dt;
-                if (d.headY >= d.ParkY) { d.headY = d.ParkY; d.state = d.LoadTotal > 0 ? State.Dump : State.Probe; d.timer = 0; }
+                if (d.headY >= d.ParkY) { d.headY = d.ParkY; d.state = d.LoadTotal > 0 ? State.Dump : State.Probe; d.timer = 0; d.nextHit = 0; }
                 break;
             case State.Dump:
-                d.status = "Выгрузка";
                 d.timer += dt;
-                if (d.timer >= DumpTime) { Dump(d); d.state = State.Probe; }
+                if (d.timer < DumpTime) d.status = "Выгрузка";
+                else if (d.dropping > 0) break;
+                else if (d.LoadTotal == 0) d.state = State.Probe;
+                else if (d.timer >= d.nextHit) { Dump(d); d.nextHit = d.timer + 0.5f; }
                 break;
             case State.Blocked:
                 d.timer -= dt;
@@ -156,7 +223,7 @@ public class DrillSystem
     /// back in is taken first), else the next tile below the deepest cleared one.
     void Probe(Drill d)
     {
-        if (d.tile.y - d.deepest >= MaxDepth || d.deepest <= 1)
+        if (-d.deepest >= MaxDepth || d.RowY(d.deepest - 1) < N)
         {
             d.status = "Достигнута предельная глубина";
             d.state = State.Blocked;
@@ -164,23 +231,25 @@ public class DrillSystem
             return;
         }
         d.state = State.WaitProbe;
-        int r0 = d.deepest - 1, rows = (d.tile.y + 1 - r0) * N;
-        sim.ReadRows(r0 * N, rows, (mats, flags) =>
+        int r0 = d.deepest - 1, rows = (1 - r0) * N;
+        sim.ReadBlock(d.ShaftX, d.RowY(r0), N, rows, (mats, flags) =>
         {
             if (!List.Contains(d) || d.state != State.WaitProbe) return;
-            for (int r = d.tile.y; r >= r0; r--)
+            for (int r = 0; r >= r0; r--)
             {
                 bool any = false, built = false;
                 int hits = 0;
                 int hardest = 0;
+                d.rich.Clear();
                 for (int y = 0; y < N; y++)
                 for (int x = 0; x < N; x++)
                 {
-                    int i = ((r - r0) * N + y) * FluidSim.CubesW + d.ShaftX + x;
+                    int i = ((r - r0) * N + y) * N + x;
                     int m = (int)mats[i];
                     if (m == 0) continue;
                     if ((flags[i] & 1u) != 0) { built = true; continue; }
                     any = true;
+                    if ((flags[i] & FluidSim.FlagRich) != 0) d.rich.Add((d.RowY(r) + y) * FluidSim.CubesW + d.ShaftX + x);
                     int h = Mathf.Max(1, MaterialDB.MineHits[m]);
                     if (h > hits) { hits = h; hardest = m; }
                 }
@@ -196,7 +265,7 @@ public class DrillSystem
                 d.need = hits / HitsPerSecond;
                 d.digSound = MaterialDB.Sound[hardest];
                 d.digColor = sim.MatTable[hardest].color;
-                d.state = d.headY > (r + 1) * N * Cube ? State.Down : State.Dig;
+                d.state = d.headY > d.RowY(r + 1) * Cube ? State.Down : State.Dig;
                 d.timer = 0; d.nextHit = 0;
                 return;
             }
@@ -205,44 +274,54 @@ public class DrillSystem
         });
     }
 
+    /// The rich cubes of the row (bit y * N + x) that give their last ore this time.
+    ulong Spent(Drill d)
+    {
+        ulong mask = 0;
+        foreach (int q in d.rich)
+            if (LeftIn(q) <= 1) mask |= 1ul << ((q / FluidSim.CubesW - d.RowY(d.target)) * N + q % FluidSim.CubesW - d.ShaftX);
+        return mask;
+    }
+
+    /// Every rich cube gives one cube of ore a trip and stays where it is until it has given all of it.
     void OnDug(Drill d, int[] counts)
     {
+        foreach (int q in d.rich)
+        {
+            int left = LeftIn(q) - 1;
+            if (left > 0) richLeft[q] = left; else richLeft.Remove(q);
+        }
         if (!List.Contains(d)) return;
         for (int m = 1; m < Mat.Count; m++)
         {
-            if (counts[m] <= 0) continue;
+            int n = counts[m] + counts[Mat.Count + m];
+            if (n <= 0) continue;
             int loose = MaterialDB.LooseOf[m] != 0 ? MaterialDB.LooseOf[m] : MaterialDB.IsPowder(m) ? m : Mat.Gravel;
-            d.load[loose] += counts[m];
+            d.load[loose] += n;
         }
         d.deepest = Mathf.Min(d.deepest, d.target);
         d.state = State.Up;
     }
 
-    /// Throws the load out on top: spread to both wings, or pushed off one side of the rig.
+    /// Tips the load into the bowl; what does not fit waits in the head and is tried again.
     void Dump(Drill d)
     {
-        float y = (d.tile.y + 1) * N * Cube + Cube * 1.5f;
-        float left = (d.ShaftX - N * 0.5f - 0.5f) * Cube, right = (d.ShaftX + N * 1.5f + 0.5f) * Cube;
-        // pushed off one side: lands 3 cubes past the rig edge, on whatever stands next to it (a conveyor)
-        if (d.mode == Throw.Left) left = (d.ShaftX - N - 3f) * Cube;
-        if (d.mode == Throw.Right) right = (d.ShaftX + 2 * N + 3f) * Cube;
-        bool any = false;
+        if (d.nextHit > 0f) d.status = $"Чаша полна, груз ждёт ({d.LoadTotal})";
+        else audio.Play(GameAudio.Sfx.DropPile, 0.5f);
         for (int m = 1; m < Mat.Count; m++)
         {
-            int c = d.load[m];
-            if (c <= 0) continue;
-            any = true;
-            int mat = m;
-            void Out(float x, int n)
+            int n = d.load[m], mat = m;
+            if (n <= 0) continue;
+            d.dropping++;
+            d.load[mat] = 0;
+            void Back(int rest)
             {
-                if (n <= 0) return;
-                d.load[mat] -= n;
-                if (!sim.Drop(new Vector2(x, y), mat, n, 20f, placed => d.load[mat] += n - placed, 3f * Cube)) d.load[mat] += n;
+                d.dropping--;
+                if (List.Contains(d)) d.load[mat] += rest;
+                else if (rest > 0) sim.Drop(d.Apex, mat, rest, 20f, _ => { });
             }
-            if (d.mode == Throw.Spread) { Out(left, (c + 1) / 2); Out(right, c / 2); }
-            else Out(d.mode == Throw.Left ? left : right, c);
+            if (!sim.DropIn(Bowl(d.pos), mat, n, 20f, placed => Back(n - placed))) Back(n);
         }
-        if (any && Gfx.Ppc > 0) audio.Play(GameAudio.Sfx.DropPile, 0.5f);
     }
 
     // ------------------------------------------------------------ drawing (OnGUI, after Gfx.SetView)
@@ -250,29 +329,31 @@ public class DrillSystem
 
     public void Draw(FluidSim sim, Drill hover)
     {
-        foreach (var d in List) DrawRig(d, sim.MatTable[d.mat].color, d == hover || d == Selected, 1f);
+        foreach (var d in List)
+        {
+            DrawRig(d, sim.MatTable[d.mat].color, d == hover || d == Selected, 1f);
+            DrawPorts(d.pos, d.site == null, 1f);
+        }
     }
 
-    /// Derrick, cable, head and load; also used (transparent) as the placement ghost.
+    public static void DrawPorts(Vector2Int pos, bool open, float alpha)
+    {
+        for (int side = -1; side <= 1; side += 2)
+            MachineSystem.DrawPort(new Port { cube = PortCube(pos, side), dir = side < 0 ? 1 : 3, output = true }, open, alpha);
+    }
+
+    /// Pulley under the bowl, cable, head and load (the legs and the bowl are cubes of the world); also used (transparent) as the placement ghost.
     public static void DrawRig(Drill d, Color matColor, bool highlight, float alpha)
     {
         float t = Time.time;
-        Color frame = Gfx.Shade(matColor, 0.85f); frame.a = alpha;
         float c = Cube;
-        float baseY = (d.tile.y + 1) * N * c;
-        var apex = d.Apex;
-        var lpost = new Vector2((d.ShaftX - 0.5f) * c, baseY);
-        var rpost = new Vector2((d.ShaftX + N + 0.5f) * c, baseY);
-        // derrick legs and braces
-        Gfx.WorldLine(lpost, apex, 0.9f, frame);
-        Gfx.WorldLine(rpost, apex, 0.9f, frame);
-        for (int k = 1; k <= 2; k++)
-        {
-            float u = k / 3f;
-            Gfx.WorldLine(Vector2.Lerp(lpost, apex, u), Vector2.Lerp(rpost, apex, u), 0.5f, frame);
-        }
-        // pulley
-        var pr = Gfx.WorldRect(apex.x - c * 0.9f, apex.y - c * 0.9f, apex.x + c * 0.9f, apex.y + c * 0.9f);
+        // steel ties and a pulley between the legs, right under the bowl
+        float under = (d.pos.y + Floor) * c, mid = d.CenterX;
+        Color tie = Color.Lerp(matColor, new Color(0.45f, 0.47f, 0.52f), 0.6f); tie.a = alpha;
+        for (int side = -1; side <= 1; side += 2)
+            Gfx.WorldLine(new Vector2(mid + side * N * 0.5f * c, under - 1.6f * c), new Vector2(mid + side * N * 0.2f * c, under - 0.2f), 0.6f, tie);
+        var apex = new Vector2(mid, under - 0.6f);
+        var pr = Gfx.WorldRect(apex.x - 1.1f, apex.y - 0.9f, apex.x + 1.1f, apex.y + 0.6f);
         Gfx.Fill(pr, new Color(0.35f, 0.36f, 0.4f, alpha));
         Gfx.Frame(pr, new Color(0, 0, 0, 0.6f * alpha));
         // cable to the head
@@ -302,7 +383,7 @@ public class DrillSystem
         int total = d.LoadTotal;
         if (total > 0 && alpha >= 1f)
         {
-            float h = Mathf.Min(1f, total / (float)(N * N)) * 2f * c;
+            float h = Mathf.Min(1f, total / (float)(N * N)) * c;
             float x = x0;
             for (int m = 1; m < Mat.Count; m++)
             {
@@ -312,28 +393,9 @@ public class DrillSystem
                 x += w;
             }
         }
-        // pusher sweeping the top while dumping
-        if (d.state == State.Dump)
-        {
-            float u = Mathf.Clamp01(d.timer / DumpTime);
-            int side = d.mode == Throw.Left ? -1 : 1;
-            float px = d.CenterX + side * u * (N + 1) * c;
-            Gfx.Fill(Gfx.WorldRect(px - 0.5f, headTop, px + 0.5f, headTop + 2.5f * c), new Color(0.4f, 0.42f, 0.46f, alpha));
-            if (d.mode == Throw.Spread)
-                Gfx.Fill(Gfx.WorldRect(2 * d.CenterX - px - 0.5f, headTop, 2 * d.CenterX - px + 0.5f, headTop + 2.5f * c), new Color(0.4f, 0.42f, 0.46f, alpha));
-        }
-        // direction marker
-        if (alpha >= 1f && d.mode != Throw.Spread)
-        {
-            int side = (int)d.mode;
-            var a = new Vector2(d.CenterX + side * (N + 1.5f) * c, apex.y - 2 * c);
-            Gfx.WorldLine(a, a + new Vector2(side * 2.5f * c, 0), 0.5f, HeadCol);
-            Gfx.WorldLine(a + new Vector2(side * 2.5f * c, 0), a + new Vector2(side * 1.6f * c, 0.9f * c), 0.5f, HeadCol);
-            Gfx.WorldLine(a + new Vector2(side * 2.5f * c, 0), a + new Vector2(side * 1.6f * c, -0.9f * c), 0.5f, HeadCol);
-        }
         if (highlight)
         {
-            var r = Gfx.WorldRect((d.ShaftX - N) * c, d.tile.y * N * c, (d.ShaftX + 2 * N) * c, apex.y + c);
+            var r = Gfx.WorldRect((d.ShaftX - 1) * c, d.pos.y * c, (d.ShaftX + N + 1) * c, (d.pos.y + Height) * c);
             Gfx.Frame(r, new Color(1f, 0.8f, 0.35f, 0.8f), 2f);
         }
     }

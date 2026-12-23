@@ -1,0 +1,33 @@
+{
+  "_about": [
+    "Настройки мира. Правятся без сборки: измени файл и нажми F5 (или перезапусти игру).",
+    "В собранной игре он лежит в Build/FluidSandbox_Data/StreamingAssets/world.json (сборка кладёт туда копию из Assets/StreamingAssets).",
+    "Все размеры и глубины - в кубах (клетках сетки). Строительный блок - 4x4 куба.",
+    "Глубина считается вниз от поверхности над этим местом (0 - поверхность). На площадке у двигателя это базовый уровень земли."
+  ],
+
+  "seed": 1234,
+
+  "_ores": "minDepth - выше не бывает; maxDepth - ниже не бывает (0 - до дна); minSize..maxSize - кубов в жиле; perArea - жил на участок земли 100x100 кубов; topBias - 1: поровну по глубине, больше: чаще у верхней границы; flatness - 1: круглая, больше: вытянута вбок",
+  "ores": [
+    { "material": "Copper",   "minDepth": 8,  "maxDepth": 0, "minSize": 60, "maxSize": 200, "perArea": 0.7, "topBias": 2.0, "flatness": 1.3 },
+    { "material": "Coal",     "minDepth": 15, "maxDepth": 0, "minSize": 80, "maxSize": 200, "perArea": 0.7, "topBias": 2.0, "flatness": 2.6 },
+    { "material": "Tin",      "minDepth": 25, "maxDepth": 0, "minSize": 60, "maxSize": 180, "perArea": 0.5, "topBias": 1.8, "flatness": 1.2 },
+    { "material": "IronVein", "minDepth": 40, "maxDepth": 0, "minSize": 80, "maxSize": 200, "perArea": 0.6, "topBias": 1.6, "flatness": 1.6 }
+  ],
+
+  "_rich": "every - каждая N-я жила каждого ресурса богатая (0 - таких нет); yield - сколько руды даёт один её куб (обычный даёт 1)",
+  "rich": { "every": 10, "yield": 500 },
+
+  "_lakes": "count - сколько озёр на весь мир; ширина и глубина - в кубах. Место каждого - самая низкая точка своей части мира",
+  "lakes": { "count": 4, "minWidth": 90, "maxWidth": 150, "minDepth": 10, "maxDepth": 15 },
+
+  "_rain": "everyMinutes - от начала одного дождя до начала следующего; minSeconds..maxSeconds - сколько он идёт над одним местом; width - ширина стены дождя (450 кубов - полтора экрана); depth - слой воды, который он оставляет за проход",
+  "rain": { "everyMinutes": 15, "minSeconds": 20, "maxSeconds": 40, "width": 450, "depth": 1.5 },
+
+  "_evaporation": "puddleMinutes - за сколько минут при 20 градусах высыхает маленькая лужа (2-3 куба в ширину, меньше куба в высоту); 0 - вода не испаряется; fromDegrees - ниже этой температуры испарения нет; shallowCubes - слой воды такой толщины сохнет вдвое медленнее мелкой лужи, толще - ещё намного медленнее (озёра почти не сохнут). Тёплая вода сохнет быстрее, до 10 раз",
+  "evaporation": { "puddleMinutes": 5, "fromDegrees": 10, "shallowCubes": 2 },
+
+  "_ground": "температура земли: у поверхности 20 градусов, вниз на 1 градус холоднее каждые cubesPerDegree кубов, но не ниже deepDegrees",
+  "ground": { "cubesPerDegree": 2, "deepDegrees": 8 }
+}

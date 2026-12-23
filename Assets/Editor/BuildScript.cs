@@ -10,6 +10,17 @@ public static class BuildScript
 {
     const string ScenePath = "Assets/Scenes/Main.unity";
 
+    /// Build/, or the folder given with -out <folder> (a second build while the game from Build/ is running).
+    static string OutPath
+    {
+        get
+        {
+            var args = System.Environment.GetCommandLineArgs();
+            int i = System.Array.IndexOf(args, "-out");
+            return Path.Combine(i >= 0 && i + 1 < args.Length ? args[i + 1] : "Build", "FluidSandbox.exe").Replace('\\', '/');
+        }
+    }
+
     [MenuItem("FluidGame/Build Windows")]
     public static void BuildWindows()
     {
@@ -28,7 +39,7 @@ public static class BuildScript
         var opts = new BuildPlayerOptions
         {
             scenes = new[] { ScenePath },
-            locationPathName = "Build/FluidSandbox.exe",
+            locationPathName = OutPath,
             target = BuildTarget.StandaloneWindows64,
             options = BuildOptions.None,
         };

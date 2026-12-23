@@ -2,7 +2,8 @@
 #define SIM_COMMON_INCLUDED
 
 // Shared between FluidSim.compute and FluidRender.compute. Keep in sync with Materials.cs.
-#define MAT_COUNT 32
+#define MAT_COUNT 40        // at most 64: material masks are 64 bits (HasMat)
+#define OP_STRIDE (2 * MAT_COUNT)   // counters in one OpBuf slot
 #define FLAG_FLUID 1
 #define FLAG_GAS 2
 #define FLAG_SOLID 4
@@ -15,6 +16,15 @@
 #define CELL_BURNING 16u    // CellFlags: the cube is alight this frame (set by BurnK, used by the renderer)
 #define VALVE_DIR_SHIFT 5   // 2 bits: 0 down, 1 left, 2 up, 3 right
 #define CELL_FILTER 128u    // CellFlags: the valve has a material filter (only for the looks, the mask decides)
+#define CELL_TROUGH (1u << 24)   // CellFlags: trough floor; the renderer draws the front wall over the cubes above it
+#define CELL_SLOPE (1u << 25)      // CellFlags: cube of a 45 degree belt, trough or beam. The physics sees steps, the
+                                    // renderer cuts them into a smooth band (SlopeOf in FluidRender.compute)
+#define CELL_UNDER (1u << 26)      // ... the lower cube of a step: it closes the corner between two upper ones
+#define CELL_RISE_LEFT (1u << 27)  // ... the slope goes up to the left (else to the right)
+#define CELL_RICH (1u << 28)       // CellFlags: cube of a rich vein: only a drill takes ore from it, fire does not touch it
+#define RICH_MELT 9999.0           // its melting point, whatever the ore (MaterialDB.RichMeltT)
+#define LINING 0.05          // troughs, belts and valves of a material that does not burn are lined: they conduct this share
+#define TROUGH_H 3          // height of that wall in cubes
 #define BURN_SHIFT 8        // 8 bits: how much of a burning cube is already burnt (0..255)
 #define VALVE_ID_SHIFT 16   // 8 bits: valve id -> ValveMask (materials it lets through)
 #define AMBIENT_T 20.0
@@ -33,6 +43,7 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_WOOD 16
 #define MAT_LEAVES 17
 #define MAT_SAND 18
+#define MAT_WATER 7
 #define MAT_SLAG 10
 #define MAT_LOGS 23
 #define MAT_LITTER 24
@@ -40,6 +51,13 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_TIN_ORE 26
 #define MAT_COAL 27
 #define MAT_COAL_LUMP 28
+#define MAT_PLANKS 29
+#define MAT_IRON_INGOT 30     // ingots: 30 metal, 31 copper, 32 tin, 33 bronze
+#define MAT_BRONZE_INGOT 33
+#define MAT_ASH 34
+#define MAT_SAPLING 35
+#define MAT_IRON_ORE 37
+#define MAT_BRONZE_SCRAP 38
 
 struct Particle
 {
@@ -68,8 +86,13 @@ struct MatProps
     float flameT;     // burning heats the cube (and the air at it) up to this temperature, not higher
     float burnHeat;   // heat one whole cube gives off while burning
     float burnPower;  // heat a burning cube gives off per second (burns for burnHeat / burnPower seconds)
-    float ash;        // ash (slag) particles left by a burnt-out cube, on average
+    float ash;        // probability that a burnt-out cube leaves a cube of ash
+    float beltSpeed;  // a conveyor built from it runs at this share of the default speed
+    float evaporate;  // liquids: 1/s, how fast a lone drop dries up at 20 C (see Drying)
 };
+
+// Bit m of a 64-bit material mask (x = low half).
+bool HasMat(uint2 mask, uint m) { return (((m < 32u ? mask.x : mask.y) >> (m & 31u)) & 1u) != 0u; }
 
 struct Wheel
 {
@@ -79,7 +102,7 @@ struct Wheel
 };
 #define WHEEL_SECTORS 8
 
-// Units: particles, brushes and rendering work in world units (2560 x 2880). Materials, heat and air
+// Units: particles, brushes and rendering work in world units (7680 x 2880). Materials, heat and air
 // live on a grid of cubes, one cube = 2 x 2 units: every unit cell maps to its cube.
 int GridW;     // world size in units
 int GridH;

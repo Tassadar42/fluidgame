@@ -8,6 +8,7 @@ public class FluidRenderer : IDisposable
 {
     const int GlowCells = 2, AccStride = 14;
     const int LightIterations = 10;     // light travels 10 cells per frame; the field persists between frames
+    const int LightCells = 500000;      // on a grid larger than this there are fewer passes, see Render
     const int FieldMargin = 24;         // cells around the view (refraction, offscreen lava light)
     const int LightMargin = 64;         // cells around the view (offscreen light sources)
     const int Snap = 8;
@@ -21,8 +22,12 @@ public class FluidRenderer : IDisposable
     readonly int kSplat, kResolve, kResolveGas, kGlow, kBlurH, kBlurV, kLightPrep, kLightStep, kScene, kFinal;
     readonly int[] allKernels;
     Vector2Int lastLightOrigin;
+    public Vector4 Storm;      // see Weather.Storm
+    public float LineGrid;     // 0..1: grid of cubes on the background (laying belts)
     bool lightValid;
 
+    /// World position of the cursor: the wall of a trough under it is see-through (off the world: none is).
+    public Vector2 HoverPos = new Vector2(-1000, -1000);
     public float GlowStrength = 1f;
     public float LightGain = 1.6f;
     public float Ambient = 0.32f;
@@ -52,6 +57,7 @@ public class FluidRenderer : IDisposable
         cs.SetInt("Capacity", FluidSim.Capacity);
         cs.SetFloat("GasRadius", 2.5f);      // gas texels (1 texel = 2 cells)
         cs.SetFloat("GasDensity", 0.045f);
+        cs.SetVector("Sight", new Vector2(FluidSim.SightClear, FluidSim.SightEnd));
         cs.SetFloat("LiqLo", 0.6f);
         cs.SetFloat("LiqHi", 1.6f);
         foreach (int k in allKernels)
@@ -64,9 +70,11 @@ public class FluidRenderer : IDisposable
             cs.SetBuffer(k, "CellFlags", sim.CellFlags);
             cs.SetBuffer(k, "Wheels", sim.WheelBuf);
             cs.SetBuffer(k, "SkyMax", sim.SkyMax);
+            cs.SetBuffer(k, "SkyRaw", sim.SkyRaw);
             cs.SetBuffer(k, "Surface", sim.Surface);
             cs.SetBuffer(k, "WheelTemp", sim.WheelTemp);
             cs.SetBuffer(k, "AirVelR", sim.AirVel);
+            cs.SetBuffer(k, "RevealR", sim.Reveal);
         }
     }
 
@@ -207,6 +215,10 @@ public class FluidRenderer : IDisposable
         cs.SetFloat("SkyLight", SkyLight);
         cs.SetFloat("Exposure", Exposure);
         cs.SetFloat("Time", Time.time);
+        cs.SetVector("HoverPos", HoverPos);
+        cs.SetVector("Storm", Storm);
+        cs.SetFloat("LineGrid", LineGrid);
+        cs.SetFloat("CloudBase", baseSurface + Weather.CloudBase);
         cs.SetVector("CamPos", camPos);
         cs.SetVector("CamCenter", camPos + view * 0.5f);
         cs.SetFloat("PixelsPerCell", pixelsPerCell);
@@ -215,11 +227,12 @@ public class FluidRenderer : IDisposable
         cs.DispatchIndirect(kSplat, sim.Args, 0);
         GpuTimer.Mark("R:Splat");
         cs.Dispatch(kResolve, (fieldW + 7) / 8, (fieldH + 7) / 8, 1);
+        GpuTimer.Mark("R:Resolve");
         cs.Dispatch(kResolveGas, (gasW + 7) / 8, (gasH + 7) / 8, 1);
         cs.Dispatch(kGlow, (glowW + 7) / 8, (glowH + 7) / 8, 1);
         cs.Dispatch(kBlurH, (glowW + 7) / 8, (glowH + 7) / 8, 1);
         cs.Dispatch(kBlurV, (glowW + 7) / 8, (glowH + 7) / 8, 1);
-        GpuTimer.Mark("R:Resolve+Glow");
+        GpuTimer.Mark("R:Gas+Glow");
 
         int gx = (lightW + 7) / 8, gy = (lightH + 7) / 8;
         cs.Dispatch(kLightPrep, gx, gy, 1);
@@ -228,7 +241,9 @@ public class FluidRenderer : IDisposable
         lastLightOrigin = lo;
         lightValid = true;
         RenderTexture a = lightA, b = lightB;
-        for (int i = 0; i < LightIterations; i++)       // even count: the result ends up in lightA
+        // zoomed out the grid is huge and a cell is a pixel or two: slower light is not noticed there
+        int passes = Mathf.Clamp(2 * Mathf.RoundToInt(LightIterations * 0.5f * LightCells / (lightW * (float)lightH)), 4, LightIterations);
+        for (int i = 0; i < passes; i++)       // even count: the result ends up in lightA
         {
             cs.SetInts("LightShift", i == 0 ? shift.x : 0, i == 0 ? shift.y : 0);
             cs.SetTexture(kLightStep, "LightIn", a);
@@ -239,8 +254,9 @@ public class FluidRenderer : IDisposable
         GpuTimer.Mark("R:Light");
 
         cs.Dispatch(kScene, (width + 7) / 8, (height + 7) / 8, 1);
+        GpuTimer.Mark("R:Scene");
         cs.Dispatch(kFinal, (width + 7) / 8, (height + 7) / 8, 1);
-        GpuTimer.Mark("R:Scene+Final");
+        GpuTimer.Mark("R:Final");
     }
 
     public void Dispose()

@@ -26,7 +26,7 @@
 #define ACC_STRIDE 14
 #define FPW 1024.0
 #define FPV 64.0
-#define BELT_SPEED 12.0   // units/s, matches a lone cube on a belt (FluidSim.ConveyorEvery)
+#define BELT_SPEED 12.0   // units/s, matches a lone cube on a belt (FluidSim.ConveyorEvery), times the material's beltSpeed
 
 StructuredBuffer<Particle> Particles;
 StructuredBuffer<MatProps> Mats;
@@ -36,6 +36,7 @@ StructuredBuffer<uint> CellFlags;   // CELL_BUILT / CELL_CONVEYOR / CELL_LEFT / 
 StructuredBuffer<Wheel> Wheels;
 StructuredBuffer<uint> Counters;
 StructuredBuffer<int> SkyMax;
+StructuredBuffer<int> SkyRaw;       // highest solid unit of every column
 StructuredBuffer<int> Surface;  // terrain surface height per column at generation (sky vs underground)
 StructuredBuffer<float> WheelTemp;  // per wheel sector
 StructuredBuffer<float2> AirVelR;   // air velocity on cube faces (cubes/s)
@@ -92,6 +93,12 @@ float Ambient;
 float SkyLight;
 float LightGain;
 float Exposure;
+float2 HoverPos;         // cursor in the world: the wall of a trough there is see-through
+float LineGrid;          // 0..1: the grid of cubes behind everything while a belt is being laid
+float4 Storm;            // rain cloud: middle x, half width, strength (0 none), slant of the rain
+float CloudBase;         // world y of its underside
+float2 Sight;            // cubes of ground: clearly visible up to x, not at all beyond y
+StructuredBuffer<float> RevealR;   // per cube: solid cubes between it and open air (RevealK)
 
 static const int2 N4[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
 static const int2 D4[4] = { int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
@@ -110,6 +117,87 @@ float2 GasUV(float2 w) { return (w - float2(FieldOrigin)) * 0.5 * GasInv; }
 float2 GlowUV(float2 w) { return (w - float2(FieldOrigin)) / GLOW_CELLS * GlowInv; }
 float3 LightAt(float2 w) { return LightTexR.SampleLevel(sampler_linear_clamp, (w - float2(LightOrigin)) * LightInv, 0).rgb; }
 float SurfaceAt(float x) { return (float)Surface[clamp((int)floor(x), 0, GridW - 1)]; }
+// Strength of the rain falling through a column of the world: a wall with a short fade at both ends.
+float RainAt(float x) { return Storm.z <= 0.0 ? 0.0 : Storm.z * (1.0 - smoothstep(0.93, 1.0, abs(x - Storm.x) / Storm.y)); }
+// How much of a point in the ground the player sees: 1 near open air, 0 deep inside (smooth between cubes).
+float SightAt(float2 w)
+{
+    float2 p = w * 0.5 - 0.5;
+    int2 b = int2(floor(p));
+    float2 f = p - float2(b);
+    float d[4];
+    for (int k = 0; k < 4; k++)
+        d[k] = min(RevealR[CubeIndex(clamp(b + int2(k & 1, k >> 1), int2(0, 0), int2(CubesW - 1, CubesH - 1)))], 40.0);
+    float r = lerp(lerp(d[0], d[1], f.x), lerp(d[2], d[3], f.x), f.y);
+    return 1.0 - smoothstep(Sight.x, Sight.y, r);
+}
+
+// Nothing of this point can be seen: the ground hides it completely. Tested first by the costly full-screen passes.
+bool Hidden(float2 w) { return SightAt(w) <= 0.0; }
+
+// Inclined belts, troughs and beams are steps of cubes for the physics. The picture cuts them along two lines at 45
+// degrees: the upper cube of a step keeps its half below the diagonal, the lower one its half above it, together a
+// band as thick as a flat belt that joins flat ones without a corner. The lowest cube of a slope stays whole.
+// Returns 0 flat, 1 upper cube, 2 lower cube.
+int SlopeOf(int2 q)
+{
+    uint f = CellFlags[CubeIndex(q)];
+    if ((f & CELL_SLOPE) == 0u || CellMat[CubeIndex(q)] == 0) return 0;
+    if ((f & CELL_UNDER) != 0u) return 2;
+    if (q.y == 0) return 0;
+    uint b = (uint)CubeIndex(q - int2(0, 1));
+    return CellMat[b] != 0 && (CellFlags[b] & (CELL_SLOPE | CELL_UNDER)) == (CELL_SLOPE | CELL_UNDER) ? 1 : 0;
+}
+
+// Position across the band of a slope: 0 at its lower edge, 1 at its upper one (kind from SlopeOf).
+float SlopeAcross(int2 q, float2 w, int kind)
+{
+    float2 f = frac(w * 0.5);
+    if ((CellFlags[CubeIndex(q)] & CELL_RISE_LEFT) != 0u) f.x = 1.0 - f.x;
+    return kind == 1 ? 1.0 + f.y - f.x : f.y - f.x;
+}
+
+// This point of a solid cube is cut away: what is behind the cube shows.
+bool SlopeCut(int2 c, float2 w)
+{
+    int2 q = c >> 1;
+    if ((CellFlags[CubeIndex(q)] & CELL_SLOPE) == 0u) return false;
+    int kind = SlopeOf(q);
+    if (kind == 0) return false;
+    float a = SlopeAcross(q, w, kind);
+    if (a >= 0.0 && a <= 1.0) return false;
+    // a step stays filled where something solid (no slope itself) is right beside it: a wall, a line it crosses
+    bool left = (CellFlags[CubeIndex(q)] & CELL_RISE_LEFT) != 0u;
+    int2 s = q + int2((a < 0.0) != left ? 1 : -1, 0);
+    if (!InGrid(s * 2)) return false;
+    uint j = (uint)CubeIndex(s);
+    return CellMat[j] == 0 || (Mats[CellMat[j]].flags & FLAG_POWDER) != 0u || (CellFlags[j] & CELL_SLOPE) != 0u;
+}
+
+// Trough: the wall in front of the cubes above its floor. Returns the height over the floor in cubes (0: no wall
+// here) and the floor cube. What the player built inside the trough's space stands in front of the wall.
+float TroughWall(float2 w, out int2 fq)
+{
+    int2 q = int2(floor(w * 0.5));
+    fq = q;
+    for (int k = 0; k <= TROUGH_H + 1; k++)
+    {
+        fq = q - int2(0, k);
+        if (!InCubes(fq)) return 0;
+        uint i = (uint)CubeIndex(fq);
+        if (CellMat[i] == 0) continue;
+        if ((CellFlags[i] & CELL_TROUGH) != 0u)
+        {
+            int kind = SlopeOf(fq);
+            float h = kind == 0 ? k + frac(w.y * 0.5) : k + SlopeAcross(fq, w, kind);
+            if (h <= 0.0) continue;       // under a slope: the wall of a trough it crosses may show here
+            return h > 0.0 && h <= TROUGH_H + 1.0 ? h : 0;
+        }
+        if ((CellFlags[i] & CELL_BUILT) != 0u) return 0;
+    }
+    return 0;
+}
+
 // ambient light fades with depth below the original ground: deep caves are dark unless lit
 float AmbientAt(float2 w) { return Ambient * lerp(1.0, 0.2, saturate((SurfaceAt(w.x) - w.y - 6.0) / 120.0)); }
 
@@ -227,6 +315,7 @@ void Splat(uint3 tid : SV_DispatchThreadID)
         if (q <= 0) continue;
         float w = q * q;
         int iw = (int)(w * FPW);
+        if (iw == 0) continue;          // so an untouched weight means the whole texel is untouched (ResolveField)
         uint base = (uint)(y * FieldW + x) * ACC_STRIDE;
         InterlockedAdd(Acc[base + 0], iw);
         InterlockedAdd(Acc[base + 1], (int)(w * m.color.r * FPW));
@@ -252,6 +341,14 @@ void ResolveField(uint3 tid : SV_DispatchThreadID)
 {
     if (tid.x >= (uint)FieldW || tid.y >= (uint)FieldH) return;
     uint base = (tid.y * (uint)FieldW + tid.x) * ACC_STRIDE;
+    if (Acc[base] == 0)                 // most of the window has no liquid: spare 13 reads and 14 writes per texel
+    {
+        FluidTex[tid.xy] = 0;
+        ExtraTex[tid.xy] = 0;
+        TempTex[tid.xy] = float4(AMBIENT_T, 0, 0, 0);
+        FlowTex[tid.xy] = 0;
+        return;
+    }
     float w = Acc[base] / FPW;
     float inv = w > 1e-4 ? 1.0 / (w * FPW) : 0;
     float3 col = float3(Acc[base + 1], Acc[base + 2], Acc[base + 3]) * inv;
@@ -288,7 +385,7 @@ void GlowDown(uint3 tid : SV_DispatchThreadID)
     {
         int2 ft = int2(tid.xy) * F + int2(sx, sy);
         float a = saturate(FluidTexR[ft].a - LiqLo);
-        sum += ExtraTexR[ft].rgb * a;
+        if (a > 0) sum += ExtraTexR[ft].rgb * a;
     }
     sum /= (float)(F * F);
     for (int cy = 0; cy < GLOW_CELLS; cy++)
@@ -361,7 +458,7 @@ void LightPrep(uint3 tid : SV_DispatchThreadID)
         trans = lerp(0.97, lerp(0.55, 0.93, 1.0 - op), liq);
         float gas = inField ? GasTexR.SampleLevel(sampler_linear_clamp, GasUV(float2(c) + 0.5), 0) : 0;
         trans *= lerp(1.0, 0.95, saturate(gas * 0.04));  // steam scatters a little
-        if (c.y > SkyMax[c.x]) emit = max(emit, float3(0.8, 0.88, 1.0) * SkyLight);
+        if (c.y > SkyMax[c.x]) emit = max(emit, float3(0.8, 0.88, 1.0) * SkyLight * (1.0 - 0.45 * RainAt(c.x)));
     }
     LightSrc[tid.xy] = float4(emit * LightGain, trans);
 }
@@ -404,15 +501,38 @@ float SolidHeight(uint m, int2 c, float2 w, bool metallic)
         float2 lc = frac(w) - 0.5;
         return 0.45 + 0.35 * cos(length(lc) * 22.0) * step(length(lc), 0.48) + VNoise(w * 3.0) * 0.2;
     }
+    if (m == MAT_PLANKS)    // stacked boards: dark seams between planks, grain along them
+        return 0.6 - 0.45 * step(frac(w.y * 1.5), 0.16) + VNoise(float2(w.x * 0.3, w.y * 4.0)) * 0.3;
+    if (m >= MAT_IRON_INGOT && m <= MAT_BRONZE_INGOT)   // stacked ingots: rows of bars, every other row shifted
+    {
+        float2 bp = float2(w.x + (((int)floor(w.y)) & 1) * 0.5, w.y);
+        float2 bf = abs(frac(bp) - 0.5);
+        return 0.75 - 0.6 * smoothstep(0.34, 0.48, max(bf.x, bf.y)) + VNoise(w * 5.0) * 0.08;
+    }
     if (Mats[m].flags & FLAG_POWDER)    // loose heap: coarse grains
         return Rand01(HashI(int2(floor(w * 2.0)))) * 0.55 + Rand01(HashI(int2(floor(w * 4.0)) + 7)) * 0.2 + FBM2(w * 0.8) * 0.25;
     return FBM3(w * 0.9) * 0.75 + Rand01(HashI(c)) * 0.25;
+}
+
+// How many cubes of the same valve follow cube c (in unit cells) in a direction, 3 at most.
+int ValveCubes(int2 c, int2 dir, uint f)
+{
+    int n = 0;
+    for (; n < 3; n++)
+    {
+        int2 o = c + dir * 2 * (n + 1);
+        if (!InGrid(o)) break;
+        uint g = CellFlags[CellIndex(o)];
+        if ((g & CELL_VALVE) == 0u || ((g ^ f) >> VALVE_ID_SHIFT & 255u) != 0u) break;
+    }
+    return n;
 }
 
 float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, float Ambient)
 {
     MatProps mp = Mats[m];
     bool metallic = (m == MAT_METAL || m == MAT_COPPER || m == MAT_TIN || m == MAT_BRONZE);
+    bool shiny = metallic || (m >= MAT_IRON_INGOT && m <= MAT_BRONZE_INGOT);
     float h = SolidHeight(m, c, w, metallic);
     float e = 0.35;
     float hx = SolidHeight(m, int2(floor(w + float2(e, 0))), w + float2(e, 0), metallic) - SolidHeight(m, int2(floor(w - float2(e, 0))), w - float2(e, 0), metallic);
@@ -420,10 +540,20 @@ float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, floa
     float3 n = normalize(float3(-hx * 2.2, -hy * 2.2, 1.0));
     // exposed edges: bevel the normal towards open neighbours
     float2 f = frac(w);
+    int slope = InGrid(c) ? SlopeOf(c >> 1) : 0;
+    float across = slope != 0 ? SlopeAcross(c >> 1, w, slope) : 0;      // 0..1 over the thickness of the band
+    if (slope != 0)
+    {
+        float side = (CellFlags[CellIndex(c)] & CELL_RISE_LEFT) != 0u ? 1.0 : -1.0;
+        if (across > 0.75) n = normalize(n + float3(side * 0.64, 0.64, 0));
+        if (across < 0.25) n = normalize(n - float3(side * 0.64, 0.64, 0));
+    }
+    else {
     if (!SolidAt(c + int2(0, 1)) && f.y > 0.65) n = normalize(n + float3(0, 0.9, 0));
     if (!SolidAt(c + int2(0, -1)) && f.y < 0.35) n = normalize(n + float3(0, -0.9, 0));
     if (!SolidAt(c + int2(-1, 0)) && f.x < 0.35) n = normalize(n + float3(-0.9, 0, 0));
     if (!SolidAt(c + int2(1, 0)) && f.x > 0.65) n = normalize(n + float3(0.9, 0, 0));
+    }
     float3 l = normalize(float3(ldir * 0.85, 0.55));
     float3 sky = normalize(float3(-0.3, 0.8, 0.5));
     float diff = saturate(dot(n, l));
@@ -440,10 +570,24 @@ float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, floa
             alb = ToLin(float3(0.30, 0.55, 0.16)) * (0.8 + 0.4 * Rand01(HashI(int2(floor(w.x * 3.0), c.y))));
         else if (Rand01(HashI(int2(floor(w * 1.5)))) > 0.93) alb = ToLin(float3(0.45, 0.42, 0.40));   // pebbles
     }
-    if (m == MAT_COPPER_ORE || m == MAT_TIN_ORE)     // crushed ore: specks of the metal
+    if (m == MAT_COPPER_ORE || m == MAT_TIN_ORE || m == MAT_IRON_ORE)     // crushed ore: specks of the metal
     {
         float sp = Rand01(HashI(int2(floor(w * 3.0)) + 31));
-        if (sp > 0.82) alb = ToLin(m == MAT_COPPER_ORE ? float3(0.85, 0.5, 0.28) : float3(0.78, 0.8, 0.84)) * (0.8 + sp * 0.3);
+        if (sp > 0.82) alb = ToLin(m == MAT_COPPER_ORE ? float3(0.85, 0.5, 0.28) : m == MAT_TIN_ORE ? float3(0.78, 0.8, 0.84) : float3(0.72, 0.30, 0.22)) * (0.8 + sp * 0.3);
+    }
+    if (m == MAT_BRONZE_SCRAP)      // broken pieces: dull ones and freshly broken bright ones
+    {
+        float sp = Rand01(HashI(int2(floor(w * 2.0)) + 57));
+        alb = ToLin(sp > 0.7 ? float3(0.86, 0.66, 0.36) : float3(0.58, 0.43, 0.24)) * (0.65 + 0.5 * Rand01(HashI(int2(floor(w * 2.0)) + 91)));
+    }
+    if (m == MAT_SAPLING)       // a sprig over a ball of soil, one to a cube
+    {
+        float2 sq = frac(w * 0.5) - float2(0.5, 0);
+        float leaf = min(length((sq - float2(-0.2, 0.62)) * float2(1, 1.6)), min(length((sq - float2(0.2, 0.7)) * float2(1, 1.6)), length(sq - float2(0, 0.85))));
+        if (length(sq - float2(0, 0.17)) < 0.24) alb = ToLin(float3(0.42, 0.28, 0.17)) * (0.8 + 0.4 * h);
+        else if (leaf < 0.17) alb = ToLin(float3(0.42, 0.70, 0.24)) * (0.85 + 0.4 * h);
+        else if (abs(sq.x) < 0.05 && sq.y < 0.8) alb = ToLin(float3(0.45, 0.33, 0.18));
+        else alb = ToLin(float3(0.10, 0.16, 0.08));
     }
     float3 col = alb * (Ambient * (0.6 + 0.4 * saturate(dot(n, sky))) + L * (0.25 + 1.1 * diff));
     uint cf = InGrid(c) ? CellFlags[CellIndex(c)] : 0u;
@@ -453,14 +597,35 @@ float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, floa
         float3 hv = normalize(l + float3(0, 0, 1));
         col += L * pow(saturate(dot(n, hv)), 18.0) * 0.45 + Ambient * pow(saturate(dot(n, normalize(sky + float3(0, 0, 1)))), 12.0) * 0.12;
     }
+    if (cf & CELL_RICH)
+    {
+        // rich vein: the same ore set with crystals that flash one after another
+        float3 bright = mp.color.rgb / max(max(mp.color.r, mp.color.g), mp.color.b);
+        col += alb * (Ambient + L) * 0.5;
+        float2 g = w * 0.55;
+        int2 gi = int2(floor(g));
+        uint gs = HashI(gi);
+        float r = Rand01(gs + 977u);
+        if (r > 0.45)
+        {
+            float2 o = abs(frac(g) - 0.3 - 0.4 * float2(Rand01(gs + 5u), Rand01(gs + 11u)));
+            float star = saturate(1.0 - (o.x + o.y) * 2.6) * saturate(1.0 - min(o.x, o.y) * 9.0);    // four rays
+            float flash = saturate(1.0 - abs(frac(Time * (0.18 + 0.2 * r) + r * 37.0) - 0.5) * 5.0);
+            col += lerp(bright, 1.0, 0.45) * star * (0.12 + flash * flash) * (0.5 + 2.0 * Ambient + L);
+        }
+    }
     if (cf & CELL_VALVE)
     {
-        // valve: recessed body with chevrons running the way it lets things through; a filter adds a mesh
-        float2 d = float2(ValveDir(cf));
-        float2 pp = float2(-d.y, d.x);
-        float sAlong = dot(w, d), uAcross = dot(w, pp);
-        float chev = frac(sAlong * 0.35 - abs(frac(uAcross * 0.25) - 0.5) * 1.2 - Time * 0.8);
-        float stripe = smoothstep(0.55, 0.62, chev) * (1.0 - smoothstep(0.85, 0.92, chev));
+        // valve: recessed body and one chevron as wide as the body that runs through it the way it lets things
+        // through, its tip ahead; the next one comes in when the last has left. A filter adds a mesh
+        int2 di = ValveDir(cf), pi = int2(-di.y, di.x);
+        float2 d = float2(di), fc = (w - float2(c & ~1)) - 1.0;       // from the middle of the cube, units
+        int before = ValveCubes(c, -di, cf), left = ValveCubes(c, -pi, cf), right = ValveCubes(c, pi, cf);
+        float sAlong = dot(fc, d) + 1.0 + 2.0 * before;                    // from the side where things come in
+        float uAcross = abs(dot(fc, float2(pi)) + float(left - right));    // from the middle line
+        const float arm = 0.75, gapLen = 7.0;                               // slant of the arms; body (4) + how far they trail (3)
+        float chev = frac((sAlong + uAcross * arm - Time * 4.0) / gapLen) * gapLen;
+        float stripe = (smoothstep(0.0, 0.25, chev) - smoothstep(1.35, 1.6, chev)) * (1.0 - smoothstep(3.3, 3.6, uAcross));
         float3 hazard = ToLin(float3(0.95, 0.72, 0.12)) * (Ambient + L * 1.0);
         col = lerp(col * 0.55, hazard, stripe * 0.85);
         if (cf & CELL_FILTER)
@@ -469,29 +634,88 @@ float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, floa
             col *= lerp(0.45, 1.0, step(0.22, min(g.x, g.y)));
         }
     }
-    if (cf & CELL_CONVEYOR)
+    // a valve put into a belt keeps its body and gets just the running surface on top
+    if ((cf & CELL_CONVEYOR) && ((cf & CELL_VALVE) == 0u || frac(w.y * 0.5) > 0.66))
     {
-        // conveyor: frame of the building material, a dark rubber belt on top with cleats moving along it
+        // conveyor: metal - a dark rubber belt with cleats and steel rollers in a frame of the building material;
+        // anything else - wooden slats moving over log rollers in a plank frame
         float dir = (cf & CELL_LEFT) ? -1.0 : 1.0;
         int2 ca = int2(c.x, (c.y & ~1) + 2);            // first unit cell of the cube above
         bool top = !InGrid(ca) || (CellFlags[CellIndex(ca)] & CELL_CONVEYOR) == 0u;
         float2 fq = frac(w * 0.5);                     // position inside the cube (2 x 2 units)
-        float3 belt = float3(0.05, 0.05, 0.055) * (Ambient + L * 0.9);
-        if (top && fq.y > 0.62)
+        float along = w.x, speed = BELT_SPEED * mp.beltSpeed;
+        if (slope != 0)
         {
-            float cleat = step(0.72, frac((w.x - dir * Time * BELT_SPEED) * 0.75));
+            // the same belt turned by 45 degrees: scaled down to the band's thickness (1 / sqrt 2 of a cube)
+            along = (cf & CELL_RISE_LEFT) ? w.x - w.y : w.x + w.y;
+            speed *= 2.0;
+            fq = float2(frac(along * 0.5), across);
+            top = true;
+        }
+        float3 belt = float3(0.05, 0.05, 0.055) * (Ambient + L * 0.9);
+        float run = along - dir * Time * speed;         // position on the moving belt
+        if (!metallic)
+        {
+            float3 lit = Ambient + L * (0.35 + 0.8 * diff);
+            float3 wood = ToLin(mp.color.rgb);
+            bool rock = m != MAT_WOOD;                     // stone: heavy slabs over round stone rollers
+            if (rock && top && fq.y > 0.5)
+            {
+                float s = run * 0.4, sf = frac(s);
+                float tone = 0.8 + 0.4 * Rand01(HashI(int2(floor(s), 9)));
+                float grit = 0.8 + 0.4 * VNoise(float2(run * 2.3, w.y * 2.6));
+                float edge = smoothstep(0.9, 0.98, fq.y) * 0.4 + 1.0;
+                col = lerp(wood * 1.55 * tone * grit * edge, wood * 0.15, step(sf, 0.09)) * lit;
+            }
+            else if (rock)
+            {
+                float2 rc = fq - float2(0.5, 0.25);
+                float rr = length(rc);
+                float ang = atan2(rc.y, rc.x) + dir * Time * speed * 0.9;
+                col *= fq.y < 0.05 || fq.y > 0.45 ? 0.45 : 0.7;
+                if (rr < 0.2) col = wood * 1.5 * (0.8 + 0.3 * VNoise(rc * 14.0)) * (1.0 - 0.6 * step(abs(sin(ang)) * rr, 0.03)) * lit;
+                else if (rr < 0.24) col *= 0.4;
+            }
+            else if (top && fq.y > 0.58)
+            {
+                float s = run * 0.8, sf = frac(s);
+                float tone = 0.85 + 0.4 * Rand01(HashI(int2(floor(s), 5)));                // every slat its own shade
+                float grain = 0.85 + 0.3 * VNoise(float2(s * 9.0, w.y * 1.2));
+                float gap = step(sf, 0.16);
+                float edge = smoothstep(0.92, 0.99, fq.y) * 0.35 + 1.0;                    // lit upper edge
+                col = lerp(wood * 1.9 * tone * grain * edge, wood * 0.12, gap) * lit;
+            }
+            else
+            {
+                float2 rc = fq - float2(0.5, 0.29);
+                float rr = length(rc);
+                float ang = atan2(rc.y, rc.x) + dir * Time * speed * 0.9;
+                float plank = 0.75 + 0.35 * VNoise(float2(w.x * 0.5, w.y * 5.0));          // frame: a beam, grain along it
+                col = wood * 0.62 * plank * (fq.y < 0.05 || fq.y > 0.53 ? 0.45 : 1.0) * lit;
+                if (rr < 0.23)                                                             // log end: year rings and a crack that turns
+                {
+                    float rings = 0.8 + 0.25 * cos(rr * 75.0);
+                    float crack = step(abs(sin(ang)) * rr, 0.022) * step(0.0, cos(ang));
+                    col = wood * 2.1 * rings * (1.0 - 0.75 * crack) * lit;
+                }
+                else if (rr < 0.27) col *= 0.4;
+            }
+        }
+        else if (top && fq.y > 0.62)
+        {
+            float cleat = step(0.72, frac(run * 0.75));
             col = lerp(belt, float3(0.32, 0.30, 0.26) * (Ambient + L * 1.1), cleat);
         }
         else
         {
             float2 rc = fq - float2(0.5, 0.4);          // roller in the frame, its spokes turn with the belt
             float rr = length(rc);
-            float ang = atan2(rc.y, rc.x) + dir * Time * BELT_SPEED * 0.9;
+            float ang = atan2(rc.y, rc.x) + dir * Time * speed * 0.9;
             if (rr < 0.3) col = lerp(float3(0.55, 0.56, 0.6), float3(0.22, 0.22, 0.25), step(0.5, frac(ang / 1.5708))) * (Ambient + L * 0.9);
             else if (rr < 0.36) col *= 0.45;
         }
     }
-    if (metallic)
+    if (shiny)
     {
         float3 hv = normalize(l + float3(0, 0, 1));
         col += L * pow(saturate(dot(n, hv)), 24.0) * 0.9 * (0.5 + alb);
@@ -535,35 +759,63 @@ float3 SkyColor(float2 world)
     // distant hills: two layers with parallax (k = how fast the layer follows the camera)
     float2 anchor = float2(GridW * 0.5, BaseSurface + 120.0);
     float2 f1 = world - (CamCenter - anchor) * 0.8;
-    float hill1 = BaseSurface + 70.0 + 110.0 * FBM2(float2(f1.x * 0.0035, 1.7));
+    float hill1 = BaseSurface + 70.0 + (f1.y < BaseSurface + 180.0 ? 110.0 * FBM2(float2(f1.x * 0.0035, 1.7)) : 0.0);   // noise only where the edge can be
     float2 f2 = world - (CamCenter - anchor) * 0.6;
-    float hill2 = BaseSurface + 30.0 + 80.0 * FBM2(float2(f2.x * 0.006, 8.3));
+    float hill2 = BaseSurface + 30.0 + (f2.y < BaseSurface + 110.0 ? 80.0 * FBM2(float2(f2.x * 0.006, 8.3)) : 0.0);
     // clouds drift slowly and sit high
     float2 cp = world - (CamCenter - anchor) * 0.9 + float2(Time * 2.0, 0);
-    float cl = FBM3(cp * float2(0.006, 0.016));
-    float cloud = smoothstep(0.52, 0.72, cl) * saturate((f1.y - BaseSurface - 160.0) / 200.0);
-    col = lerp(col, ToLin(float3(1.0, 1.0, 1.0)) * (0.9 + 0.15 * FBM2(cp * 0.05)), cloud * 0.85);
+    float cloud = saturate((f1.y - BaseSurface - 160.0) / 200.0);
+    if (cloud > 0) cloud *= smoothstep(0.52, 0.72, FBM3(cp * float2(0.006, 0.016)));
+    if (cloud > 0) col = lerp(col, ToLin(float3(1.0, 1.0, 1.0)) * (0.9 + 0.15 * FBM2(cp * 0.05)), cloud * 0.85);
     if (f1.y < hill1) col = lerp(ToLin(float3(0.45, 0.58, 0.62)), col, 0.45);
     if (f2.y < hill2) col = lerp(ToLin(float3(0.30, 0.46, 0.36)), col, 0.25);
+    if (Storm.z > 0.0)      // the rain cloud: dark and heavy, a little wider than its rain, in front of the hills
+    {
+        float cd = abs(world.x - Storm.x) / (Storm.y * 1.15), cy = (world.y - CloudBase) / 150.0;
+        if (cd < 1.0 && cy > -0.25 && cy < 1.3)
+        {
+            float2 np = float2(world.x - Storm.x, world.y) * float2(0.011, 0.02);
+            float n = FBM3(np + float2(Time * 0.02, 0));
+            float body = saturate(1.0 - pow(abs(cy * 2.0 - 1.0), 3.0)) * saturate((1.0 - cd) * 5.0);
+            float a = smoothstep(0.35, 0.6, body * 0.75 + (n - 0.5) * 0.9);
+            col = lerp(col, ToLin(lerp(float3(0.27, 0.30, 0.35), float3(0.62, 0.66, 0.71), saturate(cy * 0.8 + (n - 0.5) * 1.2))), a * 0.95);
+        }
+    }
     return col * 1.1;
 }
 
 float3 ShadeBackground(float2 world, float3 L, float Ambient)
 {
-    float2 bp = world * 0.75 + CamPos * 0.25;            // parallax: the back wall moves slower
-    float rock = FBM3(bp * 0.045);
-    float detail = FBM2(bp * 0.35);
-    float3 alb = ToLin(lerp(float3(0.16, 0.165, 0.19), float3(0.30, 0.28, 0.27), rock)) * (0.8 + 0.4 * detail);
-    float cracks = smoothstep(0.47, 0.5, abs(VNoise(bp * 0.12) - 0.5) + 0.47);
-    alb *= 1.0 - 0.35 * (1.0 - cracks);
-    float3 cave = alb * (Ambient * 0.8 + L * 0.5);
     // above the original ground: open sky (dimmed where walls and roofs keep its light out)
     float above = saturate((world.y - SurfaceAt(world.x) + 3.0) / 6.0);
-    if (above <= 0) return cave;
+    float3 cave = 0;
+    if (above < 1)                                       // six noises a pixel: only where the back wall shows
+    {
+        float2 bp = world * 0.75 + CamPos * 0.25;        // parallax: the back wall moves slower
+        float rock = FBM3(bp * 0.045);
+        float detail = FBM2(bp * 0.35);
+        float3 alb = ToLin(lerp(float3(0.16, 0.165, 0.19), float3(0.30, 0.28, 0.27), rock)) * (0.8 + 0.4 * detail);
+        float cracks = smoothstep(0.47, 0.5, abs(VNoise(bp * 0.12) - 0.5) + 0.47);
+        alb *= 1.0 - 0.35 * (1.0 - cracks);
+        cave = alb * (Ambient * 0.8 + L * 0.5);
+        if (above <= 0) return cave;
+    }
     float skyL = Lum(float3(0.8, 0.88, 1.0) * SkyLight * LightGain) + 1e-3;
     float vis = saturate(Lum(L) / (skyL * 0.45));     // only properly enclosed spaces get dark
     float3 sky = SkyColor(world) * lerp(0.2, 1.0, vis);
     return lerp(cave, sky, above);
+}
+
+// Thin grey lines between the cubes, every fourth one a bit stronger, to aim a belt from one port at another. Drawn on the
+// background only, so it never lies over anything that is built.
+float3 GridOver(float3 col, float2 world)
+{
+    float size = 2.0 * PixelsPerCell;                    // pixels per cube
+    float2 q = world * 0.5, n = floor(q + 0.5);
+    float2 d = abs(q - n) * size;                        // pixels to the nearest line
+    float2 four = step(abs(frac(n * 0.25 + 0.5) - 0.5), 0.01);
+    float2 on = lerp(step(d, 0.5) * 0.22 * saturate((size - 3.0) / 5.0), step(d, size > 5.0 ? 1.0 : 0.5) * 0.36, four);
+    return lerp(col, 0.25, max(on.x, on.y) * LineGrid);
 }
 
 [numthreads(8, 8, 1)]
@@ -573,14 +825,21 @@ void ScenePass(uint3 tid : SV_DispatchThreadID)
     float2 world = CamPos + (float2(tid.xy) + 0.5) / PixelsPerCell;
     bool inside = all(world >= 0) && world.x < GridW && world.y < GridH;
     int2 c = int2(floor(world));
+    if (inside && Hidden(world)) { SceneTex[tid.xy] = float4(0, 0, 0, 1); return; }
     uint m = 0;
     float ct = AMBIENT_T;
     if (InGrid(c)) { uint i = (uint)CellIndex(c); m = CellMat[i]; ct = CellTemp[i]; }
+    if (m != 0 && SlopeCut(c, world)) m = 0;
     float3 L = LightAt(world);
     float amb = AmbientAt(world);
     float3 col;
     if (m != 0) col = ShadeSolid(m, c, world, ct, L, LightDir(world), amb);
-    else col = ShadeBackground(world, L, amb) + Flames(c, world);
+    else
+    {
+        col = ShadeBackground(world, L, amb);
+        if (LineGrid > 0.0) col = GridOver(col, world);
+        col += Flames(c, world);
+    }
 
     float2 wn; float wt; uint wm;
     float wheel = WheelShade(world, wn, wt, wm);
@@ -595,8 +854,75 @@ void ScenePass(uint3 tid : SV_DispatchThreadID)
     SceneTex[tid.xy] = float4(col, 1);
 }
 
+// The front wall of a trough: boards, stone slabs or a metal sheet of its material, a rim on top, braces across.
+float4 ShadeTrough(float2 w, float h, int2 fq, float3 L, float Ambient)
+{
+    uint i = (uint)CubeIndex(fq);
+    uint m = CellMat[i];
+    MatProps mp = Mats[m];
+    float y = h - 0.0;                                    // 0 .. TROUGH_H + 1 cubes, the floor cube included
+    float top = TROUGH_H + 1.0;
+    float3 alb = ToLin(mp.color.rgb);
+    float tone;
+    if (m == MAT_WOOD)
+        tone = (0.8 + 0.35 * VNoise(float2(w.x * 0.35, w.y * 4.0))) * (frac(y * 0.8) < 0.1 ? 0.35 : 1.0) * 1.25;
+    else if (m == MAT_STONE || m == MAT_BASALT)
+    {
+        float row = floor(y * 0.75);
+        float2 bf = float2(frac(w.x * 0.2 + row * 0.5), frac(y * 0.75));
+        tone = (0.75 + 0.45 * FBM2(w * 0.9)) * (bf.x < 0.05 || bf.y < 0.08 ? 0.45 : 1.0) * 1.15;
+    }
+    else tone = 0.8 + 0.25 * VNoise(float2(w.x * 0.1, w.y * 1.7)) + (length(frac(float2(w.x * 0.25, y * 0.5)) - 0.5) < 0.09 ? 0.35 : 0.0);
+    if (frac(w.x / 8.0) < 0.12) tone *= 0.62;              // brace of every build tile
+    float rim = step(top - 0.55, y);
+    tone = lerp(tone, 1.45, rim * 0.6);
+    if (y > top - 0.62 && y < top - 0.5) tone *= 0.4;      // shadow under the rim
+    float3 col = alb * tone * (Ambient * 0.95 + L * 0.85);
+    col += HeatEmission(CellTemp[i]) * mp.emissive * 0.5;  // the wall glows with its floor
+    float a = 1.0;
+    if ((CellFlags[i] & CELL_BURNING) != 0u) { col = col * 0.35 + float3(1.2, 0.4, 0.06) * smoothstep(0.5, 0.8, FBM2(w * 0.9 - float2(0, Time * 2.0))); a = 0.7; }
+    // under the cursor the wall turns to glass around it
+    int2 hq;
+    float open = TroughWall(HoverPos, hq) > 0 ? 1.0 - smoothstep(14.0, 24.0, length(w - HoverPos)) : 0.0;
+    a *= lerp(1.0, rim > 0 ? 0.55 : 0.12, open);
+    return float4(col, a);
+}
+
 // ---------------------------------------------------------------- final pass
 float3 SceneAt(float2 px) { return SceneTexR.SampleLevel(sampler_linear_clamp, (px + 0.5) / float2(OutW, OutH), 0).rgb; }
+
+// Rain between the cloud and the ground: a grey veil with two layers of falling streaks. The drops near the ground are
+// real particles, this is what makes a wall of them.
+float3 RainOver(float3 col, float2 w, float3 L)
+{
+    float2 q = float2(w.x + (w.y - BaseSurface) * Storm.w, w.y);
+    float s = RainAt(q.x) * saturate((CloudBase + 40.0 - w.y) / 60.0);
+    if (s <= 0.0) return col;
+    float lit = 0.25 + 0.75 * saturate(Lum(L));
+    col = lerp(col, ToLin(float3(0.44, 0.50, 0.57)) * lit, 0.5 * s);
+    for (uint k = 0; k < 2; k++)
+    {
+        float sx = q.x * (k == 0 ? 0.45 : 0.8);
+        float r = Rand01(Hash((uint)(int)floor(sx) * 2654435761u + k * 77u));
+        float v = frac((q.y + Time * (k == 0 ? 150.0 : 110.0) * (0.85 + 0.3 * r)) / (38.0 + 30.0 * r) + r * 17.0);
+        float streak = saturate(1.0 - abs(frac(sx) - 0.5) * 5.0) * smoothstep(0.0, 0.05, v) * (1.0 - smoothstep(0.05, 0.3, v));
+        col += float3(0.62, 0.72, 0.82) * streak * s * lit * (k == 0 ? 0.42 : 0.26);
+    }
+    return col;
+}
+
+float3 HiddenGround(float2 w) { return float3(0.006, 0.006, 0.007) * (0.7 + 0.6 * VNoise(w * 0.6)); }
+
+// tonemapping, vignette, film grain
+float4 Finish(float3 col, float2 px, uint2 id)
+{
+    col = ACES(col * Exposure);
+    col = pow(col, 1.0 / 2.2);
+    float2 uv = px / float2(OutW, OutH) - 0.5;
+    col *= 1.0 - 0.38 * pow(saturate(length(uv * float2(1.0, 0.8)) * 1.35), 2.4);
+    col += (Rand01(HashI(int2(id)) + (uint)(Time * 60.0) * 7919u) - 0.5) * 0.012;
+    return float4(saturate(col), 1);
+}
 
 [numthreads(8, 8, 1)]
 void FinalPass(uint3 tid : SV_DispatchThreadID)
@@ -609,6 +935,14 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
     uint m = 0;
     float ct = AMBIENT_T;
     if (InGrid(c)) { uint i = (uint)CellIndex(c); m = CellMat[i]; ct = CellTemp[i]; }
+    if (m != 0 && SlopeCut(c, world)) { m = 0; ct = AMBIENT_T; }
+
+    float sight = inside ? SightAt(world) : 1.0;
+    if (sight <= 0.0 && ViewMode == 0)
+    {
+        Output[tid.xy] = Finish(HiddenGround(world), px, tid.xy);
+        return;
+    }
 
     float2 fuv = FieldUV(world);
     float4 f = FluidTexR.SampleLevel(sampler_linear_clamp, fuv, 0);
@@ -628,6 +962,7 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
         else if (tt.y > 0.3) hc = lerp(hc, HeatColor(tt.x), saturate(max(alpha, fog * 1.5)));
         if (wheel > 0) hc = HeatColor(wt) * (0.8 + 0.2 * wheel);
         if (!inside) hc *= 0.3;
+        else hc *= sight;
         Output[tid.xy] = float4(saturate(hc), 1);
         return;
     }
@@ -649,6 +984,7 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
         }
         if (wheel > 0) hc = float3(0.6, 0.6, 0.65) * wheel;
         if (!inside) hc *= 0.3;
+        else hc *= sight;
         Output[tid.xy] = float4(saturate(hc), 1);
         return;
     }
@@ -753,13 +1089,23 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
         col = lerp(col, steam, fog * 0.7);   // dense steam stays slightly see-through
     }
 
-    float3 glow = GlowTexR.SampleLevel(sampler_linear_clamp, GlowUV(world), 0).rgb;
-    col += glow * GlowStrength * 0.3 * (1.0 - 0.85 * moltenA);
+    int2 floorQ;
+    float wallH = inside ? TroughWall(world, floorQ) : 0;
+    float wallA = 0;
+    if (wallH > 0)
+    {
+        float4 wall = ShadeTrough(world, wallH, floorQ, L, Ambient);
+        col = lerp(col, wall.rgb, wall.a);
+        wallA = wall.a;
+    }
 
-    col = ACES(col * Exposure);
-    col = pow(col, 1.0 / 2.2);
-    float2 uv = px / float2(OutW, OutH) - 0.5;
-    col *= 1.0 - 0.38 * pow(saturate(length(uv * float2(1.0, 0.8)) * 1.35), 2.4);
-    col += (Rand01(HashI(int2(tid.xy)) + (uint)(Time * 60.0) * 7919u) - 0.5) * 0.012;
-    Output[tid.xy] = float4(saturate(col), 1);
+    if (Storm.z > 0.0 && m == 0 && inside && c.y > SkyRaw[c.x]) col = RainOver(col, world, L);
+
+    float3 glow = GlowTexR.SampleLevel(sampler_linear_clamp, GlowUV(world), 0).rgb;
+    col += glow * GlowStrength * 0.3 * (1.0 - 0.85 * moltenA) * (1.0 - 0.6 * wallA);
+
+    if (inside)      // the ground hides what lies deeper in it; a faint grain keeps the dark from looking like a hole
+        col = lerp(HiddenGround(world), col, sight);
+
+    Output[tid.xy] = Finish(col, px, tid.xy);
 }
