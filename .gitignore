@@ -12,6 +12,8 @@
 /[Bb]uilds/
 /shots/
 /Backups/
+/Playtest/
+/docs/PROGRESS.md
 *.mp4
 
 # Asset Store tools
