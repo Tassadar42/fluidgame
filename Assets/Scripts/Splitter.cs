@@ -10,7 +10,7 @@ public class Splitter
 
     public int room = 3;                                         // pieces on the way to one outlet
     public readonly List<Piece>[] lanes = { new List<Piece>(), new List<Piece>() };
-    public readonly bool[] open = new bool[2];                   // a belt stands at the outlet (told by PortK)
+    public readonly bool[] open = new bool[2];                   // something can leave there: no wall in front of it (told by PortK)
     public readonly int[] turn = new int[Mat.Count];             // the outlet the next piece of a material goes to
     public readonly int[] sent = new int[2];
     public int Total => lanes[0].Count + lanes[1].Count;
@@ -18,8 +18,8 @@ public class Splitter
 
 /// The splitter with a filter: 4 x 4 cubes, belts of its own inside. What a belt brings to its input leaves by the
 /// lower outlet (I, level with the input) or the upper one (II, 3 cubes higher). Each outlet has a filter, everything
-/// ticked at first. A material allowed at both goes to them in turn, half and half; while one is jammed or has no
-/// belt, all of it goes to the other. What is allowed at neither waits on the belt.
+/// ticked at first. A material allowed at both goes to them in turn, half and half; while one is jammed or walled up, all
+/// of it goes to the other. What is allowed at neither waits on the belt. An outlet needs no belt: things fall out of it.
 public partial class MachineSystem
 {
     public const int SplitterSide = 4;
@@ -48,7 +48,7 @@ public partial class MachineSystem
         s.lanes[l].Add(new Splitter.Piece { mat = mat });
     }
 
-    /// The piece waiting at an outlet, 0 if there is none (the port then only asks whether a belt is there).
+    /// The piece waiting at an outlet, 0 if there is none (the port then only asks for room).
     static int SplitterGive(Machine m, int lane)
     {
         var q = m.splitter.lanes[lane];
@@ -58,7 +58,7 @@ public partial class MachineSystem
         return mat;
     }
 
-    /// Result of an outlet's port: 1 put out, 0 no room on the belt, 2 no belt.
+    /// Result of an outlet's port: 1 put out, 0 no room, 2 shut by a wall.
     static void SplitterResult(Machine m, int lane, int mat, uint res)
     {
         var s = m.splitter;
@@ -66,7 +66,7 @@ public partial class MachineSystem
         if (mat != 0 && res == 1) s.sent[lane]++;
         else if (mat != 0) s.lanes[lane].Insert(0, new Splitter.Piece { mat = mat, t = 1f });
         if (res != 2 || m.kind == MachineKind.Crossing) return;       // the streams of a crossing never mix
-        // the belt is gone: what waited for it turns to the other outlet
+        // walled up: what waited there turns to the other outlet
         for (int k = s.lanes[lane].Count - 1; k >= 0; k--)
         {
             var p = s.lanes[lane][k];
@@ -111,7 +111,7 @@ public partial class MachineSystem
         Strip(0.31f,0.62f,frame);
         Strip(0.11f,0.22f,Color.Lerp(frame,SteelCol,0.24f));
         float pitch = (wood ? 1f/0.64f : 1f/0.44f) * 0.5f;
-        float travel = Time.time * FluidSim.BeltSpeed * speed;
+        float travel = GameClock.Now * FluidSim.BeltSpeed * speed;
         for (float x = Mathf.Repeat(travel,pitch); x < dx; x+=pitch)
             Gfx.WorldLine(Vector2.Lerp(a,b,x/dx),Vector2.Lerp(a,b,x/dx)-Vector2.up*0.62f,pitch*0.12f,ink);
         var old = GUI.color;
@@ -139,7 +139,7 @@ public partial class MachineSystem
                     Gfx.Fill(r, MatColor(p.mat));
                     Gfx.Frame(r, new Color(0, 0, 0, 0.5f));
                 }
-        // outlets by number: orange while something may leave there, grey when closed or without a belt
+        // outlets by number: orange while something may leave there, grey when closed
         for (int lane = 0; lane < 2; lane++)
         {
             var col = m.splitter.open[lane] && LaneMask(m, lane) != 0 ? OutCol : ClosedCol;
@@ -148,6 +148,10 @@ public partial class MachineSystem
                 Gfx.WorldLine(P(u, v) + new Vector2(k * 0.8f - lane * 0.4f, -0.8f), P(u, v) + new Vector2(k * 0.8f - lane * 0.4f, 0.8f), 0.35f, col);
         }
     }
+
+    /// For the panels: what becomes of the things that leave an outlet.
+    static string OutletText(Splitter s, int lane, Port p) =>
+        !s.open[lane] ? "<color=#ffb060>закрыт стеной</color>" : p.belt ? "<color=#8fe08f>на ленту</color>" : "<color=#8fe08f>сыплет вниз</color>";
 
     void SplitterPanel(Machine m, GUIStyle title, GUIStyle small, Color[] matColors)
     {
@@ -162,7 +166,7 @@ public partial class MachineSystem
         {
             float x = r.x + 10 + l * (W - 20) * 0.5f;
             ulong mask = LaneMask(m, l);
-            GUI.Label(new Rect(x, y, 100, 20), $"<b>{LaneName[l]}</b> {(m.splitter.open[l] ? "<color=#8fe08f>лента есть</color>" : "<color=#ffb060>нет ленты</color>")}", small);
+            GUI.Label(new Rect(x, y, 100, 20), $"<b>{LaneName[l]}</b> {OutletText(m.splitter, l, m.ports[1 + l])}", small);
             if (GUI.Button(new Rect(x + 104, y, 48, 18), "Все")) mask |= ItemsMask;
             if (GUI.Button(new Rect(x + 156, y, 64, 18), "Ничего")) mask &= ~ItemsMask;
             m.ports[1 + l].mask = mask;

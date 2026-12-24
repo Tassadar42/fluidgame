@@ -11,7 +11,7 @@ using UnityEngine;
 /// through falls out below, the rest rides on.
 /// The GPU side is in FluidSim.compute (ValveExit): every valve cube carries the valve's direction and id in its
 /// flags, ValveMasks[id] holds the materials it lets through.
-public class ValveSystem
+public partial class ValveSystem
 {
     const int N = BuildCatalog.N, Cube = FluidSim.Cube;
     public const ulong All = ~1ul;   // every material (bit 0 = empty)
@@ -168,8 +168,8 @@ public class ValveSystem
     }
 
     // materials a filter can let through, by group
-    static readonly int[] Loose = { Mat.Sand, Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.Logs, Mat.Planks, Mat.Litter, Mat.CoalLump, Mat.CopperOre, Mat.TinOre, Mat.IronOre, Mat.BronzeScrap, Mat.IronIngot, Mat.CopperIngot, Mat.TinIngot, Mat.BronzeIngot, Mat.Ash, Mat.Slag, Mat.Sapling };
-    static readonly int[] Liquids = { Mat.Water, Mat.Oil, Mat.Lava, Mat.MoltenCopper, Mat.MoltenTin, Mat.MoltenBronze, Mat.MoltenMetal };
+    static readonly int[] Loose = { Mat.Sand, Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.Logs, Mat.Planks, Mat.Litter, Mat.CoalLump, Mat.CopperOre, Mat.TinOre, Mat.IronOre, Mat.GoldOre, Mat.BronzeScrap, Mat.SteelScrap, Mat.IronIngot, Mat.CopperIngot, Mat.TinIngot, Mat.BronzeIngot, Mat.SteelIngot, Mat.GoldIngot, Mat.Ash, Mat.Slag, Mat.Sapling };
+    static readonly int[] Liquids = { Mat.Water, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.Mazut, Mat.Lava, Mat.MoltenCopper, Mat.MoltenTin, Mat.MoltenBronze, Mat.MoltenMetal, Mat.MoltenSteel, Mat.MoltenGold };
     static readonly int[] Gases = { Mat.Steam };
 
     public static readonly int[] Filterable = Everything();
@@ -187,10 +187,8 @@ public class ValveSystem
         const float W = 420f, Row = 24f;
         int rows = v.filter ? (Loose.Length + 2) / 3 + (Liquids.Length + 2) / 3 + (Gases.Length + 2) / 3 : 0;
         float h = v.filter ? 158f + rows * Row : 120f;
-        var anchor = Gfx.ToGui(v.Center + new Vector2(0, N * Cube * 0.5f));
-        var r = new Rect(anchor.x - W * 0.5f, anchor.y - h - 10f, W, h);
-        r.x = Mathf.Clamp(r.x, 4, Screen.width - r.width - 4);
-        r.y = Mathf.Clamp(r.y, 4, Screen.height - r.height - 4);
+        var anchor = Ui.ToUi(v.Center + new Vector2(0, N * Cube * 0.5f));
+        var r = Ui.Clamp(new Rect(anchor.x - W * 0.5f, anchor.y - h - 10f, W, h));
         Panel = r;
         Gfx.Fill(r, new Color(0.08f, 0.08f, 0.1f, 0.92f));
         Gfx.Frame(r, new Color(1f, 0.8f, 0.35f, 0.7f));

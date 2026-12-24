@@ -19,6 +19,8 @@
 #pragma kernel LightStep
 #pragma kernel ScenePass
 #pragma kernel FinalPass
+#pragma kernel BackClearK
+#pragma kernel BackLineK
 
 #include "SimCommon.hlsl"
 
@@ -98,8 +100,10 @@ float2 HoverPos;         // cursor in the world: the wall of a trough there is s
 float LineGrid;          // 0..1: the grid of cubes behind everything while a belt is being laid
 float4 Storm;            // rain cloud: middle x, half width, strength (0 none), slant of the rain
 float CloudBase;         // world y of its underside
-float2 Sight;            // cubes of ground: clearly visible up to x, not at all beyond y
-StructuredBuffer<float> RevealR;   // per cube: solid cubes between it and open air (RevealK)
+float4 Thunder;          // 1 in a thunderstorm, light inside the cloud, where (x), flash of the whole sky
+StructuredBuffer<uint> RevealR;    // per cube: what light reaches it (PackSight, SightK)
+float ShadowFloor;       // share of the sky light that shadows above the ground keep
+int2 PrevSize;           // LightStep: size of the window that LightIn holds, 0 after the first step of a frame
 
 static const int2 N4[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
 static const int2 D4[4] = { int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
@@ -112,25 +116,39 @@ float FBM3(float2 p) { return VNoise(p) * 0.5 + VNoise(p * 2.03 + 17.3) * 0.3 + 
 
 bool SolidAt(int2 c) { return InGrid(c) && CellMat[CellIndex(c)] != 0; }
 bool BurningAt(int2 c) { return InGrid(c) && CellMat[CellIndex(c)] != 0 && (CellFlags[CellIndex(c)] & CELL_BURNING) != 0u; }
+static const float3 LampLight = float3(1.0, 0.62, 0.30);
 static const float3 FlameLight = float3(1.0, 0.42, 0.09);   // what a burning cube adds to the light and the bloom
 float2 FieldUV(float2 w) { return (w - float2(FieldOrigin)) * FieldScale * FieldInv; }
 float2 GasUV(float2 w) { return (w - float2(FieldOrigin)) * 0.5 * GasInv; }
 float2 GlowUV(float2 w) { return (w - float2(FieldOrigin)) / GLOW_CELLS * GlowInv; }
-float3 LightAt(float2 w) { return LightTexR.SampleLevel(sampler_linear_clamp, (w - float2(LightOrigin)) * LightInv, 0).rgb; }
 float SurfaceAt(float x) { return (float)Surface[clamp((int)floor(x), 0, GridW - 1)]; }
 // Strength of the rain falling through a column of the world: a wall with a short fade at both ends.
 float RainAt(float x) { return Storm.z <= 0.0 ? 0.0 : Storm.z * (1.0 - smoothstep(0.93, 1.0, abs(x - Storm.x) / Storm.y)); }
-// How much of a point in the ground the player sees: 1 near open air, 0 deep inside (smooth between cubes).
+float RainShade(float x) { return 1.0 - (0.45 + 0.17 * Thunder.x) * Storm.z * (1.0 - smoothstep(0.65, 1.1, abs(x - Storm.x) / max(Storm.y, 1.0))); }
+float3 SkyTint(float x) { return float3(0.8, 0.88, 1.0) * SkyLight * LightGain * RainShade(x); }
+float3 LightRaw(float2 w) { return LightTexR.SampleLevel(sampler_linear_clamp, (w - float2(LightOrigin)) * LightInv, 0).rgb; }
+// Shadows above the ground are never quite dark: the open sky all around lights them. Fades out 8 cubes down, so caves
+// stay as they are.
+float3 LightAt(float2 w)
+{
+    float3 l = LightRaw(w);
+    float up = saturate((w.y - SurfaceAt(w.x) + 16.0) / 16.0) * ShadowFloor;
+    return up <= 0.0 ? l : l + max(SkyTint(w.x) - l, 0.0) * up;
+}
+// How much of a point the player sees: 1 clearly, 0 not at all (smooth between cubes).
 float SightAt(float2 w)
 {
     float2 p = w * 0.5 - 0.5;
     int2 b = int2(floor(p));
     float2 f = p - float2(b);
-    float d[4];
+    float2 d[4];
     for (int k = 0; k < 4; k++)
-        d[k] = min(RevealR[CubeIndex(clamp(b + int2(k & 1, k >> 1), int2(0, 0), int2(CubesW - 1, CubesH - 1)))], 40.0);
-    float r = lerp(lerp(d[0], d[1], f.x), lerp(d[2], d[3], f.x), f.y);
-    return 1.0 - smoothstep(Sight.x, Sight.y, r);
+    {
+        uint s = RevealR[CubeIndex(clamp(b + int2(k & 1, k >> 1), int2(0, 0), int2(CubesW - 1, CubesH - 1)))];
+        d[k] = float2(DayOf(s), LampOf(s));
+    }
+    float2 r = lerp(lerp(d[0], d[1], f.x), lerp(d[2], d[3], f.x), f.y);
+    return SeenBy(r.x, r.y);
 }
 
 // Nothing of this point can be seen: the ground hides it completely. Tested first by the costly full-screen passes.
@@ -206,8 +224,8 @@ float AmbientAt(float2 w) { return Ambient * lerp(1.0, 0.2, saturate((SurfaceAt(
 float2 LightDir(float2 w)
 {
     float2 e = float2(1.5, 0);
-    float gx = Lum(LightAt(w + e.xy)) - Lum(LightAt(w - e.xy));
-    float gy = Lum(LightAt(w + e.yx)) - Lum(LightAt(w - e.yx));
+    float gx = Lum(LightRaw(w + e.xy)) - Lum(LightRaw(w - e.xy));
+    float gy = Lum(LightRaw(w + e.yx)) - Lum(LightRaw(w - e.yx));
     float2 g = float2(gx, gy);
     float len = length(g);
     return len > 1e-4 ? g / len : float2(0, 1);
@@ -459,12 +477,16 @@ void LightPrep(uint3 tid : SV_DispatchThreadID)
         trans = lerp(0.97, lerp(0.55, 0.93, 1.0 - op), liq);
         float gas = inField ? GasTexR.SampleLevel(sampler_linear_clamp, GasUV(float2(c) + 0.5), 0) : 0;
         trans *= lerp(1.0, 0.95, saturate(gas * 0.04));  // steam scatters a little
-        if (c.y > SkyMax[c.x]) emit = max(emit, float3(0.8, 0.88, 1.0) * SkyLight * (1.0 - 0.45 * RainAt(c.x)));
+        if (c.y > SkyMax[c.x]) emit = max(emit, float3(0.8, 0.88, 1.0) * SkyLight * RainShade(c.x));
     }
+    float lamp = LampOf(RevealR[i]);
+    if (lamp > 0.0) emit = max(emit, LampLight * max(saturate((lamp - 11.0) / 4.0), lamp * 0.045));      // it reaches as far as the player sees by it, into the rock too
     LightSrc[tid.xy] = float4(emit * LightGain, trans);
 }
 
 bool InLight(int2 t) { return t.x >= 0 && t.y >= 0 && t.x < LightW && t.y < LightH; }
+// What LightIn holds: this window, on the first step of a frame the one of the frame before.
+bool InOld(int2 t) { return PrevSize.x == 0 ? InLight(t) : t.x >= 0 && t.y >= 0 && t.x < PrevSize.x && t.y < PrevSize.y; }
 
 [numthreads(8, 8, 1)]
 void LightStep(uint3 tid : SV_DispatchThreadID)
@@ -478,11 +500,16 @@ void LightStep(uint3 tid : SV_DispatchThreadID)
     for (int k = 0; k < 4; k++)
     {
         int2 n = cs + N4[k];
-        if (InLight(n)) b4 = max(b4, LightIn[n].rgb);
+        if (InOld(n)) b4 = max(b4, LightIn[n].rgb);
         int2 dn = cs + D4[k];
-        if (InLight(dn)) b8 = max(b8, LightIn[dn].rgb);
+        if (InOld(dn)) b8 = max(b8, LightIn[dn].rgb);
     }
     float3 L = max(src.rgb, max(b4 * t, b8 * t * pow(t, 0.414)));
+    if (PrevSize.x != 0 && !InOld(cs))      // new in the window: the sky light it would settle at, else shadows start black
+    {
+        int2 w = LightOrigin + c;
+        if (InGrid(w)) L = max(L, SkyTint(w.x) * SunOf(RevealR[CellIndex(w)]));
+    }
     LightOut[c] = float4(L, 1);
 }
 
@@ -490,6 +517,7 @@ void LightStep(uint3 tid : SV_DispatchThreadID)
 // One 16 px design grid per cube. Broad facets span cube boundaries.
 // Only exposed edges receive ink; details fade before they alias at distant zoom.
 #define MAT_IRON_VEIN 36
+bool IsIngot(uint m) { return (m >= MAT_IRON_INGOT && m <= MAT_BRONZE_INGOT) || m == MAT_STEEL_INGOT || m == MAT_GOLD_INGOT; }
 // Staggered, clipped stone faces and short inclusions in soil.
 // One hash per stamp controls its cut, position and tone. No height-field normals.
 float Strata(float2 w, bool soil)
@@ -548,10 +576,10 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
         if (built) baseColor *= float3(1.26,1.34,1.22) * (uv.y < 0.075 ? 0.68 : uv.y > 0.88 ? 1.12 : 1);
         return baseColor * lerp(1.0,k,detail);
     }
-    if ((!built && (m == MAT_COPPER || m == MAT_TIN || m == MAT_IRON_VEIN || m == MAT_COAL)) ||
+    if ((!built && (m == MAT_COPPER || m == MAT_TIN || m == MAT_IRON_VEIN || m == MAT_GOLD_VEIN || m == MAT_COAL)) ||
         m == MAT_LEAVES || m == MAT_LITTER || m == MAT_SAND || m == MAT_ASH ||
         m == MAT_GRAVEL || m == MAT_BASALT_GRAVEL || m == MAT_LOOSE_DIRT ||
-        m == MAT_COPPER_ORE || m == MAT_TIN_ORE || m == MAT_IRON_ORE || m == MAT_BRONZE_SCRAP || m == MAT_COAL_LUMP)
+        m == MAT_COPPER_ORE || m == MAT_TIN_ORE || m == MAT_IRON_ORE || m == MAT_GOLD_ORE || m == MAT_BRONZE_SCRAP || m == MAT_STEEL_SCRAP || m == MAT_COAL_LUMP)
     {
         int2 at = int2(floor(w * 8.0)) & 63;
         at.y += int(m) * 64;
@@ -567,7 +595,7 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
         if (r < 0.425) paint = float3(0.688,0.452,0.25) * (r < 0.14 || (r > 0.23 && r < 0.31) ? 0.81 : 1.0);
         else if (uv.y < 0.08 || uv.y > 0.92 || uv.x > 0.91) paint *= 0.64;
     }
-    else if (m == MAT_PLANKS || (m >= MAT_IRON_INGOT && m <= MAT_BRONZE_INGOT))
+    else if (m == MAT_PLANKS || IsIngot(m))
     {
         bool board = m == MAT_PLANKS;
         float y = frac(uv.y * (board ? 3 : 2));
@@ -575,7 +603,7 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
         paint = baseColor * (y < 0.16 || x < 0.06 ? 0.65 : y > 0.76 ? 1.18 : 0.95);
         if (board && abs(y-0.53)<0.11 && frac(x+floor(uv.y*3)*0.38)<0.4) paint *= 0.88;
     }
-    else if (built && (m == MAT_STONE || m == MAT_BASALT || m <= MAT_BRONZE))
+    else if (built && (m == MAT_STONE || m == MAT_BASALT || m <= MAT_BRONZE || m == MAT_STEEL))
     {
         // Dressed faces are one build tile wide, not one simulation cell.
         float2 d = min(tile, 1.0 - tile);
@@ -604,9 +632,9 @@ int ValveCubes(int2 c, int2 dir, uint f)
 float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, float Ambient)
 {
     MatProps mp = Mats[m];
-    bool metallic = (m == MAT_METAL || m == MAT_COPPER || m == MAT_TIN || m == MAT_BRONZE);
+    bool metallic = (m == MAT_METAL || m == MAT_COPPER || m == MAT_TIN || m == MAT_BRONZE || m == MAT_STEEL);
     uint cf = InGrid(c) ? CellFlags[CellIndex(c)] : 0u;
-    bool shiny = (metallic && (cf & CELL_BUILT) != 0u) || (m >= MAT_IRON_INGOT && m <= MAT_BRONZE_INGOT);
+    bool shiny = (metallic && (cf & CELL_BUILT) != 0u) || IsIngot(m);
     int slope = InGrid(c) ? SlopeOf(c >> 1) : 0;
     float across = slope != 0 ? SlopeAcross(c >> 1, w, slope) : 0;
     float detail = smoothstep(0.9, 5.0, PixelsPerCell);
@@ -849,10 +877,53 @@ float3 SkyColor(float2 world)
             float n = FBM3(np + float2(Time * 0.02, 0));
             float body = saturate(1.0 - pow(abs(cy * 2.0 - 1.0), 3.0)) * saturate((1.0 - cd) * 5.0);
             float a = smoothstep(0.35, 0.6, body * 0.75 + (n - 0.5) * 0.9);
-            col = lerp(col, ToLin(lerp(float3(0.27, 0.30, 0.35), float3(0.62, 0.66, 0.71), saturate(cy * 0.8 + (n - 0.5) * 1.2))), a * 0.95);
+            float3 cloud = ToLin(lerp(float3(0.27, 0.30, 0.35), float3(0.62, 0.66, 0.71), saturate(cy * 0.8 + (n - 0.5) * 1.2)));
+            if (Thunder.x > 0.0)
+            {
+                cloud *= float3(0.36, 0.38, 0.46);
+                float2 gd = float2((world.x - Thunder.z) / 130.0, cy - 0.45 + (n - 0.5) * 0.8);
+                cloud += float3(0.55, 0.62, 0.95) * Thunder.y * exp(-dot(gd, gd) * 3.0);
+            }
+            col = lerp(col, cloud, a * 0.95);
         }
     }
-    return col * 1.1;
+    return col * (1.1 + 0.9 * Thunder.w);
+}
+
+// ---------------------------------------------------------------- back layer: wires, poles, pipes
+// Things without cubes behind everything that has them. The CPU gives lines, they are drawn into a picture of the screen
+// (display colours, a: how much they cover) that the scene pass reads where there is no cube.
+struct BackLine { float4 ends, color, shape; };        // shape: width, sag, layer, samples
+StructuredBuffer<BackLine> BackLines;
+RWTexture2D<float4> BackTex;
+Texture2D<float4> BackTexR;
+int BackFirst, BackOn;
+float BackOver;                                        // > 0: they shine through everything (laying wires)
+
+[numthreads(8, 8, 1)]
+void BackClearK(uint3 tid : SV_DispatchThreadID) { BackTex[tid.xy] = 0; }
+
+[numthreads(64, 1, 1)]
+void BackLineK(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
+{
+    BackLine l = BackLines[BackFirst + gid.y];
+    uint i = gid.x * 64 + gi;
+    float2 a = (l.ends.xy - CamPos) * PixelsPerCell, b = (l.ends.zw - CamPos) * PixelsPerCell;
+    float width = max(1.0, l.shape.x * PixelsPerCell), sag = l.shape.y * PixelsPerCell;
+    uint across = width < 1.6 ? 1 : (uint)ceil(width * 1.42), along = (uint)l.shape.w;
+    if (i >= along * across) return;
+    float t = (i / across + 0.5) / along;
+    float2 d = normalize(b - a + 1e-4), n = float2(-d.y, d.x);
+    float2 p = lerp(a, b, t) - float2(0, 4.0 * sag * t * (1.0 - t)) + n * (((i % across) + 0.5) / across - 0.5) * width;
+    int2 q = int2(floor(p));
+    if (q.x < 0 || q.y < 0 || q.x >= OutW || q.y >= OutH) return;
+    float4 c = l.color;
+    if (l.shape.y == 0.0 && width > 2.5)               // a bar is lit from the top left; by the pixel, so all samples in it agree
+    {
+        float s = dot(q + 0.5 - a, n) / width * (n.x - n.y > 0 ? -1.0 : 1.0);
+        c.rgb *= s > 0.2 ? 1.3 : s < -0.25 ? 0.68 : 1.0;
+    }
+    BackTex[q] = c;
 }
 
 float3 ShadeBackground(float2 world, float3 L, float Ambient)
@@ -906,6 +977,11 @@ void ScenePass(uint3 tid : SV_DispatchThreadID)
     {
         col = ShadeBackground(world, L, amb);
         if (LineGrid > 0.0) col = GridOver(col, world);
+        if (BackOn > 0)
+        {
+            float4 b = BackTexR[tid.xy];
+            if (b.a > 0.0) col = lerp(col, ToLin(b.rgb) * (amb + L * 0.75), b.a);
+        }
         col += Flames(c, world);
     }
 
@@ -968,7 +1044,8 @@ float3 RainOver(float3 col, float2 w, float3 L)
     float s = RainAt(q.x) * saturate((CloudBase + 40.0 - w.y) / 60.0);
     if (s <= 0.0) return col;
     float lit = 0.25 + 0.75 * saturate(Lum(L));
-    col = lerp(col, ToLin(float3(0.44, 0.50, 0.57)) * lit, 0.5 * s);
+    float gloom = 1.0 - 0.5 * Thunder.x * (1.0 - Thunder.w);           // a thunderstorm is darker, until the sky lights up
+    col = lerp(col * lerp(1.0, gloom, 0.6 * s), ToLin(float3(0.44, 0.50, 0.57)) * lit * gloom, 0.5 * s);
     for (uint k = 0; k < 2; k++)
     {
         float sx = q.x * (k == 0 ? 0.45 : 0.8);
@@ -1176,5 +1253,11 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
     if (inside)      // the ground hides what lies deeper in it; a faint grain keeps the dark from looking like a hole
         col = lerp(HiddenGround(world), col, sight);
 
-    Output[tid.xy] = Finish(col, px, tid.xy);
+    float4 shown = Finish(col, px, tid.xy);
+    if (BackOver > 0.0)
+    {
+        float4 b = BackTexR[tid.xy];
+        shown.rgb = lerp(shown.rgb, b.rgb, b.a * BackOver);
+    }
+    Output[tid.xy] = shown;
 }

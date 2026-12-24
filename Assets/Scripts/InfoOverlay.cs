@@ -46,11 +46,12 @@ public class InfoOverlay
     readonly MachineSystem machines;
     readonly ValveSystem valves;
     readonly DrillSystem drills;
+    readonly LampSystem lamps;
     GUIStyle style;
 
-    public InfoOverlay(FluidSim sim, MachineSystem machines, ValveSystem valves, DrillSystem drills)
+    public InfoOverlay(FluidSim sim, MachineSystem machines, ValveSystem valves, DrillSystem drills, LampSystem lamps)
     {
-        this.sim = sim; this.machines = machines; this.valves = valves; this.drills = drills;
+        this.sim = sim; this.machines = machines; this.valves = valves; this.drills = drills; this.lamps = lamps;
     }
 
     // ------------------------------------------------------------ what there is to tell
@@ -69,8 +70,9 @@ public class InfoOverlay
             for (int i = 1; i < Mat.Count; i++) if (d.load[i] > 0) c.Icon(i, Short(d.load[i]));
             Put(c, MachineSystem.GuiRect(DrillSystem.Footprint(d.pos)), 0, 0);
         }
+        if (Gfx.Ppc >= 2f) foreach (var l in lamps.List) if (l.Lit) Put(new Card().Text(LampSystem.Span(l.left)), Gfx.CubeRect(l.pos.x, l.pos.y, LampSystem.Side), 0, 1);
         foreach (var w in sim.Wheels.List)
-            Put(new Card().Text($"{w.Rpm:0.0} об/мин"), Gfx.WorldRect(w.center.x, w.center.y, w.center.x, w.center.y), 0, 0);
+            Put(w.dynamo != 0 ? new Card().Text($"{w.Rpm:0.0} об/мин").Row().Text($"<color=#ffd070>{PowerSystem.Watts(w.watts)}</color>") : new Card().Text($"{w.Rpm:0.0} об/мин"), Gfx.WorldRect(w.center.x, w.center.y, w.center.x, w.center.y), 0, 0);
     }
 
     void Describe(Machine m)
@@ -93,12 +95,22 @@ public class InfoOverlay
             foreach (var p in m.ports)
             {
                 ulong mask = p.mask & MachineSystem.ItemsMask;
-                if (mask == (p.output ? 0ul : MachineSystem.ItemsMask)) continue;       // as it was built: the arrow says enough
+                if (mask == MachineSystem.ItemsMask) continue;       // as it was built: the arrow says enough
                 Beside(new Card().Filter(mask, MachineSystem.StorageItems), p, 0);
             }
         }
         else if (m.kind == MachineKind.Splitter)
             for (int l = 0; l < 2; l++) Beside(new Card().Text(l == 0 ? "I" : "II").Filter(m.ports[1 + l].mask & MachineSystem.ItemsMask, MachineSystem.StorageItems), m.ports[1 + l], l == 0 ? 1 : -1);
+        else if (m.doser != null)
+        {
+            var c = new Card();
+            foreach (int want in m.doser.want) if (want != 0) c.Icon(want, ""); else c.Text("?");
+            Put(c, whole, 0, 1);
+        }
+        else if (m.kind == MachineKind.Accumulator) Put(new Card().Text($"<color=#ffd070>{PowerSystem.Joules(m.charge)}</color>"), whole, 0, 0);
+        else if (m.well != null) Put(m.fluids[0].tank.First != 0 ? new Card().Icon(m.fluids[0].tank.First, $"{Fluid.Cubes(m.well.flow)}/с") : new Card().Text($"{m.well.depth:0} куб."), whole, 0, 0);
+        else if (m.column != null) Put(new Card().Text($"{(m.column.over ? "<color=#ff8060>" : m.column.temp >= MachineSystem.ColumnWarm ? "<color=#8f8>" : "<color=#aaa>")}{m.column.temp:0} °C</color>").Icon(Mat.Oil, $"{m.column.rate:0.0}/с"), whole, 0, 0);
+        else if (m.burner != null) Put(m.burner.heat > 0f || m.fluids[0].tank.First != 0 ? new Card().Icon(m.fluids[0].tank.First != 0 ? m.fluids[0].tank.First : m.burner.fuel, $"{m.burner.level * 100f:0}%") : new Card().Text("<color=#ffc060>нет топлива</color>"), whole, 0, 1);
         else if (m.kind == MachineKind.Launcher)
         {
             var c = new Card();

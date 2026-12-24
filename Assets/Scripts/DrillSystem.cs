@@ -8,7 +8,7 @@ using UnityEngine;
 /// and belts at the two outlets, left and right, are fed from its bottom row (PortK, bowl outputs). A full bowl stops
 /// the drill. The deeper the shaft, the longer the trips. Digging is
 /// 10x slower than the player: the head lands one hit every 2 s (the player up to 5 per second).
-public class DrillSystem
+public partial class DrillSystem
 {
     const int N = BuildCatalog.N, Cube = FluidSim.Cube;
     public const int BowlW = N + 2, BowlH = 5, Floor = N;       // cubes: outer width, inner height, row of the bowl's floor
@@ -21,8 +21,12 @@ public class DrillSystem
 
     public enum State { Probe, WaitProbe, Down, Dig, WaitDig, Up, Dump, Blocked }
 
-    public class Drill
+    public class Drill : IPowered
     {
+        public float Power { get; set; } = 1f;     // share of the current it asks for (IPowered)
+        public bool Electric => Price.watts > 0f;
+        /// What it does without current it does slowly; nothing while it waits for something else.
+        public float Wants => Electric && running && site == null && state != State.Blocked ? Price.watts : 0f;
         public Vector2Int pos;           // bottom-left cube of the shaft in the rig row; rows are blocks of N cubes, the rig is row 0
         public int mat;                  // what it is built from
         public bool running = true;
@@ -31,14 +35,19 @@ public class DrillSystem
         public float timer, need;
         public int target;               // row being drilled (negative: below the rig)
         public readonly List<int> rich = new List<int>();   // cubes of a rich vein in that row (index in the world)
+        public readonly List<int> seep = new List<int>();   // cubes of a deposit in it: their liquid runs out
         public int deepest;              // lowest row cleared so far
         public readonly int[] load = new int[Mat.Count];   // by loose material
         public MaterialDB.HitSound digSound;
         public Color digColor;
         public string status = "";
+        public string Status => Wants <= 0f || Power > 0.98f ? status : status + (Power < PowerSystem.Dead ? " · без тока" : $" · тока {Power * 100f:0}%");
+        public bool told;                // that it has come to a rock too hard for it
         public Site site;                // being rebuilt from another material: stands still until that is done
         public BuildCatalog.Option Price => BuildCatalog.OptionOf(BuildCatalog.Kind.Drill, mat);
         public float speed = 1f;         // of its material
+        /// Of its own, with what has been bought and the current it gets.
+        public float Pace => speed * Upgrades.Now.DrillSpeed * Price.Rate(Power);
         public float nextHit;
         public float nextCheck;          // when its body is looked at next
 
@@ -54,6 +63,7 @@ public class DrillSystem
 
     public readonly List<Drill> List = new List<Drill>();
     public Drill Selected;
+    public Deposits Deposits;
     readonly FluidSim sim;
     readonly GameAudio audio;
 
@@ -101,7 +111,7 @@ public class DrillSystem
         var d = new Drill { pos = pos, mat = mat, deepest = 1 };
         d.speed = d.Price.speed;
         d.headY = d.ParkY;
-        d.nextCheck = Time.time + 3f;       // the body is put up within a few frames
+        d.nextCheck = GameClock.Now + 3f;       // the body is put up within a few frames
         List.Add(d);
         var r = Footprint(pos);
         sim.ClearLoose(r.x, r.y, r.width, r.height, ulong.MaxValue, spill, () => ForBody(pos, (cx, cy, mask) => sim.BuildShape(cx, cy, N, mask, mat, BuildCatalog.HousingFlags(r.min))));
@@ -113,9 +123,9 @@ public class DrillSystem
     {
         foreach (var rig in List)
         {
-            if (Time.time < rig.nextCheck) continue;
+            if (GameClock.Now < rig.nextCheck) continue;
             var d = rig;
-            float asked = d.nextCheck = Time.time + 1f;
+            float asked = d.nextCheck = GameClock.Now + 1f;
             if (!sim.CountBuilt(d.pos.x - 1, d.pos.y, BowlW, Height, counts =>
             {
                 if (d.nextCheck != asked || !List.Contains(d)) return;
@@ -150,7 +160,8 @@ public class DrillSystem
     {
         d.mat = mat;
         d.speed = d.Price.speed;
-        d.nextCheck = Time.time + 3f;
+        d.told = false;
+        d.nextCheck = GameClock.Now + 3f;
         ForBody(d.pos, (cx, cy, mask) => { sim.RemoveBuilt(cx, cy, N, mask); sim.BuildShape(cx, cy, N, mask, mat, BuildCatalog.HousingFlags(Footprint(d.pos).min)); });
     }
 
@@ -169,8 +180,11 @@ public class DrillSystem
     {
         CheckBodies();
         for (int i = 0; i < List.Count; i++)
-            if (List[i].site == null) Step(List[i], dt * List[i].speed, viewWorld);
-            else List[i].status = "Перестраивается";
+        {
+            var d = List[i];
+            if (d.site != null) { d.status = "Перестраивается"; continue; }
+            Step(d, d.state == State.Blocked ? dt : dt * d.Pace, viewWorld);
+        }
     }
 
     void Step(Drill d, float dt, Rect view)
@@ -239,8 +253,9 @@ public class DrillSystem
             {
                 bool any = false, built = false;
                 int hits = 0;
-                int hardest = 0;
+                int hardest = 0, tough = 0;
                 d.rich.Clear();
+                d.seep.Clear();
                 for (int y = 0; y < N; y++)
                 for (int x = 0; x < N; x++)
                 {
@@ -249,6 +264,8 @@ public class DrillSystem
                     if (m == 0) continue;
                     if ((flags[i] & 1u) != 0) { built = true; continue; }
                     any = true;
+                    if (MaterialDB.Grade[m] > d.Price.grade) tough = m;
+                    if (Deposits != null && Deposits.Holds(m)) d.seep.Add((d.RowY(r) + y) * FluidSim.CubesW + d.ShaftX + x);
                     if ((flags[i] & FluidSim.FlagRich) != 0) d.rich.Add((d.RowY(r) + y) * FluidSim.CubesW + d.ShaftX + x);
                     int h = Mathf.Max(1, MaterialDB.MineHits[m]);
                     if (h > hits) { hits = h; hardest = m; }
@@ -261,6 +278,15 @@ public class DrillSystem
                     return;
                 }
                 if (!any) continue;
+                if (tough != 0)
+                {
+                    d.status = $"<color=#ffc060>{MaterialDB.Names[tough]}</color>: нужен медный бур или лучше";
+                    if (!d.told) Notify($"Бур встал. {MaterialDB.Names[tough]}: нужен медный бур или лучше");
+                    d.told = true;
+                    d.state = State.Blocked;
+                    d.timer = 2f;
+                    return;
+                }
                 d.target = r;
                 d.need = hits / HitsPerSecond;
                 d.digSound = MaterialDB.Sound[hardest];
@@ -291,6 +317,8 @@ public class DrillSystem
             int left = LeftIn(q) - 1;
             if (left > 0) richLeft[q] = left; else richLeft.Remove(q);
         }
+        if (d.seep.Count > 0) Deposits.Dug(d.seep);
+        d.seep.Clear();
         if (!List.Contains(d)) return;
         for (int m = 1; m < Mat.Count; m++)
         {
@@ -357,7 +385,7 @@ public class DrillSystem
         }
         GUI.DrawTexture(Gfx.WorldRect(mid-6,floor,mid+6,floor+Height*c),
             WorkshopArt.DrillFrame(d.mat,matColor));
-        int frame = d.state==State.Dig ? (int)(Time.time*18)%6 : 0;
+        int frame = d.state==State.Dig ? (int)(GameClock.Now*18)%6 : 0;
         GUI.DrawTexture(Gfx.WorldRect(x0,d.headY,x1,headTop),WorkshopArt.DrillBit(frame));
         GUI.color = old;
         // load riding on top of the head, striped by material

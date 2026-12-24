@@ -68,7 +68,7 @@ public partial class MachineSystem
     void StepPlanter(Machine m, float dt)
     {
         var p = m.planter;
-        if (p.stage >= 0) p.age += dt;                      // a tree grows at its own pace, whatever the winch is made of
+        if (p.stage >= 0) p.age += dt * Upgrades.Now.Growth;      // a tree grows at its own pace, whatever the winch is made of
         p.timer -= dt;
         if (p.waiting) return;
         float step = ClawSpeed * m.Price.speed * dt;
@@ -95,7 +95,7 @@ public partial class MachineSystem
                 break;
             case Planter.State.Grow:
                 float left = TreeGrowth.StageSeconds * (p.stage + 1) - p.age;
-                p.status = $"Растёт: стадия {p.stage}/{TreeGrowth.Stages}, ещё {Mathf.CeilToInt(Mathf.Max(left, 0f))} с";
+                p.status = $"Растёт: стадия {p.stage}/{TreeGrowth.Stages}, ещё {Mathf.CeilToInt(Mathf.Max(left, 0f) / Upgrades.Now.Growth)} с";
                 if (left <= 0f || p.timer <= 0f) CheckTree(m);
                 break;
             case Planter.State.GoChop:
@@ -368,7 +368,7 @@ public partial class MachineSystem
             }
         if (p.state == Planter.State.Chop)       // axe strokes at the foot of the trunk
         {
-            float s = Mathf.Sin(Time.time * 18f) * 1.2f;
+            float s = Mathf.Sin(GameClock.Now * 18f) * 1.2f;
             GUI.DrawTexture(Gfx.WorldRect(c.x-4+s,c.y-1,c.x+s,c.y+3),ToolIcons.Axe);
         }
         // growth over the bowl

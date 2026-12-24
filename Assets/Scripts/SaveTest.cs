@@ -1,0 +1,336 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+
+/// Saved games (-savetest): a scene with every machine in the middle of its work and an unpaid order of every kind.
+/// `twice`: saved, loaded and saved again both files say the same; `sites`: the loaded orders are paid and stand;
+/// `twins`: the world goes on for a minute, then the loaded one does, both end up with the same; `bad`: files that are broken
+/// in every way leave the game alone; `many`: 50 saves in a row take no more and more memory.
+public partial class SandboxApp
+{
+    bool saveTest;
+    string saveLog = "";
+
+    static IEnumerator Ticks(float seconds)
+    {
+        double until = GameClock.Exact + seconds;
+        while (GameClock.Exact < until) yield return null;
+    }
+
+    IEnumerator SaveAs(string path, string name = "проба")
+    {
+        bool done = false;
+        saves.Save(path, null, SaveSystem.Kind.Named, name, ok => { done = true; if (!ok) saveLog += " SAVE-FAILED"; });
+        while (!done) yield return null;
+    }
+
+    string loadWhy;
+    IEnumerator LoadFrom(string path)
+    {
+        bool done = false;
+        saves.Load(path, why => { done = true; loadWhy = why; });
+        while (!done) yield return null;
+    }
+
+    /// The names of the chunks that differ (the order of tiles is up to the GPU, dead particles do not count).
+    static string Differ(string a, string b)
+    {
+        var x = SaveFile.Read(a, out _);
+        var y = SaveFile.Read(b, out _);
+        var bad = new List<string>();
+        foreach (var id in x.Keys.Union(y.Keys))
+        {
+            if (!x.ContainsKey(id) || !y.ContainsKey(id)) { bad.Add(id + "?"); continue; }
+            byte[] p = x[id].Unpack(), q = y[id].Unpack();
+            if (id == "tiles") { string t = TilesDiffer(SaveFile.Join(p, 1), SaveFile.Join(q, 1)); if (t != "") bad.Add(t); }
+            else if (id == "fluid") { var f = Living(p); var g = Living(q); if (!f.SequenceEqual(g)) bad.Add($"fluid {f.Length / FluidSim.PartWords}/{g.Length / FluidSim.PartWords}"); }
+            else if (id == "game") { for (int k = 12; k < 16; k++) p[k] = q[k]; if (!p.SequenceEqual(q)) bad.Add(id); }      // the step number goes on in a pause
+            else if (!p.SequenceEqual(q)) { int at = 0; while (at < p.Length && at < q.Length && p[at] == q[at]) at++; bad.Add($"{id}@{at} {p.Length}/{q.Length}"); }
+        }
+        return bad.Count == 0 ? "same" : string.Join(",", bad);
+    }
+
+    static uint[] Living(byte[] d)
+    {
+        const int F = FluidSim.PartWords;
+        var w = SaveFile.Join(d, F);
+        var o = new List<uint>();
+        for (int i = 0; i < w.Length; i += F) if (w[i + 5] != 0) for (int k = 0; k < F; k++) o.Add(w[i + k]);
+        return o.ToArray();
+    }
+
+    static string TilesDiffer(uint[] a, uint[] b)
+    {
+        const int P = FluidSim.Tile * FluidSim.Tile;
+        Dictionary<int, int> Where(uint[] w) { var d = new Dictionary<int, int>(); for (int i = 0; i < w.Length; i += 1 + (int)(w[i] >> 24) * P) d[(int)(w[i] & 0xFFFFFF)] = i; return d; }
+        var x = Where(a);
+        var y = Where(b);
+        int only = 0, mats = 0, flags = 0, air = 0;
+        foreach (int t in x.Keys.Union(y.Keys))
+        {
+            if (!x.TryGetValue(t, out int i) || !y.TryGetValue(t, out int j)) { only++; continue; }
+            int planes = Mathf.Min((int)(a[i] >> 24), (int)(b[j] >> 24));
+            for (int k = 1; k <= planes * P; k++)
+                if (a[i + k] != b[j + k]) { if (k <= P) mats++; else if (k <= 2 * P) flags++; else air++; }
+        }
+        return only + mats + flags + air == 0 ? "" : $"tiles only={only} mats={mats} flags={flags} air={air}";
+    }
+
+    // ------------------------------------------------------------ the scene
+    const int SaveX = 1700, SaveY = 700;        // cubes
+
+    Vector2Int At(int x, int y) => new Vector2Int(SaveX + x, SaveY + y);
+    void SaveBox(int x, int y, int w, int h, int mat) => sim.FillRect(new RectInt((SaveX + x) * 2, (SaveY + y) * 2, w * 2, h * 2), mat);
+    void SaveBelt(int x, int y, int len, int dir) => build.PlaceRun(new Run { a = At(x, y), dx = 1, slope = 0, len = len, flow = dir }, BuildCatalog.Categories[6].items[0], Mat.Stone);
+
+    IEnumerator SaveScene()
+    {
+        ClearMachines(); sim.Clear();
+        build.Free = true;
+        TreeGrowth.StageSeconds = 1.5f;
+        SaveBox(-10, -30, 330, 24, Mat.Stone);
+        SaveBox(-10, -6, 420, 6, Mat.Dirt);
+        sim.BuildShape(SaveX + 24, SaveY - 12, 4, 0xFFFF, Mat.Copper, (int)FluidSim.FlagRich);
+        yield return Ticks(0.3f);
+        // storage -> splitter -> crossing, sawmill, launcher
+        var store = machines.Add(MachineKind.Storage, At(0, 0), 0, Mat.Wood);
+        store.stock[Mat.Logs] = 200; store.stock[Mat.Gravel] = 40; store.stock[Mat.CopperIngot] = 30;
+        foreach (var p in store.ports) if (p.output) p.mask = 1ul << Mat.Logs;
+        drills.Add(At(24, 0), Mat.Metal, _ => { });
+        var saw = machines.Add(MachineKind.Sawmill, At(40, 0), 0, Mat.Wood);
+        saw.stock[Mat.Logs] = 8;
+        SaveBelt(56, 0, 30, 1);
+        var gun = machines.Add(MachineKind.Launcher, At(90, 0), 0, Mat.Stone);
+        gun.stock[Mat.Planks] = 25;
+        machines.Market.Demands[0].loaded = 25;
+        machines.Market.Coins = 123;
+        machines.Market.Left = 4.2f;                 // the shell is in flight when the game is saved
+        var cast = machines.Add(MachineKind.Caster, At(120, 0), 0, Mat.Stone);
+        cast.stock[Mat.MoltenCopper] = 7; cast.melt = 0.4f;
+        var nursery = machines.Add(MachineKind.Nursery, At(150, 0), 0, Mat.Wood);
+        nursery.stock[Mat.Litter] = 40;
+        var plant = machines.Add(MachineKind.Planter, At(174, 24), 0, Mat.Metal);
+        plant.stock[Mat.Sapling] = 5;
+        var dose = machines.Add(MachineKind.Doser, At(290, 0), 1, Mat.Wood);
+        for (int i = 0; i < Doser.Cells; i++) dose.doser.want[i] = i < 3 ? Mat.IronOre : Mat.CoalLump;
+        dose.stock[Mat.IronOre] = 5; dose.doser.batches = 7;
+        // a belt of logs through a splitter and a crossing
+        var source = machines.Add(MachineKind.Storage, At(190, 10), 0, Mat.Wood);
+        source.stock[Mat.Logs] = 300; source.stock[Mat.Planks] = 300;
+        foreach (var p in source.ports) if (p.output) p.mask = 1ul << Mat.Logs | 1ul << Mat.Planks;
+        var foot = source.ports.Find(p => p.output && p.dir == 3).cube;
+        SaveBelt(foot.x + 1 - SaveX, foot.y - 1 - SaveY, 12, 1);
+        var split = machines.Add(MachineKind.Splitter, new Vector2Int(foot.x + 13, foot.y - 1), 0, Mat.Wood);
+        split.ports[1].mask = 1ul << Mat.Logs;
+        SaveBelt(foot.x + 17 - SaveX, foot.y - 1 - SaveY, 8, 1);
+        SaveBelt(foot.x + 17 - SaveX, foot.y + 2 - SaveY, 8, 1);
+        machines.Add(MachineKind.Crossing, At(270, 0), 2, Mat.Wood).splitter.lanes[1].Add(new Splitter.Piece { mat = Mat.Planks, t = 0.4f });
+        // water, lava, a fire, a wheel, lamps, a filter
+        SaveBox(130, 14, 1, 10, Mat.Stone); SaveBox(145, 14, 1, 10, Mat.Stone); SaveBox(130, 13, 16, 1, Mat.Stone);
+        SaveBox(131, 14, 14, 6, Mat.Water);
+        SaveBox(60, 14, 1, 6, Mat.Stone); SaveBox(75, 14, 1, 6, Mat.Stone); SaveBox(60, 13, 16, 1, Mat.Stone);
+        SaveBox(61, 14, 14, 3, Mat.Lava);
+        SaveBox(20, 24, 12, 6, Mat.Wood);
+        sim.Heat(new Vector2(SaveX + 26, SaveY + 24) * 2f, 8f, 900f);
+        sim.Wheels.Add(new Vector2(SaveX + 100, SaveY + 60) * 2f, 24f, 6, Mat.Bronze);
+        sim.Wheels.List[0].omega = 3f;
+        lamps.Add(At(70, 24), Mat.Coal, 5000f);
+        // electricity: a dynamo, a pole, a full accumulator that feeds the drill
+        power.SetDynamo(sim.Wheels.List[0], Mat.Steel);
+        var cell = machines.Add(MachineKind.Accumulator, At(30, 0), 0, Mat.Metal);
+        cell.charge = 5000f;
+        power.AddPole(At(66, 34));
+        Vector2 axle = PowerSystem.ClampOf(sim.Wheels.List[0]).Value, post = PowerSystem.PoleClamp(At(66, 34)), box = PowerSystem.ClampOf(cell).Value;
+        power.AddWire(axle, post); power.AddWire(post, box); power.AddWire(box, PowerSystem.ClampOf(drills.List[0]).Value);
+        lamps.Add(At(76, 24), Mat.Wood, 40f);
+        // a pump lifts the water of the box into a pipe with a filter; a well with something in its tank; a spring half empty
+        build.PlacePipe(At(138, 16), At(138, 44), Mat.Copper);
+        build.PlacePipe(At(138, 44), At(120, 44), Mat.Metal);
+        build.PlacePump(At(138, 24));
+        pipes.Filters[At(138, 16)] = 1ul << Mat.Water | 1ul << Mat.Oil;
+        var well = machines.Add(MachineKind.Well, At(320, 0), 0, Mat.Steel);
+        well.well.depth = 47f; well.well.rods = 3; well.well.drilling = false;
+        well.fluids[0].spills = false;
+        well.fluids[0].tank.Put(Mat.Oil, 40, 55f);
+        if (deposits.List.Count > 0) deposits.List[0].left *= 0.5;
+        var column = machines.Add(MachineKind.Column, At(380, 4), 0, Mat.Steel);
+        for (int k = 0; k < 3; k++) column.column.at[k] = 430f;
+        column.column.made = 777;
+        column.fluids[0].tank.Put(Mat.Oil, 90, 60f);
+        for (int k = 1; k < column.fluids.Count; k++) column.fluids[k].spills = false;
+        machines.Add(MachineKind.Burner, At(382, 0), 0, Mat.Metal).fluids[0].tank.Put(Mat.Diesel, 25, 20f);
+        var pass = valves.Add(At(140, 30), 3, Mat.Stone, true, BuildCatalog.Mask(BuildCatalog.CellsFor(BuildCatalog.Categories[6].items[3], 3)));
+        valves.SetMask(pass, 1ul << Mat.Sand | 1ul << Mat.Water);
+        valves.Build(pass);
+        WorldConfig.Current.rain.everyMinutes = 3f;
+        weather.Reset();
+        WorldConfig.Current.rain.storm.heat = 0f;      // lightning comes, but sets nothing on fire
+        weather.Begin(SaveX * 2 + 400, 1, true);
+        ups.Find("mine").level = 2;
+        ups.Find("prints").level = 1;
+        yield return Ticks(3f);
+        build.Capture(new RectInt(At(118, 14), new Vector2Int(24, 34)));
+        build.Capture(new RectInt(At(38, 0), new Vector2Int(60, 8)));
+        // orders nobody can pay for yet: tin and bronze are in no storage
+        build.Free = false;
+        build.PlaceDrill(At(308, 0), Mat.Bronze);
+        build.PlaceMachine(At(230, 20), MachineKind.Sawmill, 1, Mat.Bronze);
+        build.PlaceMachine(source.origin, MachineKind.Storage, 0, Mat.Bronze);          // instead of the wooden one
+        build.PlaceShape(At(240, 30), BuildCatalog.Categories[0].items[0], 0, Mat.Tin);
+        build.PlaceRun(new Run { a = At(250, 30), dx = 1, slope = 1, len = 12, flow = 1 }, BuildCatalog.Categories[6].items[1], Mat.Tin);
+        build.PlaceValve(At(270, 30), BuildCatalog.Categories[6].items[3], 1, Mat.Tin, null, 0, 1ul << Mat.Sand);
+        build.PlaceLamp(At(280, 30), Mat.Coal);
+        build.PlaceTurbine(new Vector2(SaveX + 150, SaveY + 60) * 2f, 20f, Mat.Tin);
+        build.PlaceDynamo(new Vector2(SaveX + 150, SaveY + 60) * 2f, Mat.Steel, 20f);
+        build.PlacePole(At(40, 40)); build.PlaceWire(post, PowerSystem.PoleClamp(At(40, 40)));
+        build.PlacePipe(At(340, 10), At(370, 10), Mat.Tin); build.PlacePump(At(138, 34));
+        yield return Ticks(1.5f);
+        foreach (var s in sites.List.ToArray()) if (s.need > 1) sites.Deliver(s, s.item, 1);
+        yield return Ticks(1.2f);
+        tools.HeldMat = Mat.Sand; tools.Held = 7;
+    }
+
+    /// Everything two worlds are compared by. The first line has to agree, the second within 2 %.
+    (string exact, Dictionary<string, float> about) Sum()
+    {
+        var a = new Dictionary<string, float>();
+        string s = $"coins={machines.Market.Coins} left={machines.Market.Left:0} rains={weather.Count} storm={weather.Thunder}{weather.Waiting} lamps={string.Join("/", lamps.List.Select(l => l.Lit ? "lit" : "out"))}"
+            + $" valves={valves.List.Count} sites={sites.List.Count} machines={machines.List.Count} prints={build.Prints.Count} wires={power.Wires.Count} poles={power.Poles.Count} nets={power.Nets.Count} pipes={pipes.Pipes.Count}+{pipes.Pumps.Count} filters={pipes.Filters.Count} printed={string.Join("/", build.Prints.Select(p => p.pipes.Count + p.pumps.Count))} dynamo={sim.Wheels.List.Find(l => l.dynamo != 0)?.dynamo}";
+        for (int i = 0; i < machines.List.Count; i++)
+        {
+            var m = machines.List[i];
+            if (m.Crafts) s += $" {m.kind}={m.crafted}";
+            a[$"{m.kind}{i}"] = m.kind == MachineKind.Accumulator ? m.charge : m.Total;
+            if (m.planter != null) a["planted"] = m.planter.planted * 50;      // a tree more or less is within reason
+        }
+        foreach (var d in drills.List) a["depth"] = d.Depth;
+        for (int i = 0; i < lamps.List.Count; i++) a[$"lamp{i}"] = lamps.List[i].left;
+        foreach (var m in machines.List) if (m.well != null) { a["well"] = m.well.depth * 10f; a["tank"] = m.fluids[0].tank.Total; }
+        foreach (var m in machines.List) if (m.column != null) { a["made"] = m.column.made; a["distilled"] = m.fluids.Sum(f => f.tank.Total); }
+        foreach (var m in machines.List) if (m.burner != null) a["burner"] = (float)m.burner.used * FluidSim.PartPerCube;     // not its flame: that goes up and down all the time
+        a["piped"] = pipes.InPipes; a["pumped"] = pipes.Taken;
+        if (deposits.List.Count > 0) a["spring"] = (float)deposits.List[0].left;
+        for (int m = 1; m < Mat.Count; m++) if (sim.MatCount[m] > 300) a[MaterialDB.Ids[m]] = sim.MatCount[m];
+        return (s, a);
+    }
+
+    static string Compare((string exact, Dictionary<string, float> about) x, (string exact, Dictionary<string, float> about) y)
+    {
+        string s = x.exact == y.exact ? "" : $" [{x.exact}] / [{y.exact}]";
+        foreach (var k in x.about.Keys.Union(y.about.Keys))
+        {
+            x.about.TryGetValue(k, out float p);
+            y.about.TryGetValue(k, out float q);
+            if (Mathf.Abs(p - q) > Mathf.Max(4f, 0.02f * Mathf.Max(p, q))) s += $" {k}:{p:0}/{q:0}";
+        }
+        return s == "" ? "same" : s;
+    }
+
+    IEnumerator SaveTestRun()
+    {
+        string dir = Path.Combine(Path.GetFullPath(shotDir ?? "shots"), "saves");
+        Directory.CreateDirectory(dir);
+        foreach (var f in Directory.GetFiles(dir)) File.Delete(f);
+        SaveSystem.Folder = dir;
+        string A = Path.Combine(dir, "a.fgs"), B = Path.Combine(dir, "b.fgs");
+        yield return Ticks(1f);
+        yield return SaveScene();
+        LookAt(new Vector2(SaveX + 150, SaveY + 20) * 2f, 2.4f);
+
+        // ---- saved, loaded, saved again: nothing moves meanwhile
+        yield return SaveAs(A);
+        saveLog += $" took={saves.Took:0.00}s size={saves.Size / 1024}K";
+        paused = true;
+        yield return SaveAs(A);
+        yield return LoadFrom(A);
+        saveLog += $" load={saves.Took:0.00}s{(loadWhy != null ? " " + loadWhy : "")}";
+        yield return null;
+        yield return SaveAs(B);
+        saveLog += $" twice={Differ(A, B)}";
+        paused = false;
+
+        // ---- twins: this world is the loaded one, its twin is loaded from the same file again
+        yield return Ticks(60f);
+        sim.RequestStats();
+        yield return new WaitForSecondsRealtime(0.3f);
+        var one = Sum();
+        yield return LoadFrom(A);
+        yield return Ticks(60f);
+        sim.RequestStats();
+        yield return new WaitForSecondsRealtime(0.3f);
+        var two = Sum();
+        saveLog += $" twins={Compare(one, two)}";
+        File.WriteAllText(Path.Combine(dir, "twins.txt"), $"{one.exact}\n{string.Join(" ", one.about)}\n{two.exact}\n{string.Join(" ", two.about)}\n");
+
+        // ---- the orders are paid
+        yield return LoadFrom(A);
+        int wasV = valves.List.Count, wasM = machines.List.Count, wasL = lamps.List.Count, wasD = drills.List.Count, wasW = sim.Wheels.Count;
+        string list = string.Join("+", sites.List.Select(s => $"{s.name} {s.have}/{s.need}"));
+        foreach (var s in sites.List.ToArray()) if (sites.List.Contains(s)) sites.Deliver(s, s.item, s.need);
+        yield return Ticks(1f);
+        var v = valves.List[valves.List.Count - 1];
+        saveLog += $" sites=[{list} -> {sites.List.Count} left, valves+{valves.List.Count - wasV} machines+{machines.List.Count - wasM} lamps+{lamps.List.Count - wasL} drills+{drills.List.Count - wasD} wheels+{sim.Wheels.Count - wasW}, filter {(v.mask == 1ul << Mat.Sand ? "kept" : "LOST")}, store {MaterialDB.Ids[machines.List[6].mat]}]";
+        saveLog += $" hand={tools.Held}×{MaterialDB.Ids[tools.HeldMat]}";
+        yield return TakePicture(Path.Combine(dir, "orders.png"));
+
+        // ---- broken files
+        var good = File.ReadAllBytes(A);
+        int still = machines.List.Count;
+        var broken = new Dictionary<string, byte[]> { ["cut"] = good.Take(good.Length / 2).ToArray(), ["flip"] = good.ToArray(), ["newer"] = good.ToArray(), ["text"] = System.Text.Encoding.UTF8.GetBytes("hello, this is no saved game at all, really"), ["empty"] = new byte[0] };
+        broken["flip"][good.Length * 2 / 3] ^= 0x40;
+        broken["newer"][4] = 99;
+        foreach (var kv in broken)
+        {
+            string p = Path.Combine(dir, kv.Key + ".fgs");
+            File.WriteAllBytes(p, kv.Value);
+            yield return LoadFrom(p);
+            saveLog += $" {kv.Key}={(loadWhy == null ? "LOADED" : machines.List.Count == still ? "refused" : "HARMED")}";
+        }
+        // a chunk of a later version of the game, and one that is missing
+        var chunks = SaveFile.Read(A, out var info);
+        chunks.Remove("lamps");
+        chunks["future"] = SaveFile.Chunk.Of("future", 7, good, 1000);
+        SaveFile.Write(B, info, info.picture, chunks.Values.ToList());
+        yield return LoadFrom(B);
+        saveLog += $" future={(loadWhy == null && machines.List.Count > 5 && lamps.List.Count == 0 ? "fine" : "BAD " + loadWhy)}";
+        // from before the materials were upgrades: an electric drill and a stone sawmill
+        yield return LoadFrom(A);
+        machines.List.Find(m => m.kind == MachineKind.Sawmill).mat = Mat.Stone;
+        yield return SaveAs(B);
+        chunks = SaveFile.Read(B, out info);
+        var was = new MemoryStream();
+        using (var w = new SaveWriter(was)) { w.Write(3); foreach (string id in new[] { "turbine", "electroDrill", "mine" }) { w.Write(id); w.Write(1); } }
+        chunks["upgrades"] = SaveFile.Chunk.Of("upgrades", 1, was.ToArray(), (int)was.Length);
+        SaveFile.Write(B, info, info.picture, chunks.Values.ToList());
+        yield return LoadFrom(B);
+        string got = string.Join("+", ups.List.Where(u => u.level > 0).Select(u => u.id));
+        saveLog += $" old={(loadWhy == null && got == "mine+copper+bronze+iron+dynamo" && machines.List.Find(m => m.kind == MachineKind.Sawmill).mat == Mat.Copper ? "fine" : $"BAD {loadWhy} {got}")}";
+
+        // ---- the quick save keeps the one before it, the automatic ones take turns
+        for (int i = 0; i < 2; i++) { saves.Quick(); while (saves.Saving) yield return null; }
+        for (int i = 0; i < 4; i++) { saves.Auto(); while (saves.Saving) yield return null; }
+        saves.QuickLoad();
+        while (saves.Loading) yield return null;
+        saveLog += $" files={string.Join("+", Directory.GetFiles(dir, "*o*.fgs").Concat(Directory.GetFiles(dir, "quick*.fgs")).Select(Path.GetFileNameWithoutExtension).Distinct().OrderBy(n => n))}";
+
+        // ---- many saves in a row
+        yield return LoadFrom(A);
+        long Memory() { GC.Collect(); return (GC.GetTotalMemory(true) + UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong()) >> 20; }
+        for (int i = 0; i < 10; i++) yield return SaveAs(B);
+        long before = Memory();
+        for (int i = 0; i < 40; i++) yield return SaveAs(B);
+        saveLog += $" many={before}->{Memory()}MB done";
+        yield return new WaitForSecondsRealtime(1.2f);
+        quitFrames = 3;
+    }
+
+    IEnumerator TakePicture(string path)
+    {
+        ScreenCapture.CaptureScreenshot(path);
+        yield return null;
+        yield return null;
+    }
+}

@@ -7,14 +7,21 @@ using UnityEngine;
 public class Site
 {
     public string name;
-    public int item, need, have;          // price: `need` pieces of the loose material `item`
+    public int item, need, have;          // price: `need` pieces of the loose material `item`...
+    public int also, alsoNeed, alsoHave;  // ...and of a second one
     public RectInt cubes;                 // footprint
     public Func<int, int, bool> cell;     // what of the footprint it fills (local cubes), for the drawing
     public Vector2 wheelCenter;           // turbine: a disc instead of tiles
     public float wheelRadius;
+    public bool behind;                   // a lamp: hangs on the back wall, in nobody's way
+    public bool half;                     // a replacement that keeps the second thing of its price
     public bool replaces;                 // rebuilds something that already stands here
     public Func<bool> alive;              // false: what it was to replace is gone
+    public Func<bool> ready;              // paid for, but what it is fixed to does not stand yet
     public Action finish, cancel;
+    public (Vector2Int, Vector2Int)? ends;   // of a pipe
+    public Vector2? clamp;                // where wires will be fixed to it (PowerSystem)
+    public Action<Color> sketch;          // draws the plan instead of the cubes
 
     // undoing (Undo.cs)
     public bool done;                     // it stands
@@ -25,12 +32,23 @@ public class Site
     public RectInt lane;                  // launcher: the way of its shot, nothing may be built there (empty: none)
     public Vector2? spill;                // where its loose things go instead of right above it
 
+    // saving: what BuildUI.Read needs to give the same order again (null: whoever made the site makes it again)
+    public BuildUI.OrderKind order;
+    public Action<SaveWriter> write;
+
     public bool IsWheel => wheelRadius > 0f;
     public Vector2 Center => IsWheel ? wheelCenter : cubes.center * FluidSim.Cube;
     /// Middle of the space right above it: loose things put there do not end up inside.
     public Vector2 Above => spill ?? (IsWheel ? wheelCenter : new Vector2(cubes.center.x, cubes.yMax + 2f) * FluidSim.Cube);
     public bool Has(int x, int y) => !IsWheel && cubes.Contains(new Vector2Int(x, y)) && cell(x - cubes.x, y - cubes.y);
-    public string Progress => $"{MaterialDB.Names[item]} {have}/{need}";
+    public string Progress => $"{MaterialDB.Names[item]} {have}/{need}" + (alsoNeed > 0 ? $", {MaterialDB.Names[also]} {alsoHave}/{alsoNeed}" : "");
+    public int Need => need + alsoNeed;
+    public int Have => have + alsoHave;
+    public bool Paid => have >= need && alsoHave >= alsoNeed;
+    /// Pieces of a material it still waits for.
+    public int Lacks(int mat) => mat == item ? need - have : alsoNeed > 0 && mat == also ? alsoNeed - alsoHave : 0;
+    public bool Takes(int mat) => mat == item || (alsoNeed > 0 && mat == also);
+    public void Put(int mat, int n) { if (mat == item) have += n; else alsoHave += n; }
 }
 
 /// Building sites. What a building costs comes from the storages by itself, as far as they have it; the rest is
@@ -53,7 +71,7 @@ public class ConstructionSystem
     /// Orders a building: built at once if it is free or the storages can pay for all of it.
     public void Start(Site s, bool free)
     {
-        if (free || s.need <= 0) { s.done = true; s.finish(); return; }
+        if (free || s.Need <= 0) { s.done = true; s.finish(); return; }
         List.Add(s);
         Pull(s);
     }
@@ -61,7 +79,8 @@ public class ConstructionSystem
     void Pull(Site s)
     {
         s.have += machines.TakeFromStorages(s.item, s.need - s.have);
-        if (s.have >= s.need) Finish(s);
+        if (s.alsoNeed > 0) s.alsoHave += machines.TakeFromStorages(s.also, s.alsoNeed - s.alsoHave);
+        if (s.Paid && (s.ready == null || s.ready())) Finish(s);
     }
 
     void Finish(Site s)
@@ -75,8 +94,15 @@ public class ConstructionSystem
     public void Cancel(Site s, bool any = false)
     {
         if (!List.Remove(s)) return;
-        machines.Refund(s.Above, s.item, s.have, any);
+        Return(s, any);
         s.cancel?.Invoke();
+    }
+
+    /// Everything that was brought goes back.
+    public void Return(Site s, bool any = false)
+    {
+        machines.Refund(s.Above, s.item, s.have, any);
+        machines.Refund(s.Above, s.also, s.alsoHave, any);
     }
 
     /// The hook brings `count` pieces of `mat` to a site. What it does not need goes on to sites of the same
@@ -90,13 +116,13 @@ public class ConstructionSystem
         while (queue.Count > 0 && left > 0)
         {
             var s = queue.Dequeue();
-            if (s.item != mat) continue;
+            if (!s.Takes(mat)) continue;
             foreach (var o in List)
                 if (!s.IsWheel && !o.IsWheel && Touch(s.cubes, o.cubes) && seen.Add(o)) queue.Enqueue(o);
-            int take = Mathf.Min(left, s.need - s.have);
-            s.have += take;
+            int take = Mathf.Min(left, s.Lacks(mat));
+            s.Put(mat, take);
             left -= take;
-            if (s.have >= s.need) Finish(s);
+            if (s.Paid && (s.ready == null || s.ready())) Finish(s);
         }
         return count - left;
     }
@@ -106,13 +132,13 @@ public class ConstructionSystem
     /// A site fills a cube of the rectangle / this cube.
     public bool Overlaps(RectInt r) => List.Exists(s =>
     {
-        if (s.IsWheel || !s.cubes.Overlaps(r)) return false;
+        if (s.IsWheel || s.behind || !s.cubes.Overlaps(r)) return false;
         for (int y = Mathf.Max(r.yMin, s.cubes.yMin); y < Mathf.Min(r.yMax, s.cubes.yMax); y++)
         for (int x = Mathf.Max(r.xMin, s.cubes.xMin); x < Mathf.Min(r.xMax, s.cubes.xMax); x++) if (s.Has(x, y)) return true;
         return false;
     });
 
-    public bool Covers(Vector2Int cube) => List.Exists(s => s.Has(cube.x, cube.y));
+    public bool Covers(Vector2Int cube) => List.Exists(s => !s.behind && s.Has(cube.x, cube.y));
 
     public Site At(Vector2 world)
     {
@@ -147,14 +173,15 @@ public class ConstructionSystem
         {
             var r = GuiRect(s);
             if (!r.Overlaps(screen)) continue;
-            if (s.IsWheel) DrawWheel(s);
+            if (s.sketch != null) s.sketch(Plan);
+            else if (s.IsWheel) DrawWheel(s);
             else DrawPlan(s);
             Gfx.Frame(r, s == hover ? new Color(1f, 0.8f, 0.35f) : Edge, s == hover ? 2f : 1f);
             // progress: a bar along the bottom, the count in the middle
             float h = Mathf.Max(3f, Gfx.Ppc * 0.8f);
             Gfx.Fill(new Rect(r.x, r.yMax - h, r.width, h), new Color(0, 0, 0, 0.6f));
-            Gfx.Fill(new Rect(r.x, r.yMax - h, r.width * s.have / s.need, h), Bar);
-            string txt = r.width > 130f ? s.Progress : $"{s.have}/{s.need}";
+            Gfx.Fill(new Rect(r.x, r.yMax - h, r.width * s.Have / Mathf.Max(1, s.Need), h), Bar);
+            string txt = r.width > 130f ? s.Progress : $"{s.Have}/{s.Need}";
             float w = center.CalcSize(new GUIContent(txt)).x;
             if (w > r.width + 8f) continue;
             var tr = new Rect(r.center.x - w * 0.5f, r.center.y - 9f, w, 18f);
@@ -216,7 +243,7 @@ public class Milestone
     public Action<Demand> reach;        // what it does to the demand for `mat`
 }
 
-public class Market
+public partial class Market
 {
     public const float Period = 60f;
 
@@ -225,6 +252,9 @@ public class Market
     {
         new Demand { mat = Mat.Planks, rate = 60, price = 1 },
         new Demand { mat = Mat.CopperIngot, rate = 60, price = 5, closed = true },
+        new Demand { mat = Mat.BronzeIngot, rate = 60, price = 12, closed = true },
+        new Demand { mat = Mat.SteelIngot, rate = 60, price = 20, closed = true },
+        new Demand { mat = Mat.GoldIngot, rate = 30, price = 40, closed = true },
     };
 
     /// In the order of `spent`; a new milestone is a new line.
@@ -233,6 +263,12 @@ public class Market
         new Milestone { spent = 100, mat = Mat.Planks, name = "Доски ×2", text = "Лимит досок удваивается: 120 в минуту", reach = d => d.perMinute *= 2 },
         new Milestone { spent = 300, mat = Mat.CopperIngot, name = "Медные слитки", text = "Можно отправлять медные слитки: 60 в минуту, по 5 монет", reach = d => d.open = true },
         new Milestone { spent = 500, mat = Mat.Planks, name = "Доски ×2", text = "Лимит досок удваивается ещё раз: 240 в минуту", reach = d => d.perMinute *= 2 },
+        new Milestone { spent = 1000, mat = Mat.BronzeIngot, name = "Бронза", text = "Можно отправлять бронзовые слитки: 60 в минуту, по 12 монет", reach = d => d.open = true },
+        new Milestone { spent = 1700, mat = Mat.CopperIngot, name = "Медь ×2", text = "Лимит медных слитков удваивается: 120 в минуту", reach = d => d.perMinute *= 2 },
+        new Milestone { spent = 2500, mat = Mat.SteelIngot, name = "Сталь", text = "Можно отправлять стальные слитки: 60 в минуту, по 20 монет", reach = d => d.open = true },
+        new Milestone { spent = 3500, mat = Mat.BronzeIngot, name = "Бронза ×2", text = "Лимит бронзовых слитков удваивается: 120 в минуту", reach = d => d.perMinute *= 2 },
+        new Milestone { spent = 5000, mat = Mat.GoldIngot, name = "Золото", text = "Можно отправлять золотые слитки: 30 в минуту, по 40 монет", reach = d => d.open = true },
+        new Milestone { spent = 8000, mat = Mat.SteelIngot, name = "Сталь ×2", text = "Лимит стальных слитков удваивается: 120 в минуту", reach = d => d.perMinute *= 2 },
     };
 
     public int Coins, Spent;

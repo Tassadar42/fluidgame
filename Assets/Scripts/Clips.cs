@@ -1,0 +1,495 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+
+/// Short films in the hints of the build menu and the guide. A film is one picture, Assets/StreamingAssets/clips/<id>.jpg:
+/// 60 frames of 320 x 200, six in a row, from the top left. It is read when it is first asked for.
+public static class Films
+{
+    public const int W = 320, H = 200, Columns = 6, Rows = 10, Frames = Columns * Rows, Rate = 12;
+    const int Keep = 4;             // sheets in memory, 15 MB each
+
+    class Sheet { public string id; public Texture2D tex; public float began, last; }
+    static readonly List<Sheet> sheets = new List<Sheet>();
+    static readonly Dictionary<string, bool> known = new Dictionary<string, bool>();
+
+    public static string Folder => Path.Combine(Application.streamingAssetsPath, "clips");
+    public static string PathOf(string id) => Path.Combine(Folder, id + ".jpg");
+
+    /// Tests: this film's hint is open whatever the mouse does.
+    public static string Force;
+
+    public static bool Has(string id)
+    {
+        if (id == null) return false;
+        if (!known.TryGetValue(id, out bool there)) known[id] = there = File.Exists(PathOf(id));
+        return there;
+    }
+
+    /// The film on, from its beginning whenever it was out of sight.
+    public static void Draw(Rect r, string id)
+    {
+        if (Event.current.type != EventType.Repaint) return;
+        var s = sheets.Find(k => k.id == id) ?? Load(id);
+        if (s == null) return;
+        float now = Time.unscaledTime;
+        if (now - s.last > 0.3f) s.began = now;
+        s.last = now;
+        int f = (int)((now - s.began) * Rate) % Frames;
+        // half a pixel in: the next frame must not show at the edge
+        const float SW = W * Columns, SH = H * Rows;
+        GUI.DrawTextureWithTexCoords(r, s.tex, new Rect((f % Columns * W + 0.5f) / SW, 1f - ((f / Columns + 1) * H - 0.5f) / SH, (W - 1) / SW, (H - 1) / SH));
+        Gfx.Frame(r, new Color(1f, 1f, 1f, 0.15f));
+    }
+
+    static Sheet Load(string id)
+    {
+        if (!Has(id)) return null;
+        var t = new Texture2D(2, 2, TextureFormat.RGB24, false) { wrapMode = TextureWrapMode.Clamp };
+        try { if (!t.LoadImage(File.ReadAllBytes(PathOf(id)), true)) throw new IOException("not a picture"); }
+        catch (Exception e) { Debug.LogWarning($"film {id}: {e.Message}"); known[id] = false; return null; }
+        if (sheets.Count >= Keep)
+        {
+            var old = sheets.OrderBy(k => k.last).First();
+            UnityEngine.Object.Destroy(old.tex);
+            sheets.Remove(old);
+        }
+        var s = new Sheet { id = id, tex = t, last = -1f };
+        sheets.Add(s);
+        return s;
+    }
+
+    /// One line under each film.
+    public static readonly Dictionary<string, string> Captions = new Dictionary<string, string>
+    {
+        ["chop"] = "Кликайте по стволу внизу: дерево падает целиком",
+        ["grab"] = "Зажмите над брёвнами, отпустите над складом",
+        ["dig"] = "Камень — 6 ударов, земля — 3; щебень носит крюк",
+        ["storage"] = "Принимает всё, отдаёт то, что отмечено на выходе",
+        ["sawmill"] = "Брёвна въезжают слева, доски выезжают справа",
+        ["launcher"] = "Копит груз и раз в минуту стреляет: приходят монеты",
+        ["nursery"] = "10 веток — один саженец",
+        ["planter"] = "Сажает, ждёт, рубит и поднимает брёвна в чашу",
+        ["drill"] = "Бурит вниз, породу ссыпает в чашу, лента увозит",
+        ["caster"] = "Расплав в чашу слева — горячие слитки справа",
+        ["splitter"] = "Один поток — на две ленты поровну",
+        ["doser"] = "Партия уходит, когда полны все четыре ячейки",
+        ["dynamo"] = "Колесо крутит ротор, катушки дают ток: бур втрое быстрее",
+        ["wire"] = "Клик по зажиму, клик по другому — бур втрое быстрее",
+        ["pole"] = "Опора держит провод, когда далеко",
+        ["accumulator"] = "Лишний ток копится и кормит бур, когда колесо стоит",
+        ["crossing"] = "Два потока крест-накрест и не смешиваются",
+        ["valve"] = "Пропускает только по стрелке",
+        ["valveFilter"] = "Люк на ленте: отмеченное проваливается, остальное едет",
+        ["turbine"] = "Струя воды или пара крутит колесо",
+        ["well"] = "Бурит до воды или нефти и качает наверх",
+        ["pipe"] = "Вниз жидкость течёт сама",
+        ["pump"] = "Наверх — насосом: 80 кубов на один",
+        ["burner"] = "Топливо по трубе, пламя греет то, что над ним",
+        ["column"] = "Нефть кипит: мазут внизу, дизель, бензин, газ",
+        ["lamp"] = "Повесьте лампу — пещеру станет видно",
+        ["belts"] = "Склад, лесопилка, пушка: дальше всё едет само",
+    };
+
+    /// The film of a building in the menu.
+    public static string Of(BuildCatalog.Item it) => it.kind switch
+    {
+        BuildCatalog.Kind.Shape => null,
+        BuildCatalog.Kind.Conveyor => "belts",
+        BuildCatalog.Kind.Valve => it.filter ? "valveFilter" : "valve",
+        _ => char.ToLowerInvariant(it.kind.ToString()[0]) + it.kind.ToString().Substring(1),
+    };
+
+    /// The mark in the corner of a button; true while the mouse is on it.
+    public static bool Badge(string id, Rect button, Vector2 mouse)
+    {
+        var r = new Rect(button.xMax - 19, button.y + 3, 16, 16);
+        bool on = r.Contains(mouse) || id == Force;
+        Gfx.Fill(r, on ? Ui.Gold : new Color(0.1f, 0.12f, 0.15f, 0.9f));
+        Gfx.Frame(r, new Color(1f, 0.8f, 0.35f, 0.8f));
+        var c = on ? new Color(0.1f, 0.1f, 0.1f) : Ui.Gold;
+        for (int i = 0; i < 4; i++) Gfx.Fill(new Rect(r.x + 5 + i * 2, r.y + 4 + i, 2, 8 - 2 * i), c);      // a triangle: play
+        return on;
+    }
+
+    /// The film with its line, by the side of `anchor` like Ui.Popup.
+    public static void Popup(string id, Rect anchor)
+    {
+        const float P = 8f;
+        float w = W + 2 * P, h = H + 2 * P + 22f;
+        var r = anchor.x > Ui.W - 300f ? new Rect(anchor.x - w - 8, anchor.y, w, h) : new Rect(anchor.center.x - w * 0.5f, anchor.y - h - 8, w, h);
+        r = Ui.Clamp(r);
+        Gfx.Fill(r, new Color(0.08f, 0.08f, 0.1f, 0.96f));
+        Gfx.Frame(r, new Color(1f, 0.8f, 0.35f, 0.6f));
+        Draw(new Rect(r.x + P, r.y + P, W, H), id);
+        caption ??= new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleCenter };
+        GUI.Label(new Rect(r.x + 4, r.yMax - 26, w - 8, 22), Captions.TryGetValue(id, out var t) ? t : "", caption);
+    }
+    static GUIStyle caption;
+}
+
+/// Shooting them: -clip <id|all> -clipdir <folder> (Tools/make_clips.ps1). Every scene is put up by code in an empty
+/// world, so all films can be shot again after a change of the graphics. How to add one: docs/CLIPS.md.
+public partial class SandboxApp
+{
+    class Scene
+    {
+        public Vector2 mid;             // cubes: the middle of the picture
+        public float wide;              // cubes across it
+        public float warm = 3f;         // seconds before the camera runs
+        public int step = 5;            // ticks per frame of the film: 5 is real time
+        public Action<float> live;      // every tick, t: seconds since the camera runs (before it: negative)
+        public bool land;               // in the generated world, not an empty one
+        public Action build;
+    }
+
+    /// A wheel with a dynamo over the ground at `x`, an electric drill `far` cubes on, an accumulator between them.
+    void PowerScene(int x, int y, int far, bool cell, bool wired)
+    {
+        build.Free = false;         // no current for nothing
+        sim.Wheels.Add(new Vector2(x, y + 17) * FluidSim.Cube, 26f, 6, Mat.Metal);
+        var w = sim.Wheels.List[0];
+        power.SetDynamo(w, Mat.Metal);
+        drills.Add(new Vector2Int(x + far + 4, y), Mat.Metal, _ => { });
+        LayBelt(x + far + 9, y + DrillSystem.Floor, 40);
+        Vector2 a = PowerSystem.ClampOf(w).Value, b = PowerSystem.ClampOf(drills.List[0]).Value;
+        var c = cell ? machines.Add(MachineKind.Accumulator, new Vector2Int(x + far - 6, y), 0, Mat.Metal) : null;
+        if (!wired) return;
+        if (cell) { power.AddWire(a, PowerSystem.ClampOf(c).Value); power.AddWire(PowerSystem.ClampOf(c).Value, b); }
+        else power.AddWire(a, b);
+    }
+
+    string clipIds, clipDir = "clips";
+    bool filming;
+    Vector2? filmMouse;                 // the player's hand in a film
+
+    Dictionary<string, Scene> Scenes()
+    {
+        const int C = FluidSim.Cube;
+        int x = EngineX(0) + ScenePresets.SceneW / C / 2, y = GroundY;
+        void Fill(int cx, int cy, int w, int h, int mat) => sim.FillRect(new RectInt(cx * C, cy * C, w * C, h * C), mat, MaterialDB.IsPowder(mat));
+        void Rock(int cx, int cy, int w, int h, int mat) => sim.FillRect(new RectInt(cx * C, cy * C, w * C, h * C), mat, true);     // natural: can be dug, drilled, planted on
+        void Ground() { Rock(x - 90, y - 40, 180, 40, Mat.Stone); Rock(x - 90, y - 6, 180, 6, Mat.Dirt); }
+        // something every `every` seconds from the start of the scene
+        Action<float> Feed(float every, Action what) { float next = float.MinValue; return t => { if (next == float.MinValue) next = t + 0.4f; if (t < next) return; next += every; what(); }; }
+        Action<float> Both(params Action<float>[] all) => t => { foreach (var a in all) a(t); };
+        Action<float> Once(float at, Action what) { bool did = false; return t => { if (did || t < at) return; did = true; what(); }; }
+        void Hand(PlayerTools.Tool tool, Vector2 at) { tools.Current = tool; filmMouse = at * C; }
+        var tree = Vector2Int.zero;
+
+        return new Dictionary<string, Scene>
+        {
+            ["storage"] = new Scene { mid = new Vector2(x, y + 8.5f), wide = 48, warm = 18f,
+                build = () =>
+                {
+                    Ground();
+                    var s = machines.Add(MachineKind.Storage, new Vector2Int(x - 12, y), 0, Mat.Wood);
+                    s.stock[Mat.Gravel] = 60; s.stock[Mat.Logs] = 40; s.stock[Mat.Sand] = 30;
+                    s.ports[3].mask = 1ul << Mat.Gravel;
+                    LayBelt(x - 32, s.ports[1].cube.y - 1, 20); LayBelt(x + 12, s.ports[3].cube.y - 1, 24);
+                },
+                live = Feed(3f, () => { Fill(x - 31, y + 13, 1, 1, Mat.Logs); Fill(x - 29, y + 13, 1, 1, Mat.Gravel); Fill(x - 27, y + 13, 1, 1, Mat.Sand); }) },
+            ["sawmill"] = new Scene { mid = new Vector2(x, y + 5), wide = 36, warm = 18f,
+                build = () => { Ground(); machines.Add(MachineKind.Sawmill, new Vector2Int(x - 8, y), 0, Mat.Copper); LayBelt(x - 30, y, 22); LayBelt(x + 8, y, 26); },
+                live = Feed(1.4f, () => Fill(x - 28, y + 1, 1, 1, Mat.Logs)) },
+            ["launcher"] = new Scene { mid = new Vector2(x, y + 21), wide = 74, warm = 7f, step = 6,
+                build = () =>
+                {
+                    Ground();
+                    var g = machines.Add(MachineKind.Launcher, new Vector2Int(x - 12, y), 0, Mat.Stone);
+                    g.stock[Mat.Planks] = 40; machines.Market.Demands[0].loaded = 40;
+                    LayBelt(x - 45, g.ports[0].cube.y - 1, 33); LayBelt(x + 12, g.ports[2].cube.y - 1, 33, -1);
+                },
+                live = Both(Feed(1f, () => { Fill(x - 44, y + 1, 2, 1, Mat.Planks); Fill(x + 42, y + 1, 2, 1, Mat.Planks); }), Once(-6.9f, () => machines.Market.Left = 6.9f + 2.4f)) },
+            ["nursery"] = new Scene { mid = new Vector2(x, y + 5), wide = 36, warm = 18f, step = 9,
+                build = () => { Ground(); machines.Add(MachineKind.Nursery, new Vector2Int(x - 8, y), 0, Mat.Stone).stock[Mat.Litter] = 30; LayBelt(x - 30, y, 22); LayBelt(x + 8, y, 26); },
+                live = Feed(0.6f, () => Fill(x - 28, y + 1, 1, 1, Mat.Litter)) },
+            ["planter"] = new Scene { mid = new Vector2(x + 1, y + 15), wide = 56, warm = 2f, step = 16,
+                build = () =>
+                {
+                    Ground();
+                    TreeGrowth.StageSeconds = 1.6f;
+                    var p = machines.Add(MachineKind.Planter, new Vector2Int(x - 2, y + 22), 0, Mat.Metal);
+                    p.stock[Mat.Sapling] = 6;
+                    LayBelt(x + 3, p.ports[1].cube.y - 1, 40);
+                } },
+            ["drill"] = new Scene { mid = new Vector2(x + 2, y - 2), wide = 44, warm = 10f, step = 10,
+                build = () =>
+                {
+                    Ground();
+                    drills.Add(new Vector2Int(x - 2, y), Mat.Metal, _ => { });
+                    LayBelt(x + 3, y + DrillSystem.Floor, 40);
+                } },
+            ["caster"] = new Scene { mid = new Vector2(x, y + 7), wide = 44, warm = 16f, step = 6,
+                build = () =>
+                {
+                    Ground();
+                    var m = machines.Add(MachineKind.Caster, new Vector2Int(x - 10, y), 0, Mat.Metal);
+                    m.recipe = Array.Find(Recipes.Caster, r => r.inMat[0] == Mat.MoltenCopper); m.stock[Mat.MoltenCopper] = 6;
+                    LayBelt(x + 14, y, 30);
+                    build.PlaceRun(new Run { a = new Vector2Int(x - 24, y + 25), dx = 1, slope = -1, len = 17, flow = 1 }, Array.Find(BuildCatalog.Categories[0].items.ToArray(), i => i.line && i.diagonal), Mat.Stone);
+                },
+                live = Feed(0.35f, () => Fill(x - 22, y + 26, 1, 1, Mat.MoltenCopper)) },
+            ["splitter"] = new Scene { mid = new Vector2(x, y + 5), wide = 32, warm = 20f,
+                build = () => { Ground(); machines.Add(MachineKind.Splitter, new Vector2Int(x - 2, y + 2), 0, Mat.Wood); LayBelt(x - 26, y + 2, 24); LayBelt(x + 2, y + 2, 26); LayBelt(x + 2, y + 5, 26); },
+                live = Feed(0.9f, () => Fill(x - 24, y + 3, 2, 1, Mat.Gravel)) },
+            ["doser"] = new Scene { mid = new Vector2(x, y + 6), wide = 36, warm = 20f, step = 6,
+                build = () =>
+                {
+                    Ground();
+                    var m = machines.Add(MachineKind.Doser, new Vector2Int(x - 5, y + 2), 0, Mat.Wood);
+                    for (int i = 0; i < Doser.Cells; i++) m.doser.want[i] = i < 3 ? Mat.CopperOre : Mat.TinOre;
+                    LayBelt(x - 27, y + 2, 22); LayBelt(x - 27, y + 5, 22); LayBelt(x + 5, y + 2, 26);
+                },
+                live = Both(Feed(1f, () => Fill(x - 25, y + 3, 1, 1, Mat.CopperOre)), Feed(3f, () => Fill(x - 25, y + 6, 1, 1, Mat.TinOre))) },
+            ["crossing"] = new Scene { mid = new Vector2(x, y + 6), wide = 32, warm = 20f,
+                build = () => { Ground(); var m = machines.Add(MachineKind.Crossing, new Vector2Int(x - 2, y + 2), 0, Mat.Wood); foreach (var p in m.ports) LayBelt(p.dir == 1 ? x - 24 : x + 2, p.cube.y - 1, 22); },
+                live = Both(Feed(1.1f, () => Fill(x - 22, y + 3, 2, 1, Mat.Gravel)), Feed(1.1f, () => Fill(x - 22, y + 7, 2, 1, Mat.Sand))) },
+            ["valve"] = new Scene { mid = new Vector2(x, y + 9), wide = 40, warm = 1f, step = 5,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 14, y, 2, 18, Mat.Stone); Fill(x + 12, y, 2, 18, Mat.Stone); Fill(x - 1, y, 2, 18, Mat.Stone);
+                    build.PlaceValve(new Vector2Int(x - 2, y + 2), BuildCatalog.Categories[6].Shown.Find(i => i.kind == BuildCatalog.Kind.Valve && !i.filter), 3, Mat.Metal);
+                    Fill(x - 12, y, 11, 14, Mat.Water);
+                } },
+            ["valveFilter"] = new Scene { mid = new Vector2(x, y + 7), wide = 36, warm = 22f,
+                build = () =>
+                {
+                    Ground();
+                    LayBelt(x - 28, y + 9, 56);
+                    build.PlaceValve(new Vector2Int(x - 2, y + 7), BuildCatalog.Categories[6].Shown.Find(i => i.kind == BuildCatalog.Kind.Valve && i.filter), 0, Mat.Metal, v => valves.SetMask(v, 1ul << Mat.Sand), 1);
+                    Fill(x - 8, y, 1, 4, Mat.Stone); Fill(x + 8, y, 1, 4, Mat.Stone);
+                },
+                live = Feed(2.2f, () => { Fill(x - 26, y + 10, 1, 1, Mat.Sand); Fill(x - 24, y + 10, 1, 1, Mat.Gravel); }) },
+            ["turbine"] = new Scene { mid = new Vector2(x, y + 17), wide = 64, warm = 6f,
+                build = () => { Ground(); sim.Wheels.Add(new Vector2(x, y + 18) * C, 26f, 6, Mat.Metal); Fill(x - 26, y + 33, 34, 1, Mat.Stone); },
+                live = t => sim.Paint(new Vector2(x + 6, y + 36) * C, 1.4f, Mat.Water) },
+            ["dynamo"] = new Scene { mid = new Vector2(x + 4, y + 14), wide = 62, warm = 8f, step = 6,
+                build = () => { Ground(); PowerScene(x - 10, y, 14, false, true); },
+                live = t => sim.Paint(new Vector2(x - 4, y + 34) * C, 1.4f, Mat.Water) },
+            ["wire"] = new Scene { mid = new Vector2(x + 4, y + 14), wide = 62, warm = 8f, step = 6,
+                build = () => { Ground(); PowerScene(x - 10, y, 14, false, false); },
+                live = Both(t => sim.Paint(new Vector2(x - 4, y + 34) * C, 1.4f, Mat.Water), t =>
+                {
+                    Vector2 a = PowerSystem.ClampOf(sim.Wheels.List[0]).Value / C, b = PowerSystem.ClampOf(drills.List[0]).Value / C, off = new Vector2(x + 14, y + 26);
+                    filmMouse = t < 0.8f ? Vector2.Lerp(off, a, Mathf.SmoothStep(0, 1, t / 0.7f)) * C : t < 1.1f ? a * C : t < 2.2f ? Vector2.Lerp(a, b, Mathf.SmoothStep(0, 1, (t - 1.1f) / 1f)) * C : Vector2.Lerp(b, off, Mathf.SmoothStep(0, 1, (t - 2.6f) / 1f)) * C;
+                }, Once(2.2f, () => power.AddWire(PowerSystem.ClampOf(sim.Wheels.List[0]).Value, PowerSystem.ClampOf(drills.List[0]).Value))) },
+            ["pole"] = new Scene { mid = new Vector2(x + 6, y + 14), wide = 84, warm = 8f, step = 6,
+                build = () => { Ground(); PowerScene(x - 22, y, 44, false, false); },
+                live = Both(t => sim.Paint(new Vector2(x - 16, y + 34) * C, 1.4f, Mat.Water),
+                    Once(0.8f, () => power.AddPole(new Vector2Int(x + 2, y))),
+                    Once(1.6f, () => power.AddWire(PowerSystem.ClampOf(sim.Wheels.List[0]).Value, PowerSystem.PoleClamp(new Vector2Int(x + 2, y)))),
+                    Once(2.4f, () => power.AddWire(PowerSystem.PoleClamp(new Vector2Int(x + 2, y)), PowerSystem.ClampOf(drills.List[0]).Value))) },
+            ["accumulator"] = new Scene { mid = new Vector2(x + 4, y + 10), wide = 48, warm = 6f, step = 12,
+                build = () => { Ground(); PowerScene(x - 10, y, 14, true, true); },
+                live = Both(t => { if (t < 5f) sim.Paint(new Vector2(x - 4, y + 34) * C, 1.4f, Mat.Water); }, t =>
+                {
+                    // shown much faster than it is
+                    var c = machines.List.Find(m => m.kind == MachineKind.Accumulator);
+                    c.charge = Mathf.Clamp01(t < 5f ? 0.1f + t / 5f : 1.1f - (t - 5f) / 8f) * PowerSystem.CellRoom;
+                }) },
+            ["well"] = new Scene { mid = new Vector2(x + 6, y - 6), wide = 58, warm = 1f, step = 9,
+                build = () =>
+                {
+                    Ground();
+                    Rock(x - 16, y - 21, 34, 8, Mat.WaterSand);
+                    var cubes = new List<int>();
+                    for (int cy = y - 21; cy < y - 13; cy++) for (int cx = x - 16; cx < x + 18; cx++) cubes.Add(cy * FluidSim.CubesW + cx);
+                    var rock = new WorldGen.Deposit { mat = Mat.WaterSand, liquid = Mat.Water, perCube = 3f, refill = 2f, cubes = cubes.ToArray() };
+                    deposits.List.Add(new Deposits.Deposit { rock = rock, left = cubes.Count * 3 });
+                    machines.Add(MachineKind.Well, new Vector2Int(x - 6, y), 0, Mat.Steel);
+                    machines.WellHaste = 3.6f;
+                    Fill(x + 8, y, 20, 1, Mat.Stone); Fill(x + 8, y, 1, 3, Mat.Stone); Fill(x + 27, y, 1, 7, Mat.Stone);
+                }, live = t => { var w = machines.List[0].well; if (w.depth > 18f) w.drilling = false; } },
+            ["pipe"] = new Scene { mid = new Vector2(x, y + 11), wide = 52, warm = 5f,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 25, y + 14, 16, 1, Mat.Stone); Fill(x - 25, y + 14, 1, 9, Mat.Stone); Fill(x - 10, y + 14, 1, 9, Mat.Stone);
+                    Fill(x + 6, y, 18, 1, Mat.Stone); Fill(x + 6, y, 1, 11, Mat.Stone); Fill(x + 23, y, 1, 11, Mat.Stone);
+                    Fill(x - 24, y + 15, 14, 7, Mat.Water);
+                    build.PlacePipe(new Vector2Int(x - 13, y + 17), new Vector2Int(x + 3, y + 17), Mat.Copper);
+                    build.PlacePipe(new Vector2Int(x + 3, y + 17), new Vector2Int(x + 14, y + 6), Mat.Copper);
+                },
+                live = t => sim.Paint(new Vector2(x - 19, y + 24) * C, 1f, Mat.Water) },
+            ["pump"] = new Scene { mid = new Vector2(x, y + 13), wide = 60, warm = 6f,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 26, y, 20, 1, Mat.Stone); Fill(x - 26, y, 1, 10, Mat.Stone); Fill(x - 7, y, 1, 10, Mat.Stone);
+                    Fill(x + 6, y + 14, 18, 1, Mat.Stone); Fill(x + 6, y + 14, 1, 9, Mat.Stone); Fill(x + 23, y + 14, 1, 9, Mat.Stone);
+                    Fill(x - 25, y + 1, 18, 8, Mat.Water);
+                    build.PlacePipe(new Vector2Int(x - 14, y + 3), new Vector2Int(x - 14, y + 27), Mat.Copper);
+                    build.PlacePipe(new Vector2Int(x - 14, y + 27), new Vector2Int(x + 14, y + 27), Mat.Copper);
+                    build.PlacePump(new Vector2Int(x - 14, y + 15));
+                } },
+            ["burner"] = new Scene { mid = new Vector2(x + 2, y + 10), wide = 44, warm = 4f, step = 6,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 8, y + 5, 20, 1, Mat.Metal); Fill(x - 8, y + 5, 1, 9, Mat.Metal); Fill(x + 11, y + 5, 1, 9, Mat.Metal);
+                    Fill(x - 8, y, 1, 5, Mat.Stone); Fill(x + 11, y, 1, 5, Mat.Stone);
+                    Fill(x - 7, y + 6, 18, 4, Mat.Water);
+                    machines.Add(MachineKind.Burner, new Vector2Int(x, y), 0, Mat.Metal).fluids[0].tank.Put(Mat.Diesel, 30, 20f);
+                    Fill(x - 19, y + 4, 8, 1, Mat.Stone); Fill(x - 19, y + 4, 1, 8, Mat.Stone); Fill(x - 12, y + 4, 1, 8, Mat.Stone);
+                    Fill(x - 18, y + 5, 6, 6, Mat.Diesel);
+                    build.PlacePipe(new Vector2Int(x - 14, y + 6), new Vector2Int(x - 14, y + 1), Mat.Copper);
+                    build.PlacePipe(new Vector2Int(x - 14, y + 1), new Vector2Int(x, y + 1), Mat.Copper);
+                } },
+            ["column"] = new Scene { mid = new Vector2(x + 2, y + 17), wide = 66, warm = 12f, step = 10,
+                build = () => { Ground(); Refinery(x - 4, y, false); }, live = Refined(x - 4) },
+            ["lamp"] = new Scene { mid = new Vector2(x, y - 34), wide = 48, warm = 3f, step = 4,
+                build = () => { Ground(); Rock(x - 90, y - 80, 180, 40, Mat.Stone); Fill(x - 40, y - 39, 80, 9, 0); Rock(x - 12, y - 39, 9, 3, Mat.Dirt); Rock(x + 4, y - 32, 12, 2, Mat.Stone); Rock(x - 20, y - 42, 9, 3, Mat.CopperOre); },
+                live = Once(1.2f, () => lamps.Add(new Vector2Int(x - 1, y - 34), Mat.Coal)) },
+            ["belts"] = new Scene { mid = new Vector2(x + 2, y + 17), wide = 92, warm = 14f, step = 6,
+                build = () =>
+                {
+                    Ground();
+                    var s = machines.Add(MachineKind.Storage, new Vector2Int(x - 42, y), 1, Mat.Wood);
+                    s.stock[Mat.Logs] = 300;
+                    var port = s.ports.Find(p => p.output && p.dir == 3);
+                    port.mask = 1ul << Mat.Logs;
+                    LayBelt(x - 18, port.cube.y - 1, 8);
+                    machines.Add(MachineKind.Sawmill, new Vector2Int(x - 10, port.cube.y - 1), 0, Mat.Copper);
+                    var g = machines.Add(MachineKind.Launcher, new Vector2Int(x + 18, y), 0, Mat.Stone);
+                    LayBelt(x + 6, g.ports[0].cube.y - 1, 12);
+                } },
+            ["chop"] = new Scene { land = true, wide = 44, warm = 0.6f, step = 5, mid = Vector2.zero,
+                build = () => tree = HomeTree(),
+                live = t =>
+                {
+                    Hand(PlayerTools.Tool.Mine, tree + new Vector2(t < 1.9f ? 0.5f : 1.5f, 1.5f));
+                    if (t > 0.3f && t < 3.6f && Mathf.Repeat(t, 0.32f) < 1f / 60f) tools.TestClick(filmMouse.Value);
+                } },
+            ["grab"] = new Scene { mid = new Vector2(x, y + 8), wide = 52, warm = 1.5f, step = 5,
+                build = () => { Ground(); machines.Add(MachineKind.Storage, new Vector2Int(x + 1, y), 0, Mat.Wood); Fill(x - 21, y, 9, 2, Mat.Logs); Fill(x - 19, y + 2, 5, 2, Mat.Logs); },
+                live = t =>
+                {
+                    var pile = new Vector2(x - 16.5f + 3f * Mathf.Sin(t * 9f), y + 2);
+                    var over = new Vector2(x + 13, y + 9);
+                    var p = t < 0.4f ? Vector2.Lerp(new Vector2(x - 8, y + 14), pile, t / 0.4f) : t < 2.2f ? pile : Vector2.Lerp(pile, over, Mathf.SmoothStep(0, 1, (t - 2.2f) / 1.2f));
+                    Hand(PlayerTools.Tool.Grab, p);
+                    if (t > 0.4f && t < 3.6f) tools.HandleWorld(p * C, false, t < 0.4f + 1.5f / 60f, true, false);
+                    else if (t >= 3.6f && t < 3.6f + 1.5f / 60f) tools.HandleWorld(p * C, false, false, false, true);
+                } },
+            ["dig"] = new Scene { mid = new Vector2(x, y + 1), wide = 40, warm = 0.6f, step = 5,
+                build = () =>
+                {
+                    Ground();
+                    Rock(x - 8, y, 16, 3, Mat.Dirt); Rock(x - 6, y + 3, 12, 4, Mat.Stone); Rock(x - 4, y + 7, 7, 2, Mat.Stone);
+                    machines.Market.Coins = 100000;
+                    for (int i = 0; i < 3; i++) ups.Buy(ups.Find("mine"));
+                },
+                live = t =>
+                {
+                    int k = Mathf.Clamp((int)(t / 1.25f), 0, 3);
+                    Hand(PlayerTools.Tool.Mine, new Vector2(x - 4.5f + k * 3f, y + 5.5f));
+                    if (t > 0.1f && Mathf.Repeat(t, 0.205f) < 1f / 60f) tools.TestClick(filmMouse.Value);
+                } },
+        };
+    }
+
+    /// The root of the tree nearest to home in the generated world.
+    Vector2Int HomeTree()
+    {
+        var w = ScenePresets.World;
+        float home = ScenePresets.Origin.x / FluidSim.Cube + ScenePresets.SceneW / FluidSim.Cube / 2;
+        int x = Enumerable.Range(1, FluidSim.CubesW - 2).Where(k => w.mats[(w.top[k] + 2) * FluidSim.CubesW + k] == Mat.Wood).OrderBy(k => Mathf.Abs(k - home)).First();
+        return new Vector2Int(x, w.top[x]);
+    }
+
+    IEnumerator ShootFilms()
+    {
+        yield return Ticks(0.5f);
+        filming = true;
+        clipDir = Path.GetFullPath(clipDir);
+        Directory.CreateDirectory(clipDir);
+        float stage = TreeGrowth.StageSeconds;
+        var ids = clipIds == "all" ? Scenes().Keys.ToArray() : clipIds.Split(',');
+        foreach (string id in ids)
+        {
+            var s = Scenes()[id];
+            engine = false;
+            if (s.land) NewWorld(); else { ForgetWorld(); sim.Clear(); weather.Reset(); }
+            build.Free = true;
+            TreeGrowth.StageSeconds = stage;
+            machines.WellHaste = 1f;
+            deposits.Clear();
+            tools.Current = PlayerTools.Tool.None;
+            filmMouse = null;
+            yield return null;
+            s.build();
+            if (id == "chop") s.mid = HomeTree() + new Vector2(1, 11);
+            ppc = Screen.width / (s.wide * FluidSim.Cube);
+            camPos = s.mid * FluidSim.Cube - new Vector2(Screen.width, Screen.height) * 0.5f / ppc;
+            float t = -s.warm;
+            const float Dt = 1f / 60f;
+            for (; t < 0f; t += Dt) { s.live?.Invoke(t); yield return null; }
+            var sheet = new Color32[Films.W * Films.Columns * Films.H * Films.Rows];
+            for (int f = 0; f < Films.Frames; f++)
+            {
+                for (int k = 0; k < s.step; k++, t += Dt) { s.live?.Invoke(t); if (k < s.step - 1) yield return null; }
+                yield return new WaitForEndOfFrame();
+                var shot = ScreenCapture.CaptureScreenshotAsTexture();
+                Shrink(shot.GetPixels32(), shot.width, shot.height, sheet, f);
+                Destroy(shot);
+                yield return null;
+            }
+            var tex = new Texture2D(Films.W * Films.Columns, Films.H * Films.Rows, TextureFormat.RGB24, false);
+            tex.SetPixels32(sheet);
+            var jpg = tex.EncodeToJPG(82);
+            Destroy(tex);
+            File.WriteAllBytes(Path.Combine(clipDir, id + ".jpg"), jpg);
+            clipLog += $" {id}={jpg.Length / 1024}K";
+        }
+        clipLog += " done";
+        yield return new WaitForSecondsRealtime(1.2f);
+        quitFrames = 3;
+    }
+
+    string clipLog = "";
+
+    /// The average of every block of pixels (the window is a whole number of times larger than the film).
+    static void Shrink(Color32[] from, int w, int h, Color32[] sheet, int frame)
+    {
+        int n = Mathf.Max(1, w / Films.W), row0 = (Films.Rows - 1 - frame / Films.Columns) * Films.H, col0 = frame % Films.Columns * Films.W;
+        System.Threading.Tasks.Parallel.For(0, Films.H, y =>
+        {
+            for (int x = 0; x < Films.W; x++)
+            {
+                int r = 0, g = 0, b = 0;
+                for (int j = 0; j < n; j++)
+                    for (int i = 0; i < n; i++)
+                    {
+                        var c = from[Mathf.Min(h - 1, y * n + j) * w + Mathf.Min(w - 1, x * n + i)];
+                        r += c.r; g += c.g; b += c.b;
+                    }
+                int k = n * n;
+                sheet[(row0 + y) * Films.W * Films.Columns + col0 + x] = new Color32((byte)(r / k), (byte)(g / k), (byte)(b / k), 255);
+            }
+        });
+    }
+
+    /// The world with its machines and the player's hand, without panels and texts.
+    void DrawFilm()
+    {
+        Gfx.SetView(viewPos, ppc);
+        machines.InfoMode = true;
+        lamps.Draw(null);
+        power.Draw(null, false);
+        drills.Draw(sim, null);
+        valves.Draw(null);
+        machines.Draw(null, small);
+        sites.Draw(null, small);
+        if (filmMouse is Vector2 m)
+        {
+            tools.Quiet = tools.Bare = true;
+            if (tools.Current == PlayerTools.Tool.Mine) tools.DrawWorld();
+            tools.DrawCursor(Gfx.ToGui(m), small);
+        }
+    }
+}

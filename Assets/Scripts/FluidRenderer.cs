@@ -22,10 +22,19 @@ public class FluidRenderer : IDisposable
     public RenderTexture Output;
     readonly int kSplat, kResolve, kResolveGas, kGlow, kBlurH, kBlurV, kLightPrep, kLightStep, kScene, kFinal;
     readonly int[] allKernels;
-    Vector2Int lastLightOrigin;
+    Vector2Int lastLightOrigin, lastLightSize;
     public Vector4 Storm;      // see Weather.Storm
+    public Vector4 Thunder;    // see Weather.Look
     public float LineGrid;     // 0..1: grid of cubes on the background (laying belts)
     bool lightValid;
+
+    /// Wires, poles and pipes in view (filled anew for every picture) and how strongly they shine through what is in front.
+    public readonly System.Collections.Generic.List<BackLine> Back = new System.Collections.Generic.List<BackLine>();
+    public float BackOver;
+    ComputeBuffer backBuf;
+    RenderTexture backTex;
+    readonly int kBackClear, kBackLine;
+    BackLine[] backUp = new BackLine[256];
 
     /// World position of the cursor: the wall of a trough under it is see-through (off the world: none is).
     public Vector2 HoverPos = new Vector2(-1000, -1000);
@@ -33,6 +42,7 @@ public class FluidRenderer : IDisposable
     public float LightGain = 1.6f;
     public float Ambient = 0.32f;
     public float SkyLight = 1.0f;
+    public float ShadowFloor = 0.15f;      // share of the sky light left in shadows above the ground
     public float Exposure = 1.0f;
 
     public FluidRenderer(ComputeShader shader, FluidSim sim)
@@ -48,6 +58,8 @@ public class FluidRenderer : IDisposable
         kLightPrep = cs.FindKernel("LightPrep");
         kLightStep = cs.FindKernel("LightStep");
         kScene = cs.FindKernel("ScenePass");
+        kBackClear = cs.FindKernel("BackClearK");
+        kBackLine = cs.FindKernel("BackLineK");
         blockArt = MakeBlockArt();
         cs.SetTexture(kScene,"BlockArt",blockArt);
         kFinal = cs.FindKernel("FinalPass");
@@ -60,7 +72,6 @@ public class FluidRenderer : IDisposable
         cs.SetInt("Capacity", FluidSim.Capacity);
         cs.SetFloat("GasRadius", 2.5f);      // gas texels (1 texel = 2 cells)
         cs.SetFloat("GasDensity", 0.045f);
-        cs.SetVector("Sight", new Vector2(FluidSim.SightClear, FluidSim.SightEnd));
         cs.SetFloat("LiqLo", 0.6f);
         cs.SetFloat("LiqHi", 1.6f);
         foreach (int k in allKernels)
@@ -80,6 +91,11 @@ public class FluidRenderer : IDisposable
             cs.SetBuffer(k, "RevealR", sim.Reveal);
         }
     }
+
+    /// The light of the last picture: one texel per unit of the world from LightOrigin on (tests).
+    public RenderTexture LightTex => lightA;
+    public Vector2Int LightOrigin => lastLightOrigin;
+    public Vector2Int LightSize => lastLightSize;
 
     static RenderTexture MakeRT(int w, int h, RenderTextureFormat f)
     {
@@ -120,9 +136,14 @@ public class FluidRenderer : IDisposable
         changed |= Grow(ref glowB, cellsW / GlowCells, cellsH / GlowCells, RenderTextureFormat.ARGBHalf);
         changed |= Grow(ref gasTex, cellsW / 2, cellsH / 2, RenderTextureFormat.RHalf);
         bool lightChanged = Grow(ref lightSrc, lightW, lightH, RenderTextureFormat.ARGBHalf);
-        lightChanged |= Grow(ref lightA, lightW, lightH, RenderTextureFormat.ARGBHalf);
+        var lit = lightA;
+        if (lightA == null || lightA.width < lightW || lightA.height < lightH)      // zoomed out: the light goes on from what there was
+        {
+            lightA = null;
+            lightChanged |= Grow(ref lightA, Mathf.Max(lightW, lit != null ? lit.width : 0), Mathf.Max(lightH, lit != null ? lit.height : 0), RenderTextureFormat.ARGBHalf);
+            if (lit != null) { Graphics.CopyTexture(lit, 0, 0, 0, 0, lit.width, lit.height, lightA, 0, 0, 0, 0); lit.Release(); }
+        }
         lightChanged |= Grow(ref lightB, lightW, lightH, RenderTextureFormat.ARGBHalf);
-        if (lightChanged) lightValid = false;
         changed |= lightChanged;
         changed |= GrowBuffer(ref acc, fluidTex.width * fluidTex.height * AccStride);
         changed |= GrowBuffer(ref accGas, gasTex.width * gasTex.height);
@@ -174,12 +195,16 @@ public class FluidRenderer : IDisposable
         {
             if (Output != null) Output.Release();
             if (sceneTex != null) sceneTex.Release();
+            if (backTex != null) backTex.Release();
             Output = MakeRT(width, height, RenderTextureFormat.ARGB32);
             Output.filterMode = FilterMode.Point;
             sceneTex = MakeRT(width, height, RenderTextureFormat.ARGBHalf);
             cs.SetTexture(kScene, "SceneTex", sceneTex);
             cs.SetTexture(kFinal, "SceneTexR", sceneTex);
             cs.SetTexture(kFinal, "Output", Output);
+            backTex = MakeRT(width, height, RenderTextureFormat.ARGB32);
+            foreach (int k in new[] { kBackClear, kBackLine }) cs.SetTexture(k, "BackTex", backTex);
+            foreach (int k in new[] { kScene, kFinal }) cs.SetTexture(k, "BackTexR", backTex);
         }
         Vector2 view = new Vector2(width, height) / pixelsPerCell;
 
@@ -216,16 +241,17 @@ public class FluidRenderer : IDisposable
         cs.SetFloat("LightGain", LightGain);
         cs.SetFloat("Ambient", Ambient);
         cs.SetFloat("SkyLight", SkyLight);
+        cs.SetFloat("ShadowFloor", ShadowFloor);
         cs.SetFloat("Exposure", Exposure);
         cs.SetFloat("Time", Time.time);
         cs.SetVector("HoverPos", HoverPos);
         cs.SetVector("Storm", Storm);
+        cs.SetVector("Thunder", Thunder);
         cs.SetFloat("LineGrid", LineGrid);
         cs.SetFloat("CloudBase", baseSurface + Weather.CloudBase);
         cs.SetVector("CamPos", camPos);
         cs.SetVector("CamCenter", camPos + view * 0.5f);
         cs.SetFloat("PixelsPerCell", pixelsPerCell);
-        sim.Wheels.Upload(sim.WheelBuf, sim.MatTable);
 
         cs.DispatchIndirect(kSplat, sim.Args, 0);
         GpuTimer.Mark("R:Splat");
@@ -240,8 +266,11 @@ public class FluidRenderer : IDisposable
         int gx = (lightW + 7) / 8, gy = (lightH + 7) / 8;
         cs.Dispatch(kLightPrep, gx, gy, 1);
         // the light field persists between frames; if the window moved, the first step reads it shifted
+        // and a cell that was not in it takes the light of the sky from the map of the whole world (SunOf)
         Vector2Int shift = lightValid ? lo - lastLightOrigin : new Vector2Int(1 << 20, 0);
+        var old = lightValid ? lastLightSize : Vector2Int.one;
         lastLightOrigin = lo;
+        lastLightSize = new Vector2Int(lightW, lightH);
         lightValid = true;
         RenderTexture a = lightA, b = lightB;
         // zoomed out the grid is huge and a cell is a pixel or two: slower light is not noticed there
@@ -249,6 +278,7 @@ public class FluidRenderer : IDisposable
         for (int i = 0; i < passes; i++)       // even count: the result ends up in lightA
         {
             cs.SetInts("LightShift", i == 0 ? shift.x : 0, i == 0 ? shift.y : 0);
+            cs.SetInts("PrevSize", i == 0 ? old.x : 0, i == 0 ? old.y : 0);
             cs.SetTexture(kLightStep, "LightIn", a);
             cs.SetTexture(kLightStep, "LightOut", b);
             cs.Dispatch(kLightStep, gx, gy, 1);
@@ -256,10 +286,47 @@ public class FluidRenderer : IDisposable
         }
         GpuTimer.Mark("R:Light");
 
+        DrawBack(pixelsPerCell, width, height);
         cs.Dispatch(kScene, (width + 7) / 8, (height + 7) / 8, 1);
         GpuTimer.Mark("R:Scene");
         cs.Dispatch(kFinal, (width + 7) / 8, (height + 7) / 8, 1);
         GpuTimer.Mark("R:Final");
+    }
+
+    /// Layer by layer; lines of about the same length go in one dispatch.
+    void DrawBack(float ppc, int width, int height)
+    {
+        int n = Back.Count;
+        cs.SetInt("BackOn", n);
+        cs.SetFloat("BackOver", n > 0 ? BackOver : 0f);
+        if (n == 0) return;
+        if (backUp.Length < n) backUp = new BackLine[n * 2];
+        if (backBuf == null || backBuf.count < backUp.Length)
+        {
+            backBuf?.Release();
+            backBuf = new ComputeBuffer(backUp.Length, 48);
+            cs.SetBuffer(kBackLine, "BackLines", backBuf);
+        }
+        int Samples(in BackLine l) { float w = Mathf.Max(1f, l.shape.x * ppc); return (int)l.shape.w * (w < 1.6f ? 1 : Mathf.CeilToInt(w * 1.42f)); }
+        for (int i = 0; i < n; i++)
+        {
+            var l = Back[i];
+            l.shape.w = Mathf.Ceil((new Vector2(l.ends.z - l.ends.x, l.ends.w - l.ends.y).magnitude + 4f * l.shape.y) * ppc * 1.42f) + 1f;
+            Back[i] = l;
+        }
+        Back.Sort((a, b) => a.shape.z != b.shape.z ? a.shape.z.CompareTo(b.shape.z) : Samples(b).CompareTo(Samples(a)));
+        Back.CopyTo(backUp);
+        backBuf.SetData(backUp, 0, 0, n);
+        cs.Dispatch(kBackClear, (width + 7) / 8, (height + 7) / 8, 1);
+        for (int i = 0; i < n;)
+        {
+            int most = Samples(backUp[i]), j = i + 1;
+            while (j < n && backUp[j].shape.z == backUp[i].shape.z && Samples(backUp[j]) * 2 > most) j++;
+            cs.SetInt("BackFirst", i);
+            cs.Dispatch(kBackLine, Mathf.Min(65535, (most + 63) / 64), j - i, 1);
+            i = j;
+        }
+        GpuTimer.Mark("R:Back");
     }
 
     // Wrapped stamps. Each material owns a 64x64 swatch, sampled with point loads.
@@ -285,11 +352,12 @@ public class FluidRenderer : IDisposable
         string[] flake = {" 3333","222221"," 1111"};
         for (int m=1;m<Mat.Count;m++)
         {
-            bool seam = m==Mat.Copper || m==Mat.Tin || m==Mat.IronVein || m==Mat.Coal;
+            bool wet = m==Mat.WaterSand, oily = m==Mat.OilRock;      // ground with something in its pores
+            bool seam = oily || m==Mat.Copper || m==Mat.Tin || m==Mat.IronVein || m==Mat.GoldVein || m==Mat.Coal;
             bool green = m==Mat.Leaves || m==Mat.Litter;
-            bool fine = m==Mat.LooseDirt || m==Mat.Sand || m==Mat.Ash;
+            bool fine = wet || m==Mat.LooseDirt || m==Mat.Sand || m==Mat.Ash;
             if (!seam && !green && !fine && m!=Mat.Gravel && m!=Mat.BasaltGravel &&
-                m!=Mat.CoalLump && m!=Mat.CopperOre && m!=Mat.TinOre && m!=Mat.IronOre && m!=Mat.BronzeScrap) continue;
+                m!=Mat.CoalLump && m!=Mat.CopperOre && m!=Mat.TinOre && m!=Mat.IronOre && m!=Mat.GoldOre && m!=Mat.BronzeScrap && m!=Mat.SteelScrap) continue;
             Color b = (Color)sim.MatTable[m].color;
             if (m==Mat.Leaves) b = new Color(.21f,.365f,.263f);
             Color shadow = b * (fine ? .95f : .82f);
@@ -320,6 +388,19 @@ public class FluidRenderer : IDisposable
                     pixels[m*4096+((y0-y)&63)*64+((x0+x*sign)&63)]=ink;
                 }
             }
+            if (!wet && !oily) continue;
+            // drops between the grains, or dark stains with a shine
+            Color liquid = wet ? new Color(.20f,.47f,.70f) : new Color(.055f,.045f,.05f), shine = wet ? new Color(.56f,.80f,.94f) : new Color(.36f,.30f,.38f);
+            for (int k=0;k<(wet ? 26 : 20);k++)
+            {
+                int cx=rng.Next(64), cy=rng.Next(64), r=wet ? 1+rng.Next(2) : 2+rng.Next(4);
+                for (int y=-r;y<=r;y++)
+                for (int x=-2*r;x<=2*r;x++)
+                {
+                    if (x*x/(wet ? 1f : 3.2f)+y*y>r*r+.6f) continue;
+                    pixels[m*4096+((cy+y)&63)*64+((cx+x)&63)]= y==r-1 && x<=0 && x>-r ? shine : liquid;
+                }
+            }
         }
         atlas.SetPixels32(pixels);
         atlas.Apply(false,true);
@@ -331,6 +412,8 @@ public class FluidRenderer : IDisposable
         UnityEngine.Object.Destroy(blockArt);
         acc?.Release();
         accGas?.Release();
+        backBuf?.Release();
+        if (backTex != null) backTex.Release();
         foreach (var rt in new[] { fluidTex, extraTex, tempTex, flowTex, glowA, glowB, gasTex, lightSrc, lightA, lightB, sceneTex, Output })
             if (rt != null) rt.Release();
     }

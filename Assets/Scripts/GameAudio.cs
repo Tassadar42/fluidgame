@@ -4,7 +4,7 @@
 /// pitch so repeated hits do not sound identical.
 public class GameAudio
 {
-    public enum Sfx { ChopWood, DigDirt, HitStone, Crumble, TreeFall, Pickup, DropPile, Dismantle, Place, Ignite, Launch, Coins, Count }
+    public enum Sfx { ChopWood, DigDirt, HitStone, Crumble, TreeFall, Pickup, DropPile, Dismantle, Place, Ignite, Launch, Coins, StepDone, Thunder, Rumble, Count }
 
     const int Rate = 44100;
     readonly AudioClip[] clips = new AudioClip[(int)Sfx.Count];
@@ -32,6 +32,9 @@ public class GameAudio
         clips[(int)Sfx.Ignite] = Make("ignite", 0.6f, Ignite);
         clips[(int)Sfx.Launch] = Make("launch", 1.5f, Launch);
         clips[(int)Sfx.Coins] = Make("coins", 0.9f, Coins);
+        clips[(int)Sfx.StepDone] = Make("step", 0.7f, (t, r) => Sin(t, 659.3f) * Mathf.Exp(-t * 9f) + (t > 0.11f ? Sin(t, 987.8f) * Mathf.Exp(-(t - 0.11f) * 7f) * 0.9f : 0f));
+        clips[(int)Sfx.Thunder] = Make("thunder", 3f, (t, r) => Thunder(t, r, true));
+        clips[(int)Sfx.Rumble] = Make("rumble", 3f, (t, r) => Thunder(t, r, false));
         clips[(int)Sfx.Place] = Make("place", 0.12f, (t, r) => Mathf.Sin(t * 2f * Mathf.PI * 520f) * Mathf.Exp(-t * 45f) * 0.6f + Noise(r) * Mathf.Exp(-t * 300f) * 0.3f);
     }
 
@@ -179,6 +182,18 @@ public class GameAudio
         float boom = Mathf.Sin(2f * Mathf.PI * (38f * t + 6.4f * (1f - Mathf.Exp(-t * 14f)))) * Mathf.Exp(-t * 3.6f) * 1.5f;   // 128 -> 38 Hz
         float air = LowPass(ref lp2, n, 300f + 2200f * Mathf.Exp(-t * 3f)) * Mathf.Min(1f, t * 30f) * Mathf.Exp(-t * 3.2f) * 2.2f;
         return snap + zap + boom + air;
+    }
+
+    /// Lightning: a dry crack, then a roll that comes in waves and dies away. From afar only the roll is left, and duller.
+    static float Thunder(float t, System.Random r, bool near)
+    {
+        if (t == 0) lp1 = lp2 = 0;
+        float n = Noise(r);
+        float waves = 0.55f + 0.3f * Sin(t, 1.7f) + 0.25f * Sin(t, 4.3f) * Mathf.Exp(-t * 0.5f);
+        float roll = LowPass(ref lp1, n, near ? 160f + 500f * Mathf.Exp(-t * 3f) : 110f) * waves * Mathf.Min(1f, t * (near ? 40f : 3f)) * Mathf.Exp(-t * (near ? 1.5f : 1.2f)) * 5f;
+        if (!near) return roll;
+        float crack = (n - LowPass(ref lp2, n, 1800f)) * (Mathf.Exp(-t * 16f) + (t > 0.09f ? 0.7f * Mathf.Exp(-(t - 0.09f) * 22f) : 0f)) * 0.9f;
+        return roll + crack + Sin(t, 44f) * Mathf.Exp(-t * 3f) * 0.8f;
     }
 
     /// Money: a few small bells one after the other, up a major chord.

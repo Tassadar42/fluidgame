@@ -12,11 +12,14 @@ public class WorldGen
     public class Vein { public int mat, size, depth; public bool rich; public Vector2Int at; }   // depth: of its highest cube
     public class Lake { public int x0, x1, bed, level; }     // cubes: columns x0..x1, water from the bed up to (not including) level
 
-    public readonly uint[] mats = new uint[W * H], flags = new uint[W * H];
-    public readonly int[] surface = new int[FluidSim.GridW];     // units, per unit column
+    public readonly uint[] mats, flags;
+    public readonly int[] surface;     // units, per unit column
     public readonly int[] top = new int[W];                      // cubes: the lowest open cube of a column
     public readonly List<Vein> Veins = new List<Vein>();
     public readonly List<Lake> LakeList = new List<Lake>();
+    /// Rock with a liquid in it: the list of its cubes never changes, what is left of the liquid the Deposits know.
+    public class Deposit { public int mat, liquid, depth; public int[] cubes; public float perCube, refill; public Vector2Int at; }    // cubes: sorted indices in the world
+    public readonly List<Deposit> DepositList = new List<Deposit>();
 
     readonly WorldConfig cfg = WorldConfig.Current;
     readonly System.Random rng;
@@ -26,12 +29,24 @@ public class WorldGen
     // terrain noise counts from where the left edge of the first, narrower world was, so its hills stay around the engine
     const int NoiseShift = (FluidSim.GridW - 2560) / 2;
 
-    public WorldGen()
+    /// Terrain from a saved game.
+    public WorldGen(uint[] mats, uint[] flags, int[] surface)
     {
+        this.mats = mats; this.flags = flags; this.surface = surface;
+        Tops();
+    }
+
+    void Tops() { for (int x = 0; x < W; x++) top[x] = Mathf.Clamp((surface[x * 2] + surface[x * 2 + 1] + 2) / 4, 1, H - 1); }
+
+    /// `homeTrees`: a few at the edges of the flat ground too, for a world without the engine on it.
+    public WorldGen(bool homeTrees = false)
+    {
+        mats = new uint[W * H]; flags = new uint[W * H];
+        surface = new int[FluidSim.GridW];
         rng = new System.Random(cfg.seed);
         Hills();
         for (int k = 0; k < cfg.lakes.count; k++) Dig(k);
-        for (int x = 0; x < W; x++) top[x] = Mathf.Clamp((surface[x * 2] + surface[x * 2 + 1] + 2) / 4, 1, H - 1);
+        Tops();
         Parallel.For(0, W, Column);
         foreach (var l in LakeList) Bed(l);
         foreach (var o in cfg.ores) Place(o);
@@ -42,6 +57,12 @@ public class WorldGen
             if (LakeList.Exists(l => x > l.x0 - 4 && x < l.x1 + 4)) continue;
             Tree(x);
         }
+        if (homeTrees)                                          // last, so the rest of the world is the same
+        {
+            int mid = (ScenePresets.Origin.x + ScenePresets.SceneW / 2) / Cube;
+            foreach (int x in new[] { mid - 122, mid - 101, mid - 84, mid - 66, mid + 68, mid + 89, mid + 104, mid + 125 }) Tree(x);
+        }
+        foreach (var d in cfg.deposits) Fill(d);
     }
 
     // ------------------------------------------------------------ surface
@@ -162,6 +183,26 @@ public class WorldGen
         }
     }
 
+    /// Evenly over the width of the world, one somewhere in each of `count` equal parts.
+    void Fill(WorldConfig.DepositKind o)
+    {
+        for (int i = 0; i < o.count; i++)
+        {
+            int size = rng.Next(o.minSize, o.maxSize + 1);
+            for (int tries = 0; tries < 60; tries++)
+            {
+                int x = Mathf.Clamp((int)((i + 0.15 + 0.7 * rng.NextDouble()) / o.count * W), 0, W - 1);
+                int lowest = Mathf.Min(o.maxDepth > 0 ? o.maxDepth : int.MaxValue, top[x]);
+                int depth = o.minDepth + 4 + (int)((lowest - o.minDepth - 8) * Math.Pow(rng.NextDouble(), o.topBias));
+                if (!Grow(o, x, top[x] - depth, size, false)) continue;
+                DepositList.Add(new Deposit { mat = o.mat, liquid = o.fluid, depth = grownDepth, cubes = grown, perCube = o.perCube, refill = o.refill, at = new Vector2Int(x, top[x] - depth) });
+                break;
+            }
+        }
+    }
+    int[] grown;            // cubes of the last vein, sorted
+    int grownDepth;
+
     static bool Rock(uint m) => m == Mat.Stone || m == Mat.Dirt || m == Mat.Basalt;
 
     /// Grows one vein cube by cube from its middle, always the cheapest cube next to it (nearest to the middle, with noise
@@ -170,10 +211,11 @@ public class WorldGen
     {
         float stretch = Mathf.Sqrt(Mathf.Max(0.1f, o.flatness)), tilt = ((float)rng.NextDouble() - 0.5f) * 0.7f, salt = rng.Next(200);
         float cos = Mathf.Cos(tilt), sin = Mathf.Sin(tilt);
+        bool OreAt(uint m) => Array.Exists(cfg.ores, r => r.mat == m) || Array.Exists(cfg.deposits, r => r.mat == m);
         var body = new List<Vector2Int>();
         var edge = new List<(float cost, Vector2Int q)>();
         var met = new HashSet<Vector2Int>();
-        bool Ore(int x, int y) => x >= 0 && y >= 0 && x < W && y < H && Array.Exists(cfg.ores, r => r.mat == mats[y * W + x]);
+        bool Ore(int x, int y) => x >= 0 && y >= 0 && x < W && y < H && OreAt(mats[y * W + x]);
         void Meet(Vector2Int q)
         {
             if (q.x < 0 || q.y < 1 || q.x >= W || q.y >= H || !met.Add(q)) return;
@@ -202,7 +244,14 @@ public class WorldGen
             if (rich) flags[q.y * W + q.x] = FluidSim.FlagRich;
             depth = Mathf.Min(depth, top[q.x] - q.y);
         }
-        Veins.Add(new Vein { mat = o.mat, size = size, depth = depth, rich = rich, at = new Vector2Int(cx, cy) });
+        if (o is WorldConfig.DepositKind)
+        {
+            grown = new int[body.Count];
+            for (int i = 0; i < grown.Length; i++) grown[i] = body[i].y * W + body[i].x;
+            Array.Sort(grown);
+            grownDepth = depth;
+        }
+        else Veins.Add(new Vein { mat = o.mat, size = size, depth = depth, rich = rich, at = new Vector2Int(cx, cy) });
         return true;
     }
 
@@ -217,6 +266,13 @@ public class WorldGen
             int lo = int.MaxValue, hi = 0, depth = int.MaxValue, near = 0;
             foreach (var x in v) { lo = Mathf.Min(lo, x.size); hi = Mathf.Max(hi, x.size); depth = Mathf.Min(depth, x.depth); if (x.depth < o.minDepth + 40) near++; }
             s.Append($"{o.material}: veins={v.Count} rich={v.FindAll(x => x.rich).Count} size={lo}..{hi} minDepth={depth} within40={near}\n");
+        }
+        foreach (var d in cfg.deposits)
+        {
+            var v = DepositList.FindAll(x => x.mat == d.mat);
+            s.Append($"{d.material}: deposits={v.Count}");
+            foreach (var x in v) s.Append($" {x.at.x}:{x.depth}m{x.cubes.Length}");
+            s.Append("\n");
         }
         foreach (var l in LakeList) s.Append($"lake: x={l.x0}..{l.x1} depth={l.level - l.bed}\n");
         return s.ToString();

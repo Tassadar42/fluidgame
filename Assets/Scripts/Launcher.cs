@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-/// The mass driver ("Масс-драйвер"): a coil gun that shoots goods straight up into orbit.
+/// The delivery gun ("Пушка доставки"): a coil gun that shoots goods straight up into orbit.
 /// - The base is the storage's body with four inputs, on it stand two rails with a bore of BoreW cubes between them.
 /// - What comes in is cargo (Machine.stock) up to the limits of the Market. Once a minute every launcher that has any
 ///   fires; the coins come PayDelay seconds after the shot.
@@ -174,14 +174,15 @@ public partial class MachineSystem
         Gfx.Fill(new Rect(inside.x, inside.y, inside.width * (1f - Market.Left / Market.Period), Mathf.Max(2f, Gfx.Ppc * 0.6f)), cargo > 0 ? ChargeCol : ClosedCol);
         if (InfoMode || Gfx.Ppc < 1.8f) return;
         var open = Array.FindAll(Market.Demands, d => d.open);
-        float row = (inside.height - Gfx.Ppc) / open.Length;
+        int columns = open.Length > 2 ? 2 : 1, rows = (open.Length + columns - 1) / columns;
+        float row = (inside.height - Gfx.Ppc) / rows, wide = (inside.width - 8f) / columns;
         for (int k = 0; k < open.Length; k++)
         {
             var d = open[k];
-            var r = new Rect(inside.x + 4, inside.y + Gfx.Ppc + k * row, inside.width - 8, row);
+            var r = new Rect(inside.x + 4 + k / rows * wide, inside.y + Gfx.Ppc + k % rows * row, wide, row);
             float s = Mathf.Clamp(row - 4f, 8f, 26f);
             GUI.DrawTexture(new Rect(r.x, r.center.y - s * 0.5f, s, s), ToolIcons.Item(d.mat));
-            GUI.Label(new Rect(r.x + s, r.center.y - 9f, r.width - s, 18), $"{d.loaded}/{d.perMinute}", center);
+            GUI.Label(new Rect(r.x + s, r.center.y - 9f, r.width - s, 18), wide - s < 58f ? $"{d.loaded}" : $"{d.loaded}/{d.perMinute}", center);
         }
     }
 
@@ -243,9 +244,9 @@ public partial class MachineSystem
         const float W = 400f;
         var open = Array.FindAll(Market.Demands, d => d.open);
         var r = PanelRect(m, W, 30 + 58 + open.Length * 26 + 26 + 40);
-        GUI.Label(new Rect(r.x + 10, r.y + 6, r.width - 20, 22), $"<b>Масс-драйвер</b> · {MaterialDB.Names[m.mat]}", title);
+        GUI.Label(new Rect(r.x + 10, r.y + 6, r.width - 20, 22), $"<b>Пушка доставки</b> · {MaterialDB.Names[m.mat]}", title);
         float y = r.y + 30;
-        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 54), "Раз в минуту выстреливает груз на орбиту, монеты приходят после выстрела. Лимиты общие для всех масс-драйверов; лишнее и ненужное ждёт на ленте.", small);
+        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 54), "Раз в минуту выстреливает груз покупателям на орбиту, после выстрела приходят монеты. Лимиты общие для всех пушек доставки; лишнее и ненужное ждёт на ленте.", small);
         y += 52;
         foreach (var d in open)
         {

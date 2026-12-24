@@ -14,7 +14,7 @@
 | протянуть ленту, линия | `Run` + `BuildUI.RunTo` (по мыши) → `PlaceRun` (заказ), `BuildLine.cs` |
 | ленты пересекаются, наезжают | `BuildUI.Plan` (`Judge`, `InLane`): наклонная цела, горизонтальная уступает; подъём груза — `BELT_CLIMB` в `ConveyorK` |
 | радиус сбора, пятно добычи | `MineShape` (`Upgrades.cs`): кольца `Rings`, уровень → клетки |
-| магазин, орбитальная пушка, масс-драйвер | `MachineKind.Launcher`, `Launcher.cs`; спрос и таймер — `Market` (`Construction.cs`) |
+| пушка доставки, пушка, магазин, орбитальная пушка, масс-драйвер (старое имя) | `MachineKind.Launcher`, `Launcher.cs`; спрос и таймер — `Market` (`Construction.cs`) |
 | путь снаряда, траектория пушки | `MS.Lane`; проверки и подсветка при стройке — `ShotLanes.cs` |
 | улучшения, сетка, паутина, науки | `Upgrades.cs`: узлы — строки `Add` в конструкторе `Upgrades`, экран — `UpgradeScreen` |
 | вехи, прогресс-бар трат | `Market.Milestones`, рисует `UpgradeScreen.DrawTop` |
@@ -23,7 +23,8 @@
 | чертёж | `Blueprint`, `Blueprints.cs`: `Capture`, `PrintBlocked`, `PlacePrint` |
 | бревно, доска, щебень, слиток, пепел | сыпучий куб-порошок (`Solid\|Powder`): падает, едет по ленте, лежит на складе. 1 куб = 1 штука |
 | дерево, камень (о постройке) | твёрдый материал; платят за него сыпучим `MaterialDB.ItemOf`: дерево — брёвнами, камень — щебнем, железо, медь, олово, бронза — слитками |
-| захват, крюк, подобрать | `PlayerTools.Tool.Grab` (G); вместимость — `Upgrades.HandCapacity`; жидкости — `GrabFluidK`/`DropFluidK`; отпускание — `PlayerTools.LetGo` |
+| захват, крюк, подобрать | `PlayerTools.Tool.Grab` (G); вместимость — `Upgrades.HandCapacity`; жидкости — `GrabFluidK`/`DropFluidK`; отпускание — `PlayerTools.Release`, `LetGo` |
+| груз застрял на крюке, выгружается сам | `PlayerTools.Linger` (задержка `LingerRest`, повтор `LingerRetry`) |
 | сбор, долбёжка, копать, кирка/топор | `Tool.Mine` (Q): удары по **природному** и по застывшему расплаву; что во что рассыпается — `Mine(...)` в конце `MaterialDB.Build` |
 | разбор, снести | `Tool.Deconstruct` (X): только **построенное**, с возвратом цены |
 | нагрев, поджечь | `Tool.Ignite` (E); что зажигает уровень — `Upgrades.HeatCaps`, `HeatClicks`; цены — узел `heat` (`costs`) |
@@ -32,8 +33,15 @@
 | плавильня | **не здание**: постройка игрока из камня, клапанов, лент и желобов, плавит физикой. Пример — `App.SmeltTest` |
 | литейная машина, выплавка/формовка слитков | `MachineKind.Caster` |
 | лесник, машина для деревьев, лебёдка | `MachineKind.Planter` (`Planter.cs`), дерево — `TreeGrowth` (`Trees.cs`) |
+| скорость роста деревьев | `Upgrades.Growth` (узел `growth`), применяется в `Planter.cs` |
 | питомник, саженцы | `MachineKind.Nursery`, `Mat.Sapling`, корпус 4×2 и порты `SawPorts`, отрисовка `DrawNursery` |
+| электричество, ток, провод, опора, аккумулятор, генератор, динамо, магнит, ватты | `PowerSystem.cs`: кто сколько даёт — `CouldMake`, раздел тока — `Share`, предел оборотов — `Rated`; постройка — `Wiring.cs`; задний слой — `BackLineK` (`ren`) |
+| дозатор, ячейки, пропорция, «3:1» | `MachineKind.Doser` (`Doser.cs`): `want` — ячейки, запас `DoserAhead` партий, готовые наборы — `Mixes` |
+| сталь, уголь в тигле, науглероживание | `Dissolve(…)` в `MaterialDB.BuildReactions`, само превращение — `HeatApply` |
+| золото | строка `GoldVein` в `world.json`, свойства — `Materials.cs` |
 | разделитель, развилка, I и II | `MachineKind.Splitter` (`Splitter.cs`), I — нижний выход, II — верхний |
+| прыгает туда-сюда, откат, отскок с ленты | предсказание в `PowderK`/`ConveyorK` (`Landing`, `BeltUnder`), у машин — `Port.room` в `MS.Tick`/`OnPorts`; `-jumptest` |
+| выход без ленты, сыплет вниз | режимы `PortK` `\|8`, `\|32`, `\|64`; подписи — `OutletText` (`Splitter.cs`) |
 | перекрёсток, крест-накрест | `MachineKind.Crossing` (`Crossing.cs`): варианты R — `CrossPorts`, `Machine.turn` |
 | поставить поверх ленты, заменить блоки | `BuildUI.GoesOver`/`Replaceable`/`ClearUnder`; клапан вровень с лентой — `LevelBelt`, `Valve.belt` |
 | отмена, Ctrl+Z | `Undo.cs`: `Deed` — последнее действие, `Undo`, `PutBack` |
@@ -42,6 +50,10 @@
 | дырка в начале жёлоба или ленты | `BuildUI.Grip` (откуда начинается линия), `branch` в `Plan` |
 | чаша, буфер бура или лесника | настоящие кубы в мире: `DrillSystem.Bowl`, `MS.PlanterBowl`; кладёт `FluidSim.DropIn`, на ленту берёт `PortK` (`\|16`) |
 | расплав, плавленая медь | частицы `Mat.Molten*` |
+| тонет, всплывает, плавает, плотность | сыпучее — `PowderFree`/`PowderRises`/`Lift` (`PowderK`), жидкости — `LayerLift`, `LayerStir` (`CalcForces`); сама плотность — `mass` в `Materials.cs`; `-densitytest` |
+| струя из клапана, брызги, вязкость расплава | пропуск — `ValveRoom` (`Integrate`); густота и вес — `viscosity`, `gravity` (`MeltGravity`) в `Materials.cs` |
+| загорается издалека, теплоизоляция | воздух — `AirCond`, `AirAmbient` (`FluidSim.cs`); стены — `conductivity` (камень 1,3, базальт 0,3); `-heattest` |
+| вместимость склада, каменный склад | `MachineSystem.CapacityOf`; цены — строка `Storage` в `BuildCatalog`; «не поместится» — `BuildUI` |
 | бронзовый лом | `Mat.BronzeScrap`: только из разбитой застывшей бронзы, в мире его нет |
 | бронза, сплав, пропорция 3:1 | `Alloy` в `MaterialDB.BuildReactions`; перемешивание — `MeltStir` (`CalcForces`) |
 | железо | `Mat.Metal` (id старый), расплав `Mat.MoltenMetal`; слова «металл» в интерфейсе нет |
@@ -51,10 +63,20 @@
 | богатая жила, истинная, сверкающая | флаг `CELL_RICH` на кубах обычной руды; плавление — заглушка `RICH_MELT`/`RichMeltT` (9999); остаток — `DrillSystem.RichLeft`; блёстки — `ShadeSolid` (`ren`) |
 | дождь, туча, стена дождя | `Weather.cs` (когда, где, сколько), `RainK` (`sim`, капли), `RainOver`/`SkyColor` (`ren`, вид) |
 | озеро, пруд | `WorldGen.Dig` (чаша в низине), вода — `ScenePresets.FillLakes` |
-| конфиг мира | `Assets/StreamingAssets/world.json`, перечитывается по F5 |
-| туман войны, обзор, глубина | видимость в толще грунта, `RevealK` |
-| отладочная панель, панель слева | `App.DrawDebugPanel` (Z); новое для игрока туда **не** добавлять |
-| нижняя панель, меню стройки | `BuildUI.Draw`, кнопки инструментов — `App.DrawToolButtons` |
+| конфиг мира | `Assets/StreamingAssets/world.json`, перечитывается по «Новый мир» |
+| туман войны, обзор, глубина, темно в пещере | запас хода света, `SightK` (`sim`): цены куба, `DAY_REACH`, `SeenBy` — `SimCommon.hlsl` |
+| лампа, фонарь, свет в пещере | `LampSystem.cs` (`Fuels`: топливо, время, дальность), `LampK`, `LampHeatK` (`sim`), цвет — `LampLight`, `LightPrep` (`ren`) |
+| тени, тень слишком тёмная | `LightAt` + `ShadowFloor` (`ren`), растекание — `LightStep`, свет неба на весь мир — `SunOf` (`SightK`) |
+| отладочная панель, панель слева | `App.DrawDebugPanel` (Z, `-debug`); новое для игрока туда **не** добавлять |
+| нижняя панель, меню стройки, материалы справа | `BuildUI.Draw`, раскладка — `BuildUI.Layout` |
+| столбик инструментов, кнопки видов, пауза и скорость, шкала тепла | `Hud` (`Hud.cs`): раскладка — `Hud.Layout`, что за кнопки — `App.FillHud` |
+| меню, настройки, список клавиш | `GameMenu.cs`, сами настройки — `GameSettings.cs` |
+| ролик, видео в подсказке, гифка, «пересними ролики» | `Clips.cs`; переснять — `Tools/make_clips.ps1`, как добавить — `docs/CLIPS.md` |
+| обучение, подсказки, туториал, первые шаги, стрелка | `Guide.cs`: шаги — `MakeChains`, рамка на кнопке — `Marked` (метки `tool:`, `cat:`, `item:`, `btn:`, `up:`) |
+| старт игры, начало, новый мир, деревья у площадки | `ScenePresets.Landscape`, `WorldGen` (`homeTrees`), камера — `App.FitCamera` |
+| сохранение, загрузка, F5/F9, автосохранение | `SaveSystem.cs`; что пишет система — `SaveParts.cs`; формат — `SaveFile.cs`; снимок кубов и частиц — `FluidSimSave.cs`, `SnapTilesK`/`SnapPartsK` (`sim`); страницы меню — `GameMenu.cs` |
+| размер интерфейса | `Ui` (`Hud.cs`): `Ui.W/H`, `Ui.ToUi`, между `Ui.Begin` и `Ui.End` |
+| скорость ×1–×3, пауза, часы мира | `GameClock.cs`, такт — `App.Tick` |
 | описание справа, карточка материала | `BuildUI.MaterialInfo` |
 
 ## Ресурсы и материалы
@@ -66,7 +88,7 @@
 | Новый сыпучий ресурс | id в `Mat`, строка таблицы, затем `MachineSystem.StorageItems` (склад), `ValveSystem.Loose` (фильтр), `App.Palette` (кисть) |
 | Руда → расплав → застывший металл → слиток | `hotT/hotTo`, `coldT/coldTo/coldLatent`; слитки — в конце `Build` |
 | Реакции жидкостей (сплавы, лава + вода) | `MaterialDB.BuildReactions` |
-| На какой глубине какая руда, размер жил, доля богатых | `Assets/StreamingAssets/world.json` — без сборки, F5 |
+| На какой глубине какая руда, размер жил, доля богатых | `Assets/StreamingAssets/world.json` — без сборки, «Новый мир» |
 | Новый ресурс в земле | материал в `Materials.cs`, строка в `ores` файла `world.json` (`material` — имя из `Mat`) |
 | Пещеры, холмы, слои породы | `WorldGen`: `Column` (порода и пещеры), `Hills` (рельеф) |
 | Испарение, лужи высыхают, озёра статичны | числа — `evaporation` в `world.json` → `FluidSim.SetEvaporation`; формула — `Drying` (`sim`, зовёт `HeatApply`), `evaporate` в `MatProps` |
@@ -80,15 +102,21 @@
 | Что | Где |
 |---|---|
 | Цена, скорость, набор материалов постройки, текст подсказки | `BC.BuildCategories`: `Price(материал, штук, скорость, сырьё)` |
+| Чем платят за куб и что возвращается (дерево — брёвна, деревянная лента — доски) | `BC.PaidWith(mat, flags)` |
 | Новая форма платформы | `Shape(...)` там же, одна строка |
 | Оплата со складов, стройплощадка «3/5», доставка крюком | `ConstructionSystem` (`Construction.cs`): `Start`, `Pull`, `Deliver` |
 | Цена по кубам, остаток от деления на 4 | `MS.BookCubes`, `UnbookCubes`, `RefundCubes`, `spare` |
 | Замена постройки из другого материала | `BuildUI`: `ReplaceTarget`, `GetQuote`, `Replaceable*`; сохранение состояния — `Rebuild` в системе механизма |
 | Возврат сырья при разборе | `MS.Refund`, `RefundCubes` |
-| Что берёт масс-драйвер, лимит в минуту, цена | `Market.Demands` (`Construction.cs`), одна строка на товар |
+| Что берёт пушка доставки, лимит в минуту, цена | `Market.Demands` (`Construction.cs`), одна строка на товар |
 | Новая веха | строка в `Market.Milestones` |
-| Новое улучшение | строка `Add` в `Upgrades`, действие — `Level`/`Owned` там, где нужно |
+| Новое улучшение | строка `Add` в `Upgrades`, действие — свойство рядом с `PumpLift` и `Upgrades.Now` там, где нужно; замок на постройку или на её материал — `Upgrades.For` |
+| Товары пушки доставки, цены, вехи | `Market.Demands`, `Market.Milestones` (`Construction.cs`) |
+| Темп игры (расчёт по скоростям из автотестов, не прохождение): всё для нефти стоит 6825 монет из 88 255 за всю сетку; доски дают до 60–240 монет/мин, печь меди ≈ 50, стали ≈ 70; бур ≈ 10–12 мин. Дальше (медь ≈ 20, сталь ≈ 45, нефть ≈ 75–90) считалось до подорожания и медленного деревянного бура, теперь дольше: пересчитать | цены — `Upgrades`, спрос — `Market` |
 | Закрыть здание до покупки | узел в `Upgrades` + строка в `Upgrades.For` |
+| Стройка из меди / бронзы / железа / стали, медный бур, стальной бур | узлы `copper`, `bronze`, `iron`, `steel`; `Upgrades.For(постройка, материал)`: первый материал в списке открывает само здание, остальные — наука материала. Новый вариант постройки — `Option` в `BuildCatalog`, замок появится сам |
+| Ускорение от тока, сколько Вт берёт бур или лесопилка | `BuildCatalog`: `SmallWatts`, `DrillBoost`, `SawBoost`; `Option.boost` > 1 — ток не обязателен, темп — `Option.Rate` |
+| Какую руду какой бур берёт | `MaterialDB.Grade` (последний параметр `Mine`) против `Option.grade` |
 | Значок материала | `ToolIcons.Item(mat)`: форма по группе, цвет из таблицы |
 | Карточка «Инфо» для нового здания | ветка в `InfoOverlay.Describe` |
 | Монеты | `Market` (`Coins`, `Spend`), счётчик рисует `BuildUI`, приход — `MS.StepShots` |
@@ -108,7 +136,28 @@
 | Форма тела механизма, зеркало (R) | `MS.Body`, `LayoutPorts` |
 | Механизм сгорел или разрушен: пропадает вывеска, высыпается содержимое | `MS.CheckBodies` (порог `Broken`) → `Destroy` → `Empty`; у бура — `DrillSystem.CheckBodies` |
 | Бур | `DrillSystem.cs`: рейс — `Step`, в чашу — `Dump`, размеры — `BowlW`/`BowlH`, выходы — `PortCube`/`Foot`, панель — `App.DrawDrillPanel` |
-| Турбина, колесо | `WheelSystem.cs`; удары частиц — `CollideWheel`, тепло — `WheelHeatK` (`sim`) |
+| Турбина, колесо | `WheelSystem.cs`; удары частиц — `CollideWheel`, тепло — `WheelHeatK` (`sim`); насколько сильно толкает вода — `LiquidPush`, пар навстречу — `GasSweep` |
+
+## Электричество
+| Что | Где |
+|---|---|
+| Мощность динамо, сталь против железа, тормоз под нагрузкой | `PowerSystem`: `Gain`, `SteelGain`, `Brake`, `Rated` |
+| Ёмкость аккумулятора, длина и цена провода | `CellRoom`, `WireReach`, `CubesPerIngot` |
+| Новый потребитель | `watts` в `Option` (`Wired(…)` в `BuildCatalog`), `IPowered.Wants` и `Power`: скорость работы умножить на `Power` |
+| Где зажим у постройки | `PowerSystem.DrillClamp` / `MachineClamp` / `WheelClamp` / `PoleClamp` |
+| Цена из двух материалов | `Price2` (`BC`), в площадке — `also`/`alsoNeed`; менять только главный — `Site.half` |
+| Вид «Ток», подписи | `PowerSystem.DrawNets`; провода поверх всего — `FluidRenderer.BackOver` |
+
+## Вода, нефть, трубы
+| Что | Где |
+|---|---|
+| Где лежат родники и нефть, сколько в них | `world.json` → `deposits`; генерация — `WorldGen.DepositList`, остаток — `Deposits` |
+| Скважина: скорость бурения и подачи, цена штанги, доля воды в нефти | `Wells.cs`: `UpdateWell`, `WellRate`, `RodCubes`, `WaterFirst`/`WaterLast` |
+| Труба: скорость, цена, напор, насос | `PipeSystem`: `Rate`, `CubesPerIngot`, `PumpLift`, `PumpWatts`; кто куда течёт — `Pressure`, `Reach` |
+| Новый вход или выход трубы у механизма | `FluidPort` в `LayoutFluids` (`Wells.cs`), бак — `Fluid` |
+| Колонна: температуры, доли, скорость | `Refinery.cs`: `ColumnWarm`/`ColumnBest`/`ColumnHot`, `Shares`, `ColumnRate`, `BoilHeat` |
+| Горелка: мощность, топливо, пламя | `BurnerPower`, `Fuels`; нагрев — `FlameK` (`sim`), жар огня под котлом — `BoilerGlow` |
+| Новое жидкое топливо | строка в `MaterialDB`, `Fuels`, `PipeSystem.Liquids`, `ValveSystem.Liquids` |
 
 ## Логистика
 | Что | Где |
@@ -116,6 +165,8 @@
 | Лента: скорость | `beltSpeed` материала; общий шаг — `FluidSim.ConveyorEvery`. Новая лента = материал в `belts` (`BC`) |
 | Как едет груз, подъём по ступеням | `ConveyorK` (`sim`); вид — `ShadeSolid`, ветка `CELL_CONVEYOR` (`ren`) |
 | Клапан, фильтр | `ValveSystem.cs`, маски `ValveMask`; проход частиц — `Integrate`, кубов — `PowderK`/`ConveyorK` |
+| Дозатор: сколько берёт, порядок и скорость партии | `Doser.cs`: `DoserIntake`, `StepDoser`, `DoserGive` |
+| Сколько угля нужно стали и как быстро | `Dissolve(Mat.MoltenMetal, Mat.CoalLump, …, 4f, 0.5f)`: части железа на уголь, доля в секунду |
 | Разделитель: деление, фильтр, скорость | `Splitter.cs`: `SplitterTake` (куда), `SplitterIntake` (что брать), `StepSplitter` (скорость = `beltSpeed`), панель — `SplitterPanel` |
 | Жёлоб | `Item.trough` (`BC`), флаг `CELL_TROUGH`. В физике это только дно; передняя стенка (`TROUGH_H`) нарисована: `TroughWall`, `ShadeTrough`, прозрачность под курсором — `HoverPos` (`ren`) |
 | Жёлоб, лента и клапан не остужают расплав и не проводят жар | `LINING` (`SimCommon.hlsl`), действует в `HeatInit` для негорючих материалов |
@@ -134,10 +185,11 @@
 ## Мир, физика, картинка
 | Что | Где |
 |---|---|
-| Видимость в грунте: 10 кубов ясно, ещё 10 с затемнением | `FluidSim.SightClear`, `SightEnd`; расчёт — `RevealK` (`sim`); затемнение — `SightAt`, `Hidden`, `HiddenGround` (`ren`). Сбор невидимого запрещён через `ReadSeen` |
+| Видимость: запас хода 40 (день), 15/22 (лампы); воздух 1, вниз 0, порода 2 | `SightK` (`sim`), порог — `FluidSim.SeenLeast`; затемнение — `SightAt`, `Hidden`, `HiddenGround` (`ren`). Сбор невидимого запрещён через `ReadSeen` |
 | Тепло, теплопроводность, остывание | `HeatInit/HeatDiffuse/HeatFinish`, частицы — `HeatApply` (`sim`) |
 | Плавление кубов / застывание частиц | `MeltCells` / `HeatApply` |
 | Сколько жара огня идёт в воздух, сколько вверх | `FlameAir`, `FLAME_REACH` в `BurnK` |
+| Гроза: как часто, сколько молний, жар, притяжение | `world.json` → `rain.storm`; код — `Thunder.cs`: `PlanStrikes`, `Target`, `Hit`; вид — `Draw`, `Look`, туча — `Thunder` в `SkyColor`/`RainOver` (`ren`) |
 | Ветер, конвекция, пар | `Air*K`, частицы — `windDrag` |
 | Свет, небо, вода, лава, пламя | `ren`: `LightStep`, `SkyColor`, `FinalPass`, `Flames` |
 | Режимы T (тепло) и Y (воздух) | `ViewMode` в `FinalPass` |
@@ -145,4 +197,4 @@
 | Частота кадров | `App.PaceFrames` |
 
 ## Чего пока нет (не искать)
-Электрика, трубы — пустые разделы меню. Поворот и сохранение чертежей на диск, склад из камня, сохранение игры, подогреваемые желоба — не сделаны.
+Поворот чертежей, подогреваемые желоба — не сделаны.

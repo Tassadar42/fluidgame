@@ -5,11 +5,15 @@ using UnityEngine;
 /// plus small debris particles flying off hit blocks.
 public static class Gfx
 {
+    /// Turns what is drawn next about a point. GUIUtility.RotateAroundPivot takes the point in pixels: wrong on scaled panels.
+    public static void Rotate(float degrees, Vector2 pivot) =>
+        GUI.matrix = GUI.matrix * Matrix4x4.TRS(pivot, Quaternion.Euler(0, 0, degrees), Vector3.one) * Matrix4x4.Translate(-pivot);
+
     public static void FlowArrow(Vector2 center,Vector2 direction,float length,Color tint,bool filtered=false)
     {
         var matrix = GUI.matrix;
         var color = GUI.color;
-        GUIUtility.RotateAroundPivot(Mathf.Atan2(direction.y,direction.x)*Mathf.Rad2Deg,center);
+        Gfx.Rotate(Mathf.Atan2(direction.y,direction.x)*Mathf.Rad2Deg,center);
         GUI.color = color*tint;
         GUI.DrawTexture(new Rect(center.x-length*.5f,center.y-length*.5f,length,length),
             filtered ? ToolIcons.FilterArrow : ToolIcons.FlowArrow);
@@ -57,7 +61,7 @@ public static class Gfx
         float len = d.magnitude;
         if (len < 0.01f) return;
         var m = GUI.matrix;
-        GUIUtility.RotateAroundPivot(Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg, a);
+        Gfx.Rotate(Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg, a);
         Fill(new Rect(a.x, a.y - width * 0.5f, len, width), c);
         GUI.matrix = m;
     }
@@ -70,7 +74,7 @@ public static class Gfx
         var pivot = ToGui(world);
         float side = diameter * Ppc;
         var old = GUI.matrix;
-        GUIUtility.RotateAroundPivot(degrees,pivot);
+        Gfx.Rotate(degrees,pivot);
         GUI.DrawTexture(new Rect(pivot.x-side/2,pivot.y-side/2,side,side),sprite);
         GUI.matrix = old;
     }
@@ -373,6 +377,63 @@ public static class WorkshopArt
             p.Panel(1,1,15,7,Iron);
             for (int k=0;k<5;k++) p.Rect(3+2.2f*k,2,4+2.2f*k,6,Rust);
             for (int k=0;k<6;k++) p.Bolt(18+k*4,6);
+        }
+        else if (kind == MachineKind.Column)
+        {
+            // a boiler on feet, a tall shell with four windows, a stub of a pipe at every outlet
+            p.Panel(1,0,w-1,h-1,trim);
+            p.Panel(0,0,w,4,Rust);
+            p.Panel(0,3.4f,w,14.6f,low);
+            p.Panel(0,h-3,w,h,Iron);
+            p.Rect(3.6f,4.6f,12.4f,12.6f,Ink);
+            for (int k=0;k<4;k++)
+            {
+                float y = new[]{4f,12f,20f,28f}[k]*2f;
+                float wy = y-2f+(k==0 ? 8f : 0f);
+                p.Panel(0.6f,wy-0.8f,w-0.6f,wy+0.1f,Iron);
+                p.Rect(3.6f,wy,12.4f,wy+5.4f,Ink);
+                p.Bolt(2.1f,wy+2.6f); p.Bolt(w-2.1f,wy+2.6f);
+                p.Panel(w-2.4f,y-1.3f,w,y+1.3f,Rust);
+                p.Rect(w-0.7f,y-1.8f,w,y+1.8f,Edge);
+            }
+            p.Panel(0,8.7f,2.4f,11.3f,Rust);
+            p.Rect(0,8.2f,0.7f,11.8f,Edge);
+            for (int k=0;k<4;k++) p.Bolt(2+k*4,2);
+            for (float y=16;y<h-4;y+=1.6f) p.Rect(0.2f,y,0.9f,y+0.5f,Edge);     // the ladder
+        }
+        else if (kind == MachineKind.Burner)
+        {
+            p.Panel(0,0,w,2.9f,trim);
+            p.Rect(2.2f,0.6f,5.8f,1.8f,Ink);
+            for (int k=0;k<3;k++) p.Panel(0.7f+k*2.2f,2.7f,2.9f+k*2.2f,h,Iron);
+            p.Panel(0,1f,1.6f,2.9f,Rust);
+            p.Bolt(w-1f,1.2f);
+        }
+        else if (kind == MachineKind.Well)
+        {
+            // a derrick on a pump house: two legs leaning in, crossed braces, a crown block
+            for (int side=0;side<2;side++)
+            {
+                float X(float u) => side==0 ? u : w-u;
+                p.Beam(X(1.6f),7,X(3.6f),h-1.6f,0.75f,Ink);
+                p.Beam(X(1.6f),7,X(3.6f),h-1.6f,0.48f,trim);
+                for (int k=0;k<3;k++)
+                {
+                    float y0=8+k*3.5f, y1=y0+3.5f, a=2f+k*0.55f, b=2f+(k+1)*0.55f;
+                    p.Beam(X(a),y0,X(w-b),y1,0.17f,Edge);
+                    p.Beam(X(a),y0,X(w-a),y0,0.2f,Iron);
+                }
+            }
+            p.Panel(2,h-2.2f,w-2,h,Rust);
+            p.Panel(0,0,w,8,trim);
+            p.Panel(1.4f,2.2f,w-1.4f,6.6f,Iron);
+            p.Rect(4.4f,0,7.6f,8,Ink);
+            p.Rect(4.8f,0,5.2f,8,Iron);
+            for (int k=0;k<3;k++) p.Rect(1.9f,2.8f+k*1.2f,3.9f,3.4f+k*1.2f,Ink);
+            // the outlet on the right: a stub of a pipe with a flange
+            p.Panel(w-3.4f,2.8f,w,5.2f,Rust);
+            p.Rect(w-0.9f,2.3f,w,5.7f,Edge);
+            p.Bolt(1,1); p.Bolt(w-1,1); p.Bolt(1,7); p.Bolt(w-1,7);
         }
         else if (kind == MachineKind.Planter)
         {

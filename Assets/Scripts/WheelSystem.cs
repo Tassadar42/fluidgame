@@ -3,11 +3,11 @@ using System.Runtime.InteropServices;
 using Unity.Collections;
 using UnityEngine;
 
-/// Hinged paddle wheels (1 rotational DOF) - the first kind of dynamic object. Fluid pushes the blades
-/// on the GPU, the accumulated angular impulse is read back and integrated here. Heat: the wheel body is
+/// Hinged paddle wheels (1 rotational DOF) - the first kind of dynamic object. Fluid pushes the blades and WheelK turns
+/// them on the GPU, angle and speed are read back here. Heat: the wheel body is
 /// split into Sectors sectors that turn with it; each has its own temperature (WheelHeatK on the GPU).
 /// If any sector passes the material's melting point the whole wheel breaks and melts.
-public class WheelSystem
+public partial class WheelSystem
 {
     public const int Sectors = 8;    // = WHEEL_SECTORS in SimCommon.hlsl
 
@@ -22,7 +22,10 @@ public class WheelSystem
     public class Wheel
     {
         public Vector2 center;
-        public float angle, omega;
+        public float angle, omega;      // read back, 1-3 frames old
+        public float load;              // braking torque of what it drives
+        public int dynamo;              // material of the rotor on its axle (0: none), see PowerSystem
+        public float drag, watts, could, dynamoLoad;    // what the dynamo adds to the friction, gives, could give, its load 0..1
         public float radius = 40, hub = 5, halfThick = 0.8f;
         public int blades = 6;
         public int mat = Mat.Metal;
@@ -33,8 +36,7 @@ public class WheelSystem
         public float Area => blades * (radius - hub) * 2f * halfThick + Mathf.PI * hub * hub;
     }
 
-    public const int Max = 8;
-    public const float TorqueScale = 100f;
+    public const int Max = 16;
     public readonly List<Wheel> List = new List<Wheel>();
     public float MassScale = 0.1f;
     public float Friction = 0.1f;        // viscous, 1/s
@@ -44,15 +46,21 @@ public class WheelSystem
     /// Bumped whenever the list changes: sector temperatures read back for an older list are dropped.
     public int Version { get; private set; }
     public bool TempsDirty { get; private set; }
+    public bool StateDirty { get; private set; } = true;
 
     public int Count => List.Count;
 
     public void Add(Vector2 center, float radius, int blades, int mat = Mat.Metal)
     {
         if (List.Count >= Max) return;
-        List.Add(new Wheel { center = center, radius = radius, blades = blades, mat = mat, hub = Mathf.Max(3f, radius * 0.12f) });
+        List.Add(new Wheel { center = center, radius = radius, blades = blades, mat = mat, hub = HubOf(radius) });
         Changed();
     }
+
+    public static float HubOf(float radius) => Mathf.Max(3f, radius * 0.12f);
+
+    /// As WheelK reckons it.
+    public float Inertia(Wheel w) => Mathf.Max(1f, MassScale * w.blades * 2f * w.halfThick * (w.radius * w.radius * w.radius - w.hub * w.hub * w.hub) / 3f * 0.25f);
 
     public List<Wheel> RemoveNear(Vector2 p, float r)
     {
@@ -63,38 +71,9 @@ public class WheelSystem
 
     public void Remove(Wheel w) { if (List.Remove(w)) Changed(); }
 
-    void Changed() { Version++; TempsDirty = true; }
+    void Changed() { Version++; TempsDirty = StateDirty = true; }
 
-    public float Inertia(Wheel w)
-    {
-        float r3 = w.radius * w.radius * w.radius - w.hub * w.hub * w.hub;
-        return Mathf.Max(1f, MassScale * w.blades * (2f * w.halfThick) * r3 / 3f * 0.25f);
-    }
-
-    public void Advance(float dt)
-    {
-        foreach (var w in List)
-        {
-            w.omega *= Mathf.Exp(-Friction * dt);
-            float sf = StaticFriction * dt;
-            w.omega = Mathf.Abs(w.omega) <= sf ? 0f : w.omega - Mathf.Sign(w.omega) * sf;
-            w.angle = Mathf.Repeat(w.angle + w.omega * dt, 2f * Mathf.PI);
-        }
-    }
-
-    public void ApplyImpulses(NativeArray<int> data)
-    {
-        for (int i = 0; i < List.Count && i < data.Length; i++)
-        {
-            var w = List[i];
-            // single heavy hits (water drops) must not fling the light wheel: limit the change per frame
-            w.omega += Mathf.Clamp(data[i] / TorqueScale / Inertia(w), -0.15f, 0.15f);
-            // keep blade tip motion below ~0.7 cell per substep so particles cannot tunnel through
-            float maxOmega = 120f / Mathf.Max(10f, w.radius);
-            w.omega = Mathf.Clamp(w.omega, -maxOmega, maxOmega);
-        }
-    }
-
+    /// Writes the wheels as the CPU knows them (after the list changed): from then on WheelK turns them.
     public void Upload(ComputeBuffer buf, MatProps[] mats)
     {
         for (int i = 0; i < List.Count; i++)
@@ -108,6 +87,25 @@ public class WheelSystem
             };
         }
         buf.SetData(gpu);
+        StateDirty = false;
+    }
+
+    /// Angle and speed as they were a few frames ago.
+    public void ReadState(NativeArray<WheelGpu> d, int version)
+    {
+        if (version != Version) return;
+        for (int i = 0; i < List.Count; i++) { List[i].angle = d[i].angle; List[i].omega = d[i].omega; }
+    }
+
+    readonly Vector4[] loads = new Vector4[Max];
+    /// What WheelK needs every step: friction and the brakes.
+    public Vector4[] Loads
+    {
+        get
+        {
+            for (int i = 0; i < Max; i++) loads[i] = i < List.Count ? new Vector4(List[i].load, List[i].drag) : Vector4.zero;
+            return loads;
+        }
     }
 
     /// Writes the CPU copy of all sector temperatures (after the list changed).

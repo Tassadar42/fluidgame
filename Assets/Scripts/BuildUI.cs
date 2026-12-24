@@ -39,6 +39,8 @@ public partial class BuildUI
     public bool WantsGrid => Selected != null && Selected.line && (Selected.kind == BuildCatalog.Kind.Conveyor || Selected.trough);
     public bool TurbineSelected => Selected != null && Selected.kind == BuildCatalog.Kind.Turbine;
     bool TileItem => Selected != null && (Selected.kind == BuildCatalog.Kind.Shape || Selected.kind == BuildCatalog.Kind.Conveyor || Selected.kind == BuildCatalog.Kind.Valve);
+    bool WiringItem => Selected != null && (Selected.kind == BuildCatalog.Kind.Wire || Selected.kind == BuildCatalog.Kind.Pole || Selected.kind == BuildCatalog.Kind.Dynamo);
+    bool LampItem => Selected != null && Selected.kind == BuildCatalog.Kind.Lamp;
     bool MachineItem => Selected != null && IsMachine(Selected);
     static bool IsMachine(BuildCatalog.Item it) => MachineSystem.IsMachine(it.kind);
     static MachineKind KindOf(BuildCatalog.Item it) => MachineSystem.KindOf(it.kind);
@@ -51,27 +53,30 @@ public partial class BuildUI
     public ValveSystem Valves;
     public MachineSystem Machines;
     public ConstructionSystem Sites;
+    public LampSystem Lamps;
+    public PowerSystem Current;
     public System.Action Picked;            // an item was picked: the sandbox drops its other tools
-
-    /// Player tool buttons share the bottom bar: LeftSlots before the categories, RightSlots after them.
-    public int LeftSlots = 3, RightSlots = 2;
-    public Rect LeftToolsRect, RightToolsRect;
-    const float SlotGap = 10f;
 
     string flash;
     float flashUntil;
     Vector2 hoverWorld;
 
     // layout (screen / GUI coordinates, y down), recomputed every OnGUI
-    Rect barRect, itemsRect, paletteRect, statusRect, coinRect, upgradesRect;
+    Rect barRect, itemsRect, paletteRect, statusRect, coinRect, upgradesRect, snapRect;
+    public float RightTop = 46f;            // where the panel of materials begins: under the money and what else is there
     public System.Action OpenUpgrades;
-    float catX0;
-    const float PaletteW = 186f, CatW = 96f, CatH = 40f, ItemW = 76f, ItemH = 84f;
+    public System.Func<string, bool> Marked = _ => false;       // the guide points at a button
+    float itemW = 76f, optionH = 44f, catW = 96f;
+    int stockColumns = 1;
+    const float PaletteW = 186f, CatH = 40f, ItemH = 84f;
 
     public BuildUI(FluidSim sim) { this.sim = sim; view = new CubeView(sim); }
 
     public bool IsOverUI(Vector2 gui) =>
-        barRect.Contains(gui) || paletteRect.Contains(gui) || coinRect.Contains(gui) || upgradesRect.Contains(gui) || (OpenCategory >= 0 && itemsRect.Contains(gui)) || (Active && statusRect.Contains(gui));
+        barRect.Contains(gui) || paletteRect.Contains(gui) || coinRect.Contains(gui) || upgradesRect.Contains(gui) || (OpenCategory >= 0 && itemsRect.Contains(gui)) || (Active && (statusRect.Contains(gui) || snapRect.Contains(gui)));
+
+    /// Esc has something to take back here.
+    public bool CanCancel => stroke || framing || PrintMode || Selected != null || OpenCategory >= 0;
 
     /// The areas of the screen it takes, for popups that must not cover them.
     public void AddRects(System.Collections.Generic.List<Rect> to)
@@ -92,11 +97,12 @@ public partial class BuildUI
         }
         Selected = item;
         stroke = false;
+        wireFrom = null;
         EndPrint();
         if (item == null) return;
         // the material picked for this building last time, else the current one if it can be made of it
         int want = lastMaterial.TryGetValue(item.kind, out int last) ? last : Material;
-        Material = System.Array.Exists(item.options, o => o.mat == want) ? want : item.options[0].mat;
+        Material = System.Array.Exists(item.options, o => o.mat == want && (Free || !Ups.Locked(item, o.mat))) ? want : item.options[0].mat;
         Picked?.Invoke();
     }
 
@@ -104,13 +110,19 @@ public partial class BuildUI
 
     void PickMaterial(int mat)
     {
+        if (Selected != null && !Free && Ups.Locked(Selected, mat))
+        {
+            var u = Ups.For(Selected, mat);
+            Flash($"{u.name}: откройте в улучшениях (U), до него {u.PathCost} мон.");
+            return;
+        }
         Material = mat;
         if (Selected != null) lastMaterial[Selected.kind] = mat;
     }
 
-    public void Deselect() { Selected = null; stroke = false; EndPrint(); }
+    public void Deselect() { Selected = null; stroke = false; wireFrom = null; EndPrint(); }
     /// The mouse goes elsewhere (the upgrades screen): a line being drawn is given up.
-    public void EndStroke() { stroke = framing = false; }
+    public void EndStroke() { stroke = framing = false; wireFrom = null; }
 
     public static Vector2Int CubeAt(Vector2 world) =>
         new Vector2Int(Mathf.FloorToInt(world.x / FluidSim.Cube), Mathf.FloorToInt(world.y / FluidSim.Cube));
@@ -135,6 +147,7 @@ public partial class BuildUI
             if (stroke) stroke = false;        // gives up the line, the item stays
             else if (framing) framing = false;
             else if (PrintMode) EndPrint();
+            else if (wireFrom != null) wireFrom = null;
             else if (Selected != null) Selected = null;
             else OpenCategory = -1;
         }
@@ -186,9 +199,12 @@ public partial class BuildUI
     {
         if (Selected.line) DrawLine(CubeAt(world), down, held);
         else if (Selected.kind == BuildCatalog.Kind.Shape) PaintShape(down, held);
+        else if (PipingItem) PlacePiping(world, down, held);
         else if (!down) return;
         else if (Selected.kind == BuildCatalog.Kind.Valve) PlaceValve(HoverPos, Selected, Rotation, Material);
         else if (Selected.kind == BuildCatalog.Kind.Drill) PlaceDrill(HoverPos, Material);
+        else if (LampItem) PlaceLamp(HoverPos, Material);
+        else if (WiringItem) PlaceWiring(world);
         else if (MachineItem) PlaceMachine(HoverPos, KindOf(Selected), Turn, Material);
         else PlaceTurbine(SnapTurbine(world), TurbineRadius, Material);
     }
@@ -242,6 +258,8 @@ public partial class BuildUI
         get
         {
             Vector2Int raw;
+            if (Selected.kind == BuildCatalog.Kind.Pole) return PolePos(hoverWorld);
+            if (LampItem) return Lamps.At(hoverWorld)?.pos ?? BlockAt(hoverWorld, LampSystem.Side, LampSystem.Side);
             if (Selected.kind == BuildCatalog.Kind.Drill)
             {
                 var d = Drills.At(hoverWorld);
@@ -279,13 +297,18 @@ public partial class BuildUI
     {
         s.item = o.item;
         s.need = cost;
+        if (!s.half) { s.also = o.also; s.alsoNeed = o.alsoCount; }
+        if (paid != null) { PutBack(s); return; }
         Note(doing, s);
         Sites.Start(s, Free);
     }
 
+    /// A site from a saved game: as much of it is paid as was then.
+    void PutBack(Site s) { s.item = paid.item; s.need = paid.need; s.have = paid.have; s.also = paid.also; s.alsoNeed = paid.alsoNeed; s.alsoHave = paid.alsoHave; Sites.List.Add(s); }
+
     bool SiteInTheWay(RectInt r)
     {
-        if (!Sites.Overlaps(r)) return false;
+        if (paid != null || !Sites.Overlaps(r)) return false;
         Flash("Здесь уже идёт стройка: отменить её можно «Разбором» (X)");
         return true;
     }
@@ -296,10 +319,13 @@ public partial class BuildUI
         var rect = DrillSystem.Footprint(pos);
         var old = Drills.List.Find(d => d.pos == pos);
         if (SiteInTheWay(rect)) return false;
-        if (old == null && Drills.Overlaps(rect)) { Flash("Слишком близко к другому буру"); return false; }
-        if (Machines.Overlaps(rect)) { Flash("Мешает другой механизм"); return false; }
+        if (paid == null && old == null && Drills.Overlaps(rect)) { Flash("Слишком близко к другому буру"); return false; }
+        if (paid == null && Machines.Overlaps(rect)) { Flash("Мешает другой механизм"); return false; }
         if (old != null && old.mat == mat) { Flash("Этот бур уже из такого материала"); return false; }
         var site = new Site { name = "Бур", cubes = rect, replaces = old != null, cell = DrillSystem.Body };
+        site.order = OrderKind.Drill;
+        if (o.watts > 0f) site.clamp = PowerSystem.DrillClamp(pos);
+        site.write = w => { w.Write(pos); w.WriteMat(mat); };
         bool undo = undoing, free = Free;
         if (old != null)
         {
@@ -311,22 +337,22 @@ public partial class BuildUI
             site.finish = () =>
             {
                 old.site = null;
-                GiveBack(old.Apex, old.Price.item, old.Price.count, undo, free);
+                GiveBack(old.Apex, old.Price, undo, free);
                 Drills.Rebuild(old, mat);
             };
         }
         else
         {
-            int blocked = Blocked(rect, DrillSystem.Body);
+            int blocked = paid != null ? 0 : Blocked(rect, DrillSystem.Body);
             if (blocked > 0) { Flash($"Бур: нужно свободное место, занято {blocked} куб."); return false; }
-            if (LaneHit(rect, DrillSystem.Body)) { Flash(LaneText); return false; }
+            if (paid == null && LaneHit(rect, DrillSystem.Body)) { Flash(LaneText); return false; }
             site.finish = () => Drills.Add(pos, mat, counts => Machines.Spill(site.Above, counts));
             site.revert = () =>
             {
                 var d = Drills.List.Find(l => l.pos == pos);
                 if (d == null) return;
                 Drills.Remove(d);
-                GiveBack(d.Apex, d.Price.item, d.Price.count, true, free);
+                GiveBack(d.Apex, d.Price, true, free);
             };
         }
         Order(site, o, o.count);
@@ -347,7 +373,7 @@ public partial class BuildUI
     }
 
     /// These are put over belts and walls as well and take the place of the old cubes: what they are for is mostly there already.
-    static bool GoesOver(BuildCatalog.Kind k) => k == BuildCatalog.Kind.Valve || k == BuildCatalog.Kind.Splitter || k == BuildCatalog.Kind.Crossing;
+    static bool GoesOver(BuildCatalog.Kind k) => k == BuildCatalog.Kind.Valve || k == BuildCatalog.Kind.Splitter || k == BuildCatalog.Kind.Crossing || k == BuildCatalog.Kind.Doser;
 
     /// A cube of a wall or a line the player built, no part of a machine, a drill or a valve.
     bool Replaceable(Vector2Int q)
@@ -390,8 +416,8 @@ public partial class BuildUI
 
     /// A machine needs all of its body cubes free (GoesOver: or built of plain cubes) and no other machine in its way; the same
     /// building from another material is replaced, keeping everything it holds. Returns the machine if it stands
-    /// at once; `ready` gets a new one whenever it is put up.
-    public Machine PlaceMachine(Vector2Int origin, MachineKind kind, int turn, int mat, System.Action<Machine> ready = null)
+    /// at once; `ready` gets a new one whenever it is put up, `like` is where it takes its recipe and filters from.
+    public Machine PlaceMachine(Vector2Int origin, MachineKind kind, int turn, int mat, System.Action<Machine> ready = null, Blueprint.MachineAt like = null)
     {
         var rect = new RectInt(origin, MachineSystem.CubesOf(kind));
         var o = MachineSystem.PriceOf(kind, mat);
@@ -399,7 +425,11 @@ public partial class BuildUI
         if (System.Array.Exists(MachineSystem.Parts(kind, origin), SiteInTheWay)) return null;
         var old = Machines.List.Find(m => m.kind == kind && m.origin == origin);
         if (old != null && old.mat == mat && !Turns(old, turn)) { Flash($"{name} из этого материала здесь уже стоит"); return null; }
+        if (old != null && kind == MachineKind.Storage && old.Total > MachineSystem.CapacityOf(mat)) { Flash($"В складе {old.Total}, а такой вместит только {MachineSystem.CapacityOf(mat)}: сначала вывезите лишнее"); return null; }
         var site = new Site { name = name, cubes = rect, replaces = old != null, cell = (x, y) => MachineSystem.Body(kind, (turn & 1) == 1, x, y), spill = MachineSystem.SpillAt(kind, origin) };
+        site.order = OrderKind.Machine;
+        if (PowerSystem.Wired(kind, mat)) site.clamp = PowerSystem.MachineClamp(kind, origin);
+        site.write = w => { w.Write((byte)kind); w.Write(origin); w.Write((byte)turn); w.WriteMat(mat); WriteSetup(w, like); };
         Machine made = null;
         bool undo = undoing, free = Free;
         if (old != null)
@@ -419,7 +449,7 @@ public partial class BuildUI
             site.finish = () =>
             {
                 old.site = null;
-                GiveBack(old.Above, old.Price.item, old.Price.count, undo, free);
+                GiveBack(old.Above, old.Price, undo, free);
                 Machines.Rebuild(old, mat);
                 if (Turns(old, turn)) Machines.Turn(old, turn);
                 made = old;
@@ -427,22 +457,28 @@ public partial class BuildUI
         }
         else
         {
-            if (MachineInTheWay(kind, origin)) { Flash("Мешает другой механизм"); return null; }
+            if (paid == null && MachineInTheWay(kind, origin)) { Flash("Мешает другой механизм"); return null; }
             bool over = GoesOver(MachineSystem.CatalogKind(kind));
-            int blocked = Blocked(rect, site.cell, over);
+            int blocked = paid != null ? 0 : Blocked(rect, site.cell, over);
             if (blocked > 0) { Flash($"{name}: нужно свободное место, занято {blocked} куб."); return null; }
-            if (LaneHit(rect, site.cell)) { Flash(LaneText); return null; }
+            if (paid == null && LaneHit(rect, site.cell)) { Flash(LaneText); return null; }
             if (kind == MachineKind.Launcher)
             {
-                string sky = SkyBlocked(origin);
+                string sky = paid != null ? null : SkyBlocked(origin);
                 if (sky != null) { Flash($"{name}: {sky}, снаряду нужно чистое небо"); return null; }
                 site.lane = MachineSystem.Lane(origin);
             }
-            if (over) site.edits = Under(rect, (x, y) => true);
+            if (over && paid == null) site.edits = Under(rect, (x, y) => true);
             site.finish = () =>
             {
                 if (over) ClearUnder(rect, site.Above, free);
                 made = Machines.Add(kind, origin, turn, mat);
+                if (like != null)
+                {
+                    if (like.recipe != null) Machines.SetRecipe(made, like.recipe);
+                    for (int i = 0; i < made.ports.Count && i < like.masks.Length; i++) made.ports[i].mask = like.masks[i];
+                    if (made.doser != null && like.cells != null) System.Array.Copy(like.cells, made.doser.want, Doser.Cells);
+                }
                 ready?.Invoke(made);
             };
             site.stuck = () => kind == MachineKind.Storage && made != null && Machines.List.Contains(made) && made.Total > 0
@@ -520,17 +556,26 @@ public partial class BuildUI
             if (q.Nothing) return;
             int pay = BuildCatalog.OptionOf(item, mat).item, need = free ? 0 : Machines.BookCubes(pay, q.cubes);
             ulong mask = q.fill | q.swap;
-            var site = new Site { name = item.name, item = pay, need = need, cubes = new RectInt(pos, new Vector2Int(N, N)), replaces = q.swap != 0, cell = (x, y) => ((mask >> (y * N + x)) & 1ul) != 0 };
-            if (!free) site.cancel = () => Machines.UnbookCubes(pay, q.cubes, need);
-            void Build() => sim.BuildShape(pos.x, pos.y, N, mask, mat);
-            if (q.swap == 0) site.finish = () => sim.ClearLoose(pos.x, pos.y, N, N, mask, counts => Machines.Spill(site.Above, counts), Build);
-            else site.finish = () => sim.Deconstruct(pos.x, pos.y, N, counts => Machines.RefundCubes(site.Above, counts), mask, Build);
-            site.edits = new System.Collections.Generic.List<CubeEdit>();
+            var edits = new System.Collections.Generic.List<CubeEdit>();
             for (int i = 0; i < N * N; i++)
-                if (((mask >> i) & 1ul) != 0) site.edits.Add(CubeEdit.Of(pos + new Vector2Int(i % N, i / N), mats[i], flags[i], mat, BuildCatalog.FlagBuilt));
-            Note(deed, site);
-            Sites.Start(site, free);
+                if (((mask >> i) & 1ul) != 0) edits.Add(CubeEdit.Of(pos + new Vector2Int(i % N, i / N), mats[i], flags[i], mat, BuildCatalog.FlagBuilt));
+            OrderWalls(item.name, pos, mask, q.swap != 0, mat, pay, need, q.cubes, edits, deed, free);
         });
+    }
+
+    /// Cubes of a mask within a square of N x N, `swap`: instead of the built ones there. `cubes`: how many are paid for.
+    void OrderWalls(string name, Vector2Int pos, ulong mask, bool swap, int mat, int pay, int need, int cubes, System.Collections.Generic.List<CubeEdit> edits, Deed deed, bool free)
+    {
+        var site = new Site { name = name, item = pay, need = need, cubes = new RectInt(pos, new Vector2Int(N, N)), replaces = swap, cell = (x, y) => ((mask >> (y * N + x)) & 1ul) != 0, edits = edits };
+        site.order = OrderKind.Walls;
+        site.write = w => { w.Write(name); w.Write(pos); w.Write(mask); w.Write(swap); w.WriteMat(mat); w.Write(cubes); };
+        if (!free) site.cancel = () => Machines.UnbookCubes(pay, cubes, need);
+        void Build() => sim.BuildShape(pos.x, pos.y, N, mask, mat);
+        if (!swap) site.finish = () => sim.ClearLoose(pos.x, pos.y, N, N, mask, counts => Machines.Spill(site.Above, counts), Build);
+        else site.finish = () => sim.Deconstruct(pos.x, pos.y, N, counts => Machines.RefundCubes(site.Above, counts), mask, Build);
+        if (paid != null) { PutBack(site); return; }
+        Note(deed, site);
+        Sites.Start(site, free);
     }
 
     static readonly int ValvePrice = BuildCatalog.CubePrice(2 * N);
@@ -574,7 +619,7 @@ public partial class BuildUI
 
     /// A valve needs all of its 8 cubes free or built of plain ones, which it replaces (a half-built valve would leak
     /// around itself). Returns the valve if it stands at once. `belt`: see ValveSystem.Valve (0: found out here).
-    public ValveSystem.Valve PlaceValve(Vector2Int pos, BuildCatalog.Item item, int rotation, int mat, System.Action<ValveSystem.Valve> ready = null, int belt = 0)
+    public ValveSystem.Valve PlaceValve(Vector2Int pos, BuildCatalog.Item item, int rotation, int mat, System.Action<ValveSystem.Valve> ready = null, int belt = 0, ulong passes = 0ul)
     {
         var rect = new RectInt(pos, new Vector2Int(N, N));
         if (SiteInTheWay(rect)) return null;
@@ -582,6 +627,8 @@ public partial class BuildUI
         int cx = pos.x, cy = pos.y;
         ulong mask = BuildCatalog.Mask(BuildCatalog.CellsFor(item, rotation));
         var site = new Site { name = item.name, cubes = rect, cell = (x, y) => ((mask >> (y * N + x)) & 1ul) != 0 };
+        site.order = OrderKind.Valve;
+        site.write = w => { w.Write(pos); w.Write(item.filter); w.Write((byte)rotation); w.WriteMat(mat); w.Write((sbyte)belt); w.WriteMask(passes, ValveSystem.All); };
         ValveSystem.Valve made = null;
         var old = ReplaceableValve(pos, item, rotation, mat);
         bool undo = undoing, free = Free;
@@ -606,15 +653,16 @@ public partial class BuildUI
         }
         else
         {
-            if (!ValveFits(pos, item, rotation)) { Flash("Клапану мешает порода, механизм или другой клапан: нужно место 4×2 куба, лента и стены заменяются"); return null; }
-            if (LaneHit(rect, site.cell)) { Flash(LaneText); return null; }
+            if (paid == null && !ValveFits(pos, item, rotation)) { Flash("Клапану мешает порода, механизм или другой клапан: нужно место 4×2 куба, лента и стены заменяются"); return null; }
+            if (paid == null && LaneHit(rect, site.cell)) { Flash(LaneText); return null; }
             if (Valves.List.Count >= FluidSim.MaxValves - 1) { Flash($"Не больше {FluidSim.MaxValves - 1} клапанов"); return null; }
-            if (belt == 0) belt = BeltThrough(pos, rotation);
-            site.edits = Under(rect, site.cell);
+            if (belt == 0 && paid == null) belt = BeltThrough(pos, rotation);
+            if (paid == null) site.edits = Under(rect, site.cell);
             site.finish = () =>
             {
                 made = Valves.Add(pos, rotation, mat, item.filter, mask, belt);
-                if (made == null) { Machines.Refund(site.Above, site.item, site.have); return; }
+                if (made == null) { Sites.Return(site); return; }
+                if (passes != 0 && item.filter) Valves.SetMask(made, passes);
                 ready?.Invoke(made);
                 var v = made;
                 sim.Deconstruct(cx, cy, N, counts => { if (!free) Machines.RefundCubes(site.Above, counts); }, mask,
@@ -630,6 +678,78 @@ public partial class BuildUI
         }
         Order(site, o, ValvePrice);
         return made;
+    }
+
+    /// Why a lamp cannot hang here (null: it can). It needs a hole in the ground: cubes in front of it are fine as long as they
+    /// are not walls or a machine.
+    string LampBlocked(Vector2Int pos)
+    {
+        var r = new RectInt(pos, new Vector2Int(LampSystem.Side, LampSystem.Side));
+        if (pos.x < 1 || pos.y < 1 || r.xMax >= FluidSim.CubesW || r.yMax >= FluidSim.CubesH) return "край мира";
+        if (Lamps.Overlaps(r)) return "здесь уже висит лампа";
+        if (Lamps.List.Count >= FluidSim.MaxLamps) return $"не больше {FluidSim.MaxLamps} ламп";
+        if (Sites.Overlaps(r) || Sites.List.Exists(s => s.behind && s.cubes.Overlaps(r))) return "здесь уже идёт стройка";
+        if (Machines.Overlaps(r) || Drills.Overlaps(r)) return "мешает механизм";
+        if (!view.Covers(r.yMin, r.yMax - 1)) return null;
+        foreach (var q in r.allPositionsWithin)
+            if (!Buildable(view.MatAt(q)) && (view.FlagsAt(q) & BuildCatalog.FlagConveyor) == 0) return "мешает порода или стена";
+        return null;
+    }
+
+    public bool PlaceLamp(Vector2Int pos, int mat, System.Action<LampSystem.Lamp> ready = null)
+    {
+        var o = BuildCatalog.OptionOf(BuildCatalog.Kind.Lamp, mat);
+        var old = Lamps.List.Find(l => l.pos == pos);
+        if (old != null && old.mat == mat) { Flash("Такая лампа здесь уже есть"); return false; }
+        string why = paid != null ? null : old == null ? LampBlocked(pos) : Sites.List.Exists(s => s.behind && s != old.site && s.cubes.position == pos) ? "здесь уже идёт стройка" : null;
+        if (why != null) { Flash("Лампу не повесить: " + why); return false; }
+        var site = new Site { name = "Лампа", cubes = new RectInt(pos, new Vector2Int(LampSystem.Side, LampSystem.Side)), cell = (x, y) => true, behind = true, replaces = old != null };
+        site.spill = site.Center;
+        site.order = OrderKind.Lamp;
+        site.write = w => { w.Write(pos); w.WriteMat(mat); };
+        var made = old;
+        bool free = Free;
+        int was = old != null ? old.mat : mat;
+        if (old != null) site.alive = () => Lamps.List.Contains(old);
+        site.finish = () =>
+        {
+            if (old != null) Lamps.Rebuild(old, mat);
+            else if ((made = Lamps.Add(pos, mat)) == null) { Sites.Return(site); return; }
+            ready?.Invoke(made);
+        };
+        site.revert = () =>
+        {
+            if (made == null || !Lamps.List.Contains(made)) return;
+            if (old != null) { PlaceLamp(pos, was); return; }
+            bool whole = made.Lit && made.left > made.Fuel.seconds - LampFresh;
+            Lamps.Remove(made);
+            if (whole) GiveBack(site.Above, MaterialDB.ItemOf[made.mat], 1, true, free);
+        };
+        Order(site, o, o.count);
+        return true;
+    }
+
+    /// Taken down within this many seconds a lamp gives its fuel back.
+    public const float LampFresh = 30f;
+
+    void DrawLampGhost(Color border)
+    {
+        var pos = HoverPos;
+        var old = Lamps.List.Find(l => l.pos == pos);
+        string why = old == null ? LampBlocked(pos) : old.mat == Material ? "такая лампа уже есть" : null;
+        // how far it will shine through the open
+        var c = Gfx.ToGui(((Vector2)pos + Vector2.one) * FluidSim.Cube);
+        float reach = LampSystem.FuelOf(Material).reach * FluidSim.Cube * Gfx.Ppc;
+        const int Dots = 48;
+        for (int i = 0; i < Dots; i++)
+        {
+            float a = i * Mathf.PI * 2f / Dots;
+            Gfx.Fill(new Rect(c.x + Mathf.Cos(a) * reach - 1.5f, c.y + Mathf.Sin(a) * reach - 1.5f, 3f, 3f), new Color(1f, 0.8f, 0.45f, 0.5f));
+        }
+        LampSystem.DrawAt(pos, Material, true, LampSystem.FuelOf(Material).seconds, 0.75f);
+        Frame(Gfx.CubeRect(pos.x, pos.y, LampSystem.Side), why != null ? new Color(1f, 0.3f, 0.25f, 0.8f) : border, 1f);
+        DrawCursorLabel(why != null ? $"<color=#ff7a6a>{why}</color>"
+            : (old != null ? "заменить: " : "") + CostText(Option.count) + $"   светит на {LampSystem.FuelOf(Material).reach:0} куб., горит {LampSystem.Span(LampSystem.FuelOf(Material).seconds)}");
     }
 
     public static Vector2 SnapTurbine(Vector2 world) =>
@@ -650,10 +770,12 @@ public partial class BuildUI
         var o = BuildCatalog.OptionOf(BuildCatalog.Kind.Turbine, mat);
         var old = ReplaceableWheel(center, mat);
         if (old != null) { center = old.center; radius = old.radius; }
-        if (Sites.List.Exists(s => s.IsWheel && Vector2.Distance(s.wheelCenter, center) < 4f)) { Flash("Здесь уже идёт стройка"); return false; }
-        if (old == null && sim.Wheels.Count >= WheelSystem.Max) { Flash($"Не больше {WheelSystem.Max} турбин"); return false; }
-        if (old == null && LaneHit(center, radius)) { Flash(LaneText); return false; }
+        if (paid == null && Sites.List.Exists(s => s.IsWheel && Vector2.Distance(s.wheelCenter, center) < 4f)) { Flash("Здесь уже идёт стройка"); return false; }
+        if (paid == null && old == null && sim.Wheels.Count >= WheelSystem.Max) { Flash($"Не больше {WheelSystem.Max} турбин"); return false; }
+        if (paid == null && old == null && LaneHit(center, radius)) { Flash(LaneText); return false; }
         var site = new Site { name = "Турбина", wheelCenter = center, wheelRadius = radius, replaces = old != null };
+        site.order = OrderKind.Turbine;
+        site.write = w => { w.Write(center); w.Write(radius); w.WriteMat(mat); };
         bool undo = undoing, free = Free;
         if (old != null)
         {
@@ -671,13 +793,14 @@ public partial class BuildUI
             WheelSystem.Wheel made = null;
             site.finish = () =>
             {
-                if (sim.Wheels.Count >= WheelSystem.Max) { Machines.Refund(center, site.item, site.have); return; }
+                if (sim.Wheels.Count >= WheelSystem.Max) { Sites.Return(site); return; }
                 sim.Wheels.Add(center, radius, 6, mat);
                 made = sim.Wheels.List[sim.Wheels.Count - 1];
             };
             site.revert = () =>
             {
                 if (made == null || !sim.Wheels.List.Contains(made)) return;
+                if (made.dynamo != 0) GiveBack(center, BuildCatalog.OptionOf(BuildCatalog.Kind.Dynamo, made.dynamo), true, free);
                 sim.Wheels.Remove(made);
                 GiveBack(center, MaterialDB.ItemOf[made.mat], TurbinePrice(radius), true, free);
             };
@@ -687,7 +810,7 @@ public partial class BuildUI
     }
 
     // ------------------------------------------------------------ drawing (from OnGUI)
-    GUIStyle label, labelSmall, labelCenter, header, popup, catButton, itemButton;
+    GUIStyle label, labelSmall, labelCenter, header, catButton, itemButton;
 
     void Styles()
     {
@@ -696,8 +819,6 @@ public partial class BuildUI
         labelSmall = new GUIStyle(GUI.skin.label) { fontSize = 11, richText = true, wordWrap = true };
         labelCenter = new GUIStyle(labelSmall) { alignment = TextAnchor.UpperCenter };
         header = new GUIStyle(GUI.skin.label) { fontSize = 14, fontStyle = FontStyle.Bold, richText = true };
-        popup = new GUIStyle(GUI.skin.box) { fontSize = 12, richText = true, wordWrap = true, alignment = TextAnchor.UpperLeft, padding = new RectOffset(10, 10, 8, 8) };
-        popup.normal.textColor = new Color(0.92f, 0.92f, 0.9f);
         catButton = new GUIStyle(GUI.skin.button) { fontSize = 13, fontStyle = FontStyle.Bold };
         itemButton = new GUIStyle(GUI.skin.button) { padding = new RectOffset(2, 2, 2, 2) };
     }
@@ -723,20 +844,22 @@ public partial class BuildUI
     void Layout(float leftReserved)
     {
         var cats = BuildCatalog.Categories;
-        float slot = PlayerTools.ButtonW + 4;
-        float leftW = LeftSlots > 0 ? LeftSlots * slot + SlotGap : 0, rightW = RightSlots > 0 ? RightSlots * slot + SlotGap : 0;
-        float barW = cats.Count * (CatW + 4) + 12 + leftW + rightW, avail = Screen.width - leftReserved - 8;
-        float barX = leftReserved + Mathf.Max(0f, (avail - barW) * 0.5f);
-        barRect = new Rect(barX, Screen.height - CatH - 20, barW, CatH + 12);
-        catX0 = barX + 8 + leftW;
-        LeftToolsRect = new Rect(barX + 8, barRect.y + 4, LeftSlots * slot - 4, CatH + 4);
-        RightToolsRect = new Rect(catX0 + cats.Count * (CatW + 4) + SlotGap - 4, barRect.y + 4, RightSlots * slot - 4, CatH + 4);
+        catW = Mathf.Min(96f, (Ui.W - leftReserved - 20f) / cats.Count - 4f);
+        catButton.fontSize = catW < 90f ? 11 : 13;
+        float barW = cats.Count * (catW + 4) + 12;
+        barRect = new Rect(Mathf.Clamp((Ui.W - barW) * 0.5f, leftReserved, Mathf.Max(leftReserved, Ui.W - barW - 8)), Ui.H - CatH - 20, barW, CatH + 12);
         int n = OpenCategory == PrintsCategory ? PrintSlotsShown : OpenCategory >= 0 ? Mathf.Max(1, cats[OpenCategory].Shown.Count) : 1;
-        float itemsW = Mathf.Max(300f, n * (ItemW + 4) + 16);
-        itemsRect = new Rect(Mathf.Clamp(barRect.center.x - itemsW * 0.5f, leftReserved, Screen.width - itemsW - 8), barRect.y - ItemH - 34, itemsW, ItemH + 30);
-        statusRect = new Rect(itemsRect.x, (OpenCategory >= 0 ? itemsRect.y : barRect.y) - 26, Mathf.Max(itemsRect.width, 520f), 22);
-        paletteRect = new Rect(Screen.width - PaletteW - 8, 8, PaletteW, (Active ? 80 : 58) + (Active ? Selected.options.Length * 44 : StockRows() * 20));
-        coinRect = new Rect(paletteRect.x - 108, 8, 100, 30);
+        itemW = Mathf.Min(76f, (Ui.W - leftReserved - 24f) / n - 4f);
+        float itemsW = Mathf.Max(300f, n * (itemW + 4) + 16);
+        itemsRect = new Rect(Mathf.Clamp(barRect.center.x - itemsW * 0.5f, leftReserved, Mathf.Max(leftReserved, Ui.W - itemsW - 8)), barRect.y - ItemH - 34, itemsW, ItemH + 30);
+        statusRect = new Rect(itemsRect.x, (OpenCategory >= 0 ? itemsRect.y : barRect.y) - 28, Mathf.Max(itemsRect.width, 520f), 24);
+        // the materials and the stock get as much height as there is over the open section
+        float room = itemsRect.y - 8f - RightTop;
+        int rows = Active ? Selected.options.Length : StockRows();
+        optionH = Mathf.Clamp((room - 30f) / Mathf.Max(1, rows), 32f, 44f);
+        stockColumns = !Active && 30f + rows * 20f > room ? 2 : 1;
+        paletteRect = new Rect(Ui.W - PaletteW - 8, RightTop, PaletteW, 30f + (Active ? rows * optionH : Mathf.CeilToInt(rows / (float)stockColumns) * 20f + 4f));
+        coinRect = new Rect(Ui.W - 108, 8, 100, 30);
         upgradesRect = new Rect(coinRect.x - 138, 8, 132, 30);
     }
 
@@ -761,6 +884,9 @@ public partial class BuildUI
         var fill = new Color(Mathf.Lerp(mc.r, 1f, 0.35f), Mathf.Lerp(mc.g, 1f, 0.35f), Mathf.Lerp(mc.b, 1f, 0.35f), 0.6f);
         var border = Snap ? new Color(1f, 0.8f, 0.35f, 0.75f) : new Color(1, 1, 1, 0.7f);     // gold: snapping is on
         if (Selected.line) DrawLinePreview(CubeRect, fill, camPos, ppc);
+        else if (LampItem) DrawLampGhost(border);
+        else if (WiringItem) DrawWiringGhost(border);
+        else if (PipingItem) DrawPipingGhost();
         else if (TileItem)
         {
             var pos = stroke ? strokeFrom + strokeLast * N : HoverPos;
@@ -911,7 +1037,7 @@ public partial class BuildUI
         return wrong;
     }
 
-    const string LaneLabel = "<color=#ff7a6a>здесь пролетает снаряд масс-драйвера</color>";
+    const string LaneLabel = "<color=#ff7a6a>здесь пролетает снаряд пушки доставки</color>";
 
     /// Shows in red the lanes that cross a rectangle of cubes.
     void WarnLane(RectInt r) { foreach (var l in Lanes) if (l.Overlaps(r)) DrawLane(l, true); }
@@ -925,6 +1051,12 @@ public partial class BuildUI
         if (cost == 0) return "без доплаты";
         int have = Machines.InStorages(Option.item);
         string price = $"{cost} × {MaterialDB.Names[Option.item]}";
+        if (Option.alsoCount > 0)
+        {
+            price += $" + {Option.alsoCount} × {MaterialDB.Names[Option.also]}";
+            int more = Machines.InStorages(Option.also);
+            if (have < cost || more < Option.alsoCount) return $"{price} <color=#ffd070>на складах {have} и {more}, остальное принести</color>";
+        }
         return have >= cost ? $"{price} <color=#8fe08f>со склада</color>"
             : have > 0 ? $"{price} <color=#ffd070>на складе {have}, остальное принести</color>"
             : $"{price} <color=#ffd070>принести захватом</color>";
@@ -933,16 +1065,16 @@ public partial class BuildUI
     /// Share of the default speed a building of this material works at ("" if the building has no speed).
     string SpeedText(BuildCatalog.Item it, BuildCatalog.Option o)
     {
-        bool belt = it.kind == BuildCatalog.Kind.Conveyor || it.kind == BuildCatalog.Kind.Splitter || it.kind == BuildCatalog.Kind.Crossing;
+        bool belt = it.kind == BuildCatalog.Kind.Conveyor || it.kind == BuildCatalog.Kind.Splitter || it.kind == BuildCatalog.Kind.Crossing || it.kind == BuildCatalog.Kind.Doser;
         float k = belt ? sim.MatTable[o.mat].beltSpeed : o.speed;
-        bool has = belt || it.kind == BuildCatalog.Kind.Drill || (IsMachine(it) && it.kind != BuildCatalog.Kind.Storage && it.kind != BuildCatalog.Kind.Launcher);
-        return has ? $"{k * 100f:0}%" : "";
+        bool has = belt || it.kind == BuildCatalog.Kind.Drill || (IsMachine(it) && it.kind != BuildCatalog.Kind.Storage && it.kind != BuildCatalog.Kind.Launcher && it.kind != BuildCatalog.Kind.Accumulator && it.kind != BuildCatalog.Kind.Well && it.kind != BuildCatalog.Kind.Column && it.kind != BuildCatalog.Kind.Burner) || it.kind == BuildCatalog.Kind.Dynamo;
+        return !has ? "" : o.boost > 1f ? $"{k * 100f:0}→{k * o.boost * 100f:0}%" : $"{k * 100f:0}%";
     }
 
     string PriceText(BuildCatalog.Item it, BuildCatalog.Option o)
     {
         string speed = SpeedText(it, o);
-        return $"{Mathf.Max(o.count, 1)} × {MaterialDB.Names[o.item]}{(o.count == 0 ? $" за {BuildCatalog.CubesPerItem} куба" : "")} <color=#aaa>({MaterialDB.Names[o.mat]}{(speed != "" ? $", скорость {speed}" : "")})</color>";
+        return $"{Mathf.Max(o.count, 1)} × {MaterialDB.Names[o.item]}{(o.count == 0 ? $" за {BuildCatalog.CubesPerItem} куба" : "")}{(o.alsoCount > 0 ? $" + {o.alsoCount} × {MaterialDB.Names[o.also]}" : "")} <color=#aaa>({MaterialDB.Names[o.mat]}{(it.kind == BuildCatalog.Kind.Storage ? $", вмещает {MachineSystem.CapacityOf(o.mat)}" : "")}{(speed != "" ? $", {(it.kind == BuildCatalog.Kind.Dynamo ? "ток" : "скорость")} {speed}" : "")}{(o.watts > 0f ? $", {(o.boost > 1f ? "с током " : "")}{o.watts:0} Вт" : "")})</color>";
     }
 
     int StockRows()
@@ -952,20 +1084,21 @@ public partial class BuildUI
         return Mathf.Max(n, 2);
     }
 
-    void DrawStock()
+    void DrawStock(ref string hoverText, ref Rect anchor)
     {
-        float y = paletteRect.y + 52;
-        bool any = false;
+        int i = 0;
         foreach (int m in MachineSystem.StorageItems)
         {
             int have = Machines.InStorages(m);
             if (have == 0) continue;
-            any = true;
-            GUI.DrawTexture(new Rect(paletteRect.x + 8, y + 1, 18, 18), ToolIcons.Item(m));
-            GUI.Label(new Rect(paletteRect.x + 28, y, PaletteW - 34, 20), $"{MaterialDB.Names[m]} <b>{have}</b>", labelSmall);
-            y += 20;
+            float w = (PaletteW - 12f) / stockColumns;
+            var r = new Rect(paletteRect.x + 8 + i % stockColumns * w, paletteRect.y + 28 + i / stockColumns * 20, w, 20);
+            GUI.DrawTexture(new Rect(r.x, r.y + 1, 18, 18), ToolIcons.Item(m));
+            GUI.Label(new Rect(r.x + 20, r.y, w - 20, 20), stockColumns == 1 ? $"{MaterialDB.Names[m]} <b>{have}</b>" : $"<b>{have}</b>", labelSmall);
+            if (stockColumns > 1 && r.Contains(Event.current.mousePosition)) { hoverText = $"<b>{MaterialDB.Names[m]}</b>: {have}"; anchor = r; }
+            i++;
         }
-        if (!any) GUI.Label(new Rect(paletteRect.x + 8, y, PaletteW - 16, 38), "<color=#aaa>Пусто. Стройке материалы приносят захватом (G).</color>", labelSmall);
+        if (i == 0) GUI.Label(new Rect(paletteRect.x + 8, paletteRect.y + 28, PaletteW - 16, 38), "<color=#aaa>Пусто. Стройке материалы приносят захватом (G).</color>", labelSmall);
     }
 
     static readonly Color DirectionColor = new Color(.90f,.71f,.42f,.91f);
@@ -1049,7 +1182,7 @@ public partial class BuildUI
             if (s.act == Act.None) continue;
             if (s.act == Act.Blocked && OnShotLane(s.q)) { lane = true; WarnLane(new RectInt(s.q, Vector2Int.one)); }
             if (s.act == Act.Blocked) { blocked++; Fill(c, new Color(1f, 0.3f, 0.25f, 0.45f)); continue; }
-            if (s.act != Act.Fill && MaterialDB.ItemOf[view.MatAt(s.q)] == Option.item) setOff++;
+            if (s.act != Act.Fill && BuildCatalog.PaidWith((int)view.MatAt(s.q), view.FlagsAt(s.q)) == Option.item) setOff++;
             if (s.act == Act.Open) { open++; Frame(c, new Color(1f, 0.55f, 0.2f, 0.9f), Mathf.Max(1f, ppc * 0.3f)); continue; }
             cubes++;
             Fill(c, s.act == Act.Swap ? SwapCol(fill) : fill);
@@ -1089,22 +1222,21 @@ public partial class BuildUI
         Layout(leftReserved);
         var cats = BuildCatalog.Categories;
         var mouse = Event.current.mousePosition;
-        string hoverText = null;
+        string hoverText = null, hoverFilm = null;
         Rect hoverAnchor = default;
 
-        // ---- category bar (player tools sit at its ends)
-        GUI.Box(barRect, GUIContent.none);
-        if (LeftSlots > 0) Fill(new Rect(catX0 - SlotGap * 0.5f - 3, barRect.y + 8, 1, CatH - 4), new Color(1, 1, 1, 0.25f));
-        if (RightSlots > 0) Fill(new Rect(RightToolsRect.x - SlotGap * 0.5f - 1, barRect.y + 8, 1, CatH - 4), new Color(1, 1, 1, 0.25f));
+        // ---- category bar
+        Hud.Back(barRect);
         for (int i = 0; i < cats.Count; i++)
         {
-            var r = new Rect(catX0 + i * (CatW + 4), barRect.y + 6, CatW, CatH);
+            var r = new Rect(barRect.x + 8 + i * (catW + 4), barRect.y + 6, catW, CatH);
             var prev = GUI.backgroundColor;
             bool open = OpenCategory == i, empty = cats[i].items.Count == 0 && i != PrintsCategory;
             GUI.backgroundColor = open ? new Color(1f, 0.8f, 0.35f) : empty ? new Color(0.6f, 0.6f, 0.6f) : Color.white;
             if (GUI.Button(r, empty ? $"<color=#999>{cats[i].name}</color>" : cats[i].name, catButton)) OpenCategory = open ? -1 : i;
             GUI.backgroundColor = prev;
             if (open) Frame(r, Gold, 2f);
+            if (Marked("cat:" + cats[i].name)) Guide.Mark(r);
             if (r.Contains(mouse)) { hoverText = $"<b>{cats[i].name}</b>\n{cats[i].hint}{(empty ? "\n<color=#aaa>Пока пусто</color>" : "")}"; hoverAnchor = r; }
         }
 
@@ -1112,7 +1244,7 @@ public partial class BuildUI
         if (OpenCategory >= 0)
         {
             var cat = cats[OpenCategory];
-            GUI.Box(itemsRect, GUIContent.none);
+            Hud.Back(itemsRect);
             GUI.Label(new Rect(itemsRect.x + 8, itemsRect.y + 4, itemsRect.width - 16, 20), $"<b>{cat.name}</b>  <color=#aaa>{cat.hint}</color>", label);
             if (OpenCategory == PrintsCategory) DrawPrints(mouse, ref hoverText, ref hoverAnchor);
             else if (cat.items.Count == 0)
@@ -1120,13 +1252,14 @@ public partial class BuildUI
             for (int i = 0; i < cat.Shown.Count; i++)
             {
                 var it = cat.Shown[i];
-                var r = new Rect(itemsRect.x + 8 + i * (ItemW + 4), itemsRect.y + 26, ItemW, ItemH);
+                var r = new Rect(itemsRect.x + 8 + i * (itemW + 4), itemsRect.y + 26, itemW, ItemH);
                 var prev = GUI.backgroundColor;
                 bool sel = Selected == it, locked = !Free && Ups.Locked(it);
                 GUI.backgroundColor = sel ? new Color(1f, 0.8f, 0.35f) : locked ? new Color(0.5f, 0.5f, 0.52f) : Color.white;
                 if (GUI.Button(r, GUIContent.none, itemButton)) { if (sel) Deselect(); else Select(it); }
                 GUI.backgroundColor = prev;
                 if (sel) Frame(r, Gold, 2f);
+                if (!it.diagonal && Marked("item:" + it.kind)) Guide.Mark(r);
                 var icon = it.kind == BuildCatalog.Kind.Shape && sel ? null : it.icon;
                 var ir = new Rect(r.center.x - 20, r.y + 6, 40, 40);
                 if (locked) GUI.color = new Color(0.5f, 0.52f, 0.56f, 0.9f);
@@ -1136,7 +1269,9 @@ public partial class BuildUI
                 if (locked) GUI.DrawTexture(new Rect(ir.xMax - 14, ir.yMax - 18, 22, 22), ToolIcons.Lock);
                 DrawSlotKey(r, i);
                 GUI.Label(new Rect(r.x + 2, r.y + 48, r.width - 4, 34), locked ? $"<color=#999>{it.name}</color>" : it.name, labelCenter);
-                if (r.Contains(mouse))
+                string film = Films.Of(it);
+                if (Films.Has(film) && Films.Badge(film, r, mouse)) { hoverFilm = film; hoverAnchor = r; }
+                else if (r.Contains(mouse))
                 {
                     string cost;
                     if (it.options[0].count > 0 || it.kind == BuildCatalog.Kind.Conveyor) cost = string.Join("\n", System.Array.ConvertAll(it.options, o => PriceText(it, o)));
@@ -1146,7 +1281,9 @@ public partial class BuildUI
                         cost = (it.line ? "1 шт. за каждые 4 куба" : $"{n} шт.") + " (брёвна, щебень или слитки — по материалу)";
                     }
                     string keys = it.kind != BuildCatalog.Kind.Conveyor && it.line ? "Зажать ЛКМ и вести — линия" + (it.diagonal ? ", R — наклон" : "") : it.kind == BuildCatalog.Kind.Shape || it.kind == BuildCatalog.Kind.Valve ? "R / Shift+R — поворот" : it.kind == BuildCatalog.Kind.Conveyor ? "Зажать ЛКМ и вести — линия, R — направление"
-                        : it.kind == BuildCatalog.Kind.Turbine ? "[ ] — размер" : IsMachine(it) && it.kind != BuildCatalog.Kind.Launcher ? (it.kind == BuildCatalog.Kind.Crossing ? "R — куда едут потоки" : "R — зеркально") + ", Shift+1–9 — материал" : "ЛКМ — поставить";
+                        : it.kind == BuildCatalog.Kind.Wire ? "ЛКМ по двум зажимам, Esc — отпустить провод" : it.kind == BuildCatalog.Kind.Dynamo ? "ЛКМ по оси турбины, Shift+1–2 — ротор" : it.kind == BuildCatalog.Kind.Accumulator ? "ЛКМ — поставить"
+                        : it.kind == BuildCatalog.Kind.Pipe ? "Зажать ЛКМ и вести — труба, Shift+1–2 — материал" : it.kind == BuildCatalog.Kind.Pump ? "ЛКМ по трубе"
+                        : it.kind == BuildCatalog.Kind.Lamp ? "ЛКМ — повесить, Shift+1–2 — топливо" : it.kind == BuildCatalog.Kind.Turbine ? "[ ] — размер" : IsMachine(it) && it.kind != BuildCatalog.Kind.Launcher ? (it.kind == BuildCatalog.Kind.Crossing ? "R — куда едут потоки" : "R — зеркально") + ", Shift+1–9 — материал" : "ЛКМ — поставить";
                     if (locked) keys = $"</color><color=#ffb060>Закрыто: откройте в улучшениях (U), весь путь — {Ups.For(it).PathCost} мон.";
                     hoverText = $"<b>{it.name}</b>\n{it.hint}\n<b>Цена:</b> {cost}\n<color=#aaa>{keys}</color>";
                     hoverAnchor = r;
@@ -1168,13 +1305,23 @@ public partial class BuildUI
                 ? $"<b>{Selected.name}</b> · {MaterialDB.Names[Material]} · пропускает {ValveSystem.DirName(Rotation)}   <color=#aaa>R / Shift+R — повернуть, ЛКМ — поставить, Esc — отмена</color>"
                 : MachineItem
                 ? $"<b>{Selected.name}</b> · {MaterialDB.Names[Material]} {(Selected.kind == BuildCatalog.Kind.Launcher ? "" : " · " + TurnText(Selected))}   <color=#aaa>{(Selected.kind == BuildCatalog.Kind.Launcher ? "" : Selected.kind == BuildCatalog.Kind.Crossing ? "R — куда едут потоки, " : "R — зеркально, ")}ЛКМ — поставить (курсор — середина{(Selected.kind == BuildCatalog.Kind.Crossing ? "" : " низа")}), Esc — отмена</color>"
+                : WiringItem ? WiringStatus()
+                : PipingItem ? PipingStatus()
+                : LampItem
+                ? $"<b>Лампа</b> {LampSystem.FuelOf(Material).on}   <color=#aaa>ЛКМ — повесить, круг — докуда достаёт свет, Esc — отмена</color>"
                 : Selected.kind == BuildCatalog.Kind.Drill
                 ? $"<b>{Selected.name}</b> · {MaterialDB.Names[Material]}   <color=#aaa>ЛКМ — поставить над местом бурения, Esc — отмена</color>"
                 : $"<b>{Selected.name}</b> · {MaterialDB.Names[Material]} · радиус {TurbineRadius:0}   <color=#aaa>[ ] — размер, ЛКМ — поставить, Esc — отмена</color>";
             float w = label.CalcSize(new GUIContent(s)).x + 20;
             statusRect.width = w;
+            const float snapW = 116f;
+            statusRect.x = Mathf.Clamp(statusRect.x, leftReserved, Mathf.Max(leftReserved, Ui.W - w - snapW - 12f));
             Fill(statusRect, new Color(0, 0, 0, 0.6f));
             GUI.Label(new Rect(statusRect.x + 8, statusRect.y + 2, w, 20), s, label);
+            snapRect = new Rect(statusRect.xMax + 4, statusRect.y, snapW, statusRect.height);
+            Fill(snapRect, new Color(0, 0, 0, 0.6f));
+            Snap = GUI.Toggle(new Rect(snapRect.x + 6, snapRect.y + 2, snapW - 8, 20), Snap, " Прилипание");
+            if (snapRect.Contains(mouse)) { hoverText = SnapHint; hoverAnchor = snapRect; }
         }
         else if (PrintMode)
         {
@@ -1192,38 +1339,43 @@ public partial class BuildUI
         }
 
         // ---- right panel: materials of the selected building, else what the storages hold
-        GUI.Box(paletteRect, GUIContent.none);
+        Hud.Back(paletteRect);
         GUI.Label(new Rect(paletteRect.x + 8, paletteRect.y + 4, PaletteW - 16, 20), Active ? "Материал" : "На складах", header);
-        Free = GUI.Toggle(new Rect(paletteRect.x + 8, paletteRect.y + 28, PaletteW - 16, 20), Free, " Бесплатная стройка");
-        if (!Free && Active && Ups.Locked(Selected)) Deselect();      // the box was just unticked
-        if (Active)
-        {
-            var sr = new Rect(paletteRect.x + 8, paletteRect.y + 50, PaletteW - 16, 20);
-            Snap = GUI.Toggle(sr, Snap, " Прилипание (C)");
-            if (sr.Contains(mouse)) { hoverText = SnapHint; hoverAnchor = sr; }
-        }
-        if (!Active) DrawStock();
+        if (!Active) DrawStock(ref hoverText, ref hoverAnchor);
         else for (int i = 0; i < Selected.options.Length; i++)
         {
             var o = Selected.options[i];
             int m = o.mat;
-            var r = new Rect(paletteRect.x + 6, paletteRect.y + 74 + i * 44, PaletteW - 12, 40);
+            var r = new Rect(paletteRect.x + 6, paletteRect.y + 28 + i * optionH, PaletteW - 12, optionH - 4);
             var prev = GUI.backgroundColor;
             GUI.backgroundColor = Material == m ? new Color(1f, 0.8f, 0.35f) : Color.white;
             if (GUI.Button(r, GUIContent.none)) PickMaterial(m);
             GUI.backgroundColor = prev;
             if (Material == m) Frame(r, Gold, 2f);
             Color c = sim.MatTable[m].color;
-            var sw = new Rect(r.x + 6, r.y + 7, 26, 26);
+            var sw = new Rect(r.x + 6, r.center.y - 13, 26, 26);
             Fill(sw, new Color(c.r, c.g, c.b, 1f));
             Frame(sw, new Color(0, 0, 0, 0.5f));
+            bool shut = !Free && Ups.Locked(Selected, m);
+            if (shut) GUI.DrawTexture(new Rect(sw.x + 5, sw.y + 5, 26, 26), ToolIcons.Lock);
             string speed = SpeedText(Selected, o);
-            GUI.Label(new Rect(r.x + 40, r.y + 3, r.width - 44, 20), $"{MaterialDB.Names[m]}{(speed != "" ? $" <color=#ffd070>{speed}</color>" : "")}", label);
-            GUI.Label(new Rect(r.xMax - 46, r.y + 21, 44, 18), $"<color=#888>Shift+{i + 1}</color>", labelSmall);
+            GUI.Label(new Rect(r.x + 40, r.center.y - 18, r.width - 44, 20), $"{MaterialDB.Names[m]}{(Selected.kind == BuildCatalog.Kind.Storage ? $" <color=#ffd070>{MachineSystem.CapacityOf(m)} шт.</color>" : "")}{(speed != "" ? $" <color=#ffd070>{speed}</color>" : "")}{(o.watts > 0f && o.boost <= 1f ? $" <color=#8fd0ff>{o.watts:0} Вт</color>" : "")}", label);
+            GUI.Label(new Rect(r.xMax - 46, r.center.y, 44, 18), $"<color=#888>Shift+{i + 1}</color>", labelSmall);
             int have = Machines.InStorages(o.item), need = Mathf.Max(1, o.count);
-            string col = have >= need ? "#8fe08f" : have > 0 ? "#ffd070" : "#ff8a7a";
-            GUI.Label(new Rect(r.x + 40, r.y + 20, r.width - 42, 20), $"<color={col}>на складе <b>{have}</b></color>{(o.count > 0 ? $" <color=#bbb>/ {o.count}</color>" : "")}", labelSmall);
-            if (r.Contains(mouse) || ForceHoverMaterial == m) { hoverText = MaterialInfo(m, o); hoverAnchor = r; }
+            string Col(int h, int n) => h >= n ? "#8fe08f" : h > 0 ? "#ffd070" : "#ff8a7a";
+            string stock = $"<color={Col(have, need)}>{(have > 999 ? "склад" : "на складе")} <b>{have}</b></color>{(o.count > 0 ? $" <color=#bbb>/ {o.count}</color>" : "")}";
+            if (o.alsoCount > 0)      // both of its things, the icon tells which
+            {
+                int more = Machines.InStorages(o.also);
+                var ir = new Rect(r.x + 40, r.center.y + 1, 15, 15);
+                GUI.DrawTexture(ir, ToolIcons.Item(o.item));
+                GUI.DrawTexture(new Rect(ir.x + 52, ir.y, 15, 15), ToolIcons.Item(o.also));
+                GUI.Label(new Rect(ir.x + 17, r.center.y - 1, 40, 20), $"<color={Col(have, need)}><b>{have}</b></color><color=#bbb>/{o.count}</color>", labelSmall);
+                stock = "";
+                GUI.Label(new Rect(ir.x + 69, r.center.y - 1, 40, 20), $"<color={Col(more, o.alsoCount)}><b>{more}</b></color><color=#bbb>/{o.alsoCount}</color>", labelSmall);
+            }
+            GUI.Label(new Rect(r.x + 40, r.center.y - 1, r.width - 42, 20), stock, labelSmall);
+            if (r.Contains(mouse) || ForceHoverMaterial == m) { hoverText = (shut ? $"<color=#ffb060>Закрыто: «{Ups.For(Selected, m).name}» в улучшениях (U), весь путь — {Ups.For(Selected, m).PathCost} мон.</color>\n" : "") + MaterialInfo(m, o); hoverAnchor = r; }
         }
 
         // ---- money
@@ -1231,15 +1383,17 @@ public partial class BuildUI
         Frame(coinRect, new Color(1f, 0.8f, 0.35f, 0.6f));
         GUI.DrawTexture(new Rect(coinRect.x + 5, coinRect.y + 3, 24, 24), ToolIcons.Coin);
         GUI.Label(new Rect(coinRect.x + 34, coinRect.y + 5, coinRect.width - 36, 20), $"<b>{Machines.Market.Coins}</b>", label);
-        if (coinRect.Contains(mouse)) { hoverText = $"<b>Золотые монеты</b>\nПриходят после выстрела масс-драйвера за отправленные товары, тратятся в улучшениях. Следующий выстрел через {Machines.Market.Timer}."; hoverAnchor = coinRect; }
+        if (coinRect.Contains(mouse)) { hoverText = $"<b>Золотые монеты</b>\nПриходят после выстрела пушки доставки за отправленные товары, тратятся в улучшениях. Следующий выстрел через {Machines.Market.Timer}."; hoverAnchor = coinRect; }
 
         GUI.backgroundColor = Ups.List.Exists(u => u.Unlocked && !u.Maxed && u.Price <= Machines.Market.Coins) ? new Color(1f, 0.85f, 0.45f) : Color.white;
         if (GUI.Button(upgradesRect, "<b>Улучшения</b> <color=#999>U</color>", catButton)) OpenUpgrades?.Invoke();
         GUI.backgroundColor = Color.white;
+        if (Marked("btn:upgrades")) Guide.Mark(upgradesRect);
         if (upgradesRect.Contains(mouse)) { hoverText = "<b>Улучшения</b>  <color=#aaa>U</color>\nСетка улучшений и новых зданий, вехи. Кнопка золотая, когда на что-то хватает монет."; hoverAnchor = upgradesRect; }
 
         // ---- popup (drawn last, on top)
-        if (hoverText != null) DrawPopup(hoverText, hoverAnchor);
+        if (hoverFilm != null) Films.Popup(hoverFilm, hoverAnchor);
+        else if (hoverText != null) Ui.Popup(hoverText, hoverAnchor, 270f);
     }
 
     const string SnapHint = "<b>Прилипание</b>  <color=#aaa>C</color>\nПостройка сама сдвигается на пару кубов туда, где ей место: лента и жёлоб — к порту склада или к концу соседней линии (начнёте вести от конца ленты назад — ляжет так, чтобы подхватить её груз), стена — вплотную к соседней, механизм — на землю и к лентам. Без него всё встаёт ровно под курсор.";
@@ -1260,20 +1414,6 @@ public partial class BuildUI
         return arr[Rotation] ??= Rotation == 0 ? it.icon : BuildCatalog.ShapeIcon(BuildCatalog.CellsFor(it, Rotation));
     }
 
-    void DrawPopup(string text, Rect anchor)
-    {
-        const float w = 270f;
-        float h = popup.CalcHeight(new GUIContent(text), w);
-        Rect r;
-        if (paletteRect.Contains(anchor.center)) r = new Rect(anchor.x - w - 8, anchor.y, w, h);   // to the left of the palette
-        else r = new Rect(Mathf.Clamp(anchor.center.x - w * 0.5f, 4, Screen.width - w - 4), anchor.y - h - 6, w, h);
-        if (anchor.y < 60f && !paletteRect.Contains(anchor.center)) r.y = anchor.yMax + 6;      // under what is at the top
-        r.y = Mathf.Clamp(r.y, 4, Screen.height - h - 4);
-        Fill(r, new Color(0.08f, 0.08f, 0.1f, 0.94f));
-        Frame(r, new Color(1f, 0.8f, 0.35f, 0.6f));
-        GUI.Label(r, text, popup);
-    }
-
     // ------------------------------------------------------------ material details
     static readonly System.Collections.Generic.Dictionary<int, string> Blurb = new System.Collections.Generic.Dictionary<int, string>
     {
@@ -1283,6 +1423,7 @@ public partial class BuildUI
         { Mat.Metal, "Проводит тепло втрое хуже меди, но держит высокую температуру." },
         { Mat.Copper, "Лучший проводник тепла: для теплообменников и котлов." },
         { Mat.Tin, "Легкоплавкий металл: годится как предохранитель, но не для горячих мест." },
+        { Mat.Steel, "Железо с углеродом: прочнее, держит намагниченность." },
         { Mat.Bronze, "Сплав меди и олова: прочный, проводит тепло средне." },
     };
 
@@ -1314,6 +1455,8 @@ public partial class BuildUI
         if (Mathf.Abs(p.spawnTemp - 20f) > 1f) sb.Append($"Температура при появлении: <b>{p.spawnTemp:0}°C</b>\n");
         if (solid && p.yield > 1f) sb.Append($"Добыча: природный куб даёт <b>{p.yield:0}</b>\n");
         sb.Append($"Цена: {(o.count > 0 ? o.count + " ×" : $"1 за {BuildCatalog.CubesPerItem} куба,")} <b>{MaterialDB.Names[o.item]}</b>, на складах: <b>{Machines.InStorages(o.item)}</b>");
+        if (o.boost > 1f) sb.Append($"\n<color=#8fd0ff>Работает и без тока, от тока ({o.watts:0} Вт) в {o.boost:0.#} раза быстрее</color>");
+        if (o.alsoCount > 0) sb.Append($"\nи {o.alsoCount} × <b>{MaterialDB.Names[o.also]}</b>, на складах: <b>{Machines.InStorages(o.also)}</b>");
         return sb.ToString();
     }
 }

@@ -7,7 +7,7 @@ using UnityEngine;
 /// count, and nobody looks again after building.
 public partial class BuildUI
 {
-    public const string LaneText = "Здесь пролетает снаряд масс-драйвера: строить нельзя";
+    public const string LaneText = "Здесь пролетает снаряд пушки доставки: строить нельзя";
 
     readonly List<RectInt> lanes = new List<RectInt>();
     (int, int, int) lanesKey;
@@ -52,7 +52,7 @@ public partial class BuildUI
 
     bool LaneHit(Vector2 center, float radius) => Lanes.Exists(l => Meets(l, center, radius));
 
-    int[] hardTop;                  // highest solid cube of every column, read while a launcher is on the cursor
+    int[] hardTop;                  // highest solid cube of every column (FluidSim.TopOf), read while a launcher is on the cursor
     int hardFrame = -1000, hardAsked = -1000;
 
     public void FollowSky()
@@ -71,7 +71,7 @@ public partial class BuildUI
         if (sim.Wheels.List.Exists(w => Meets(lane, w.center, w.radius))) return "над стволом турбина";
         if (hardTop == null || Time.frameCount - hardFrame > 60) return null;
         for (int x = Mathf.Max(0, lane.xMin); x < Mathf.Min(FluidSim.CubesW, lane.xMax); x++)
-            if (hardTop[x] >= lane.yMin) return $"над стволом преграда на высоте {hardTop[x] - lane.yMin + 1} куб.";
+            if (FluidSim.TopOf(hardTop[x]) >= lane.yMin) return $"над стволом преграда на высоте {FluidSim.TopOf(hardTop[x]) - lane.yMin + 1} куб.";
         return null;
     }
 

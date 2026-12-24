@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.IO;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -106,38 +107,103 @@ public partial class SandboxApp
         yield return CountIn(new RectInt(24, 77, 23, 6), (m, f) => m == Mat.Gravel, x => a = x);
         Note($"slope={a} valves={valves.List.Count}");
 
-        // ---- crossings: four ways through, gravel on the line / and sand on the line \
+        // ---- crossings: four ways through, gravel on the line / and sand on the line \\. Slopes that meet in a cube (cross),
+        // between two cubes (half), level belts (flat)
         ClearMachines(); sim.Clear();
-        See(-16, -12, 3.2f);
-        var cross = new Machine[4];
-        for (int k = 0; k < 4; k++)
+        string[] rows = { "cross", "half", "flat" };
+        const int Row = 62;
+        var cross = new Machine[12];
+        bool Up(int k) => k % 4 == 0 || k % 4 == 2;
+        bool Down(int k) => k % 4 == 0 || k % 4 == 3;
+        for (int k = 0; k < 12; k++)
         {
-            int x = k * 60;
-            Vector2Int bl = L(x, 0), tr = L(x + 24, 24), tl = L(x, 24), br = L(x + 24, 0);
-            bool up = k == 0 || k == 2, down = k == 0 || k == 3;
-            yield return Drag(slope, Mat.Metal, up ? bl : tr, up ? tr : bl);
-            yield return Drag(slope, Mat.Metal, down ? tl : br, down ? br : tl);
-            for (int s = 0; s < 2; s++) { int edge = s == 0 ? x + 1 : x + 23; Tray(edge - (s == 0 ? 15 : 0), -7, 16, edge); Tray(edge - (s == 0 ? 15 : 0), 17, 16, edge); }
-            yield return Click(crossing, k % 2 == 0 ? Mat.Wood : Mat.Stone, L(x + 12, 13), k);
+            int x = k % 4 * 60, y = (k / 4 + 1) % 3 * Row, w = k / 4 == 1 ? 25 : 24;
+            See(k % 4 * 60 - 40, y - 12, 5f);
+            bool up = Up(k), down = Down(k);
+            if (k < 8)
+            {
+                Vector2Int bl = L(x, y), tr = L(x + 24, y + 24), tl = L(x, y + w), br = L(x + w, y);
+                yield return Drag(slope, Mat.Metal, up ? bl : tr, up ? tr : bl);
+                yield return Drag(slope, Mat.Metal, down ? tl : br, down ? br : tl);
+                for (int s = 0; s < 2; s++) { int edge = s == 0 ? x + 1 : x + 23; Tray(edge - (s == 0 ? 15 : 0), y - 7, 16, edge); Tray(edge - (s == 0 ? 15 : 0), y + 17, 16, edge); }
+            }
+            else
+                for (int s = 0; s < 4; s++)       // left low, left high, right low, right high
+                {
+                    bool right = (s == 0 || s == 3) ? up : down;
+                    int x0 = x + (s < 2 ? 0 : 16), h = y + (s & 1) * 4;
+                    yield return Drag(belt, Mat.Metal, L(right ? x0 : x0 + 11, h), L(right ? x0 + 11 : x0, h));
+                }
+            yield return Click(crossing, k % 2 == 0 ? Mat.Wood : Mat.Stone, k < 8 ? L(x + 12, y + 13) : L(x + 13, y + 3), k % 4);
             cross[k] = machines.List.Count > k ? machines.List[k] : null;
         }
+        See(-16, -12, 1.6f);
         yield return Pause(0.5f);
-        for (int k = 0; k < 4; k++)
+        for (int k = 0; k < 12; k++)
         {
-            int x = k * 60;
-            bool up = k == 0 || k == 2, down = k == 0 || k == 3;
-            Fill(x + (up ? 2 : 15), up ? 11 : 24, 8, 1, Mat.Gravel);
-            Fill(x + (down ? 2 : 15), down ? 24 : 11, 8, 1, Mat.Sand);
+            int x = k % 4 * 60, y = (k / 4 + 1) % 3 * Row, w = k / 4 == 1 ? 1 : 0;
+            if (k < 8)
+            {
+                Fill(x + (Up(k) ? 2 : 15), y + (Up(k) ? 11 : 24), 8, 1, Mat.Gravel);
+                Fill(x + (Down(k) ? 2 : 15 + w), y + (Down(k) ? 24 + w : 11), 8, 1, Mat.Sand);
+            }
+            else
+            {
+                Fill(x + (Up(k) ? 2 : 18), y + (Up(k) ? 1 : 5), 8, 1, Mat.Gravel);
+                Fill(x + (Down(k) ? 2 : 18), y + (Down(k) ? 5 : 1), 8, 1, Mat.Sand);
+            }
         }
         yield return Pause(15f);
-        for (int k = 0; k < 4; k++)
+        for (int k = 0; k < 12; k++)
         {
-            int x = k * 60;
-            bool up = k == 0 || k == 2, down = k == 0 || k == 3;
-            yield return CountIn(new RectInt(x + (up ? 24 : -14), up ? 18 : -6, 15, 5), (m, f) => m == Mat.Gravel, y => a = y);
-            yield return CountIn(new RectInt(x + (down ? 24 : -14), down ? -6 : 18, 15, 5), (m, f) => m == Mat.Sand, y => b = y);
-            Note($"cross{k}={a}/{b}{(cross[k] == null ? "/none" : $"@{cross[k].origin.x - LogiAt.x - x},{cross[k].origin.y - LogiAt.y}")}");
+            int x = k % 4 * 60, y = (k / 4 + 1) % 3 * Row;
+            if (k >= 8 && cross[k] != null) { a = cross[k].splitter.sent[0]; b = cross[k].splitter.sent[1]; }     // no trays there
+            else
+            {
+                yield return CountIn(new RectInt(x + (Up(k) ? 24 : -14), y + (Up(k) ? 18 : -6), 15, 5), (m, f) => m == Mat.Gravel, n => a = n);
+                yield return CountIn(new RectInt(x + (Down(k) ? 24 : -14), y + (Down(k) ? -6 : 18), 15, 5), (m, f) => m == Mat.Sand, n => b = n);
+            }
+            string at = cross[k] == null ? "/none" : k % 4 == 0 ? $"@{cross[k].origin.x - LogiAt.x - x},{cross[k].origin.y - LogiAt.y - y}" : "";
+            Note($"{rows[k / 4]}{k % 4}={a}/{b}{at}");
         }
+
+        // ---- outlets without belts. A splitter pours out of both, one with a wall at II sends all to I. Crossings with one
+        // stream in use: belts at both ends; a belt only at the inlet (what falls must not be caught by the other stream).
+        // Storages as they are built: no belt, a belt that runs away, a belt that comes
+        ClearMachines(); sim.Clear();
+        See(-6, -20, 4f);
+        Fill(-10, -16, 220, 1, Mat.Stone);
+        for (int k = 0; k < 2; k++)
+        {
+            yield return Drag(belt, Mat.Metal, L(k * 36, 0), L(k * 36 + 11, 0));
+            yield return Click(splitter, Mat.Stone, L(k * 36 + 13, 1));
+        }
+        Fill(36 + 16, 3, 1, 1, Mat.Stone);
+        yield return Drag(slope, Mat.Metal, L(80, 0), L(104, 24));
+        yield return Click(crossing, Mat.Stone, L(92, 13), 0);
+        yield return Drag(belt, Mat.Metal, L(120, 0), L(131, 0));
+        build.PlaceMachine(LogiAt + L(132, 0), MachineKind.Crossing, 2, Mat.Stone);
+        Tray(104, 17, 16, 104);
+        var pour = machines.List.FindAll(m => m.splitter != null);
+        var full = new Machine[3];
+        for (int k = 0; k < 3; k++)
+        {
+            full[k] = build.PlaceMachine(LogiAt + L(150 + k * 60, 50), MachineKind.Storage, false, Mat.Stone);
+            full[k].stock[Mat.Gravel] = 30; full[k].stock[Mat.Sand] = 30;
+            if (k > 0) LayBelt(LogiAt.x + 150 + k * 60 + 24, LogiAt.y + 62, 12, k == 1 ? 1 : -1);
+        }
+        yield return Pause(0.5f);
+        for (int k = 0; k < 2; k++) Fill(k * 36 + 1, 1, 8, 1, Mat.Gravel);
+        Fill(82, 11, 8, 1, Mat.Gravel);
+        Fill(121, 1, 8, 1, Mat.Sand);
+        yield return Pause(12f);
+        string Sent(int k) => k < pour.Count ? $"{pour[k].splitter.sent[0]}/{pour[k].splitter.sent[1]}" : "none";
+        yield return CountIn(new RectInt(-10, -15, 36, 14), (m, f) => m == Mat.Gravel, x => a = x);
+        Note($"pour={Sent(0)}:{a} walled={Sent(1)}");
+        yield return CountIn(new RectInt(104, 18, 15, 5), (m, f) => m == Mat.Gravel, x => a = x);
+        yield return CountIn(new RectInt(132, -15, 60, 14), (m, f) => m == Mat.Sand, x => b = x);
+        Note($"single={Sent(2)}:{a} fall={Sent(3)}:{b}");
+        Note($"stores={full[0].Total}/{(full[1].Total < 60 ? "out" : "stuck")}/{full[2].Total}");
 
         // ---- undo: paid from a storage
         ClearMachines(); sim.Clear();
@@ -247,6 +313,69 @@ public partial class SandboxApp
         yield return LetGo("tank", L(94, 3), Mat.Water, Mathf.RoundToInt(40 * FluidSim.PartPerCube), new RectInt(92, 2, 5, 3));
         yield return LetGo("open", L(30, 30), Mat.Sand, 40, new RectInt(20, 10, 20, 36));
         yield return Pause(1f);
+
+        // ---- a full hook that nothing takes: a click on free ground lets go of it; without a click it holds on while the
+        // mouse moves, unloads where the mouse stops or over a machine that takes it; out of solid rock too
+        ClearMachines(); sim.Clear();
+        See(-4, -4, 7f);
+        Fill(-40, -2, 160, 2, Mat.Stone);
+        var wrong = new List<Machine>();
+        for (int k = 0; k < 2; k++) wrong.Add(machines.Add(k == 0 ? MachineKind.Nursery : MachineKind.Sawmill, LogiAt + L(k * 30, 0), 0, Mat.Wood));
+        var bin = machines.Add(MachineKind.Storage, LogiAt + L(70, 0), 0, Mat.Wood);
+        Fill(-30, 0, 16, 16, Mat.Stone);
+        yield return Pause(0.5f);
+        tools.Current = PlayerTools.Tool.Grab;
+        int cap = tools.HandCapacity;
+        IEnumerator Hover(Vector2 at, float seconds) { for (float end = Time.time + seconds; Time.time < end;) { tools.HandleWorld(at, false, false, false, false); yield return null; } }
+        var stuck = new List<string>();
+        foreach (var spot in new[] { wrong[0].Center, wrong[1].Center, LogiMid(L(-22, 8)) })
+        {
+            tools.TestRelease(spot, Mat.Gravel, cap);
+            yield return Hover(spot, 0.8f);
+            int kept = tools.Held;
+            tools.TestClick(LogiMid(L(55, 20)));                             // a click with a full hand
+            yield return Pause(0.6f);
+            int clicked = tools.Held;
+            tools.TestRelease(spot, Mat.Gravel, cap);
+            yield return Hover(spot, 0.6f);
+            for (int k = 0; k < 24; k++) { tools.HandleWorld(LogiMid(L(k % 2 * 8 + 30, 30 + k)), false, false, false, false); yield return null; }
+            int way = tools.Held;
+            yield return Hover(LogiMid(L(55, 20)), 1f);
+            int rest = tools.Held, before = bin.Total;
+            tools.TestRelease(spot, Mat.Gravel, cap);
+            yield return Hover(spot, 0.6f);
+            yield return Hover(bin.Center, 0.2f);
+            stuck.Add($"{kept}>{clicked},{way}>{rest},{tools.Held}+{bin.Total - before}");
+        }
+        yield return CountIn(new RectInt(-40, 0, 160, 50), (m, f) => m == Mat.Gravel, x => a = x);
+        Note($"hook={string.Join("/", stuck)} of {cap} sum={a}");
+        tools.Current = PlayerTools.Tool.None;
+        yield return Pause(1f);
+
+        // ---- a wooden storage holds half of what a stone one does; the stone one is put in its place with the goods inside,
+        // back to wood only when they fit
+        ClearMachines(); sim.Clear();
+        var barn = build.PlaceMachine(LogiAt, MachineKind.Storage, false, Mat.Wood);
+        yield return Pause(0.5f);
+        barn.stock[Mat.Gravel] = barn.Capacity - 4;
+        tools.TestRelease(barn.Center, Mat.Gravel, 10);
+        string barnLog = $"{barn.Total}/{barn.Capacity}";
+        build.PlaceMachine(barn.origin, MachineKind.Storage, false, Mat.Stone);
+        tools.TestRelease(barn.Center, Mat.Gravel, 10);
+        barnLog += $" {barn.Total}/{barn.Capacity}";
+        build.PlaceMachine(barn.origin, MachineKind.Storage, false, Mat.Wood);
+        barnLog += $" {MaterialDB.Ids[barn.mat]}";
+        barn.stock[Mat.Gravel] = 600;
+        build.PlaceMachine(barn.origin, MachineKind.Storage, false, Mat.Wood);
+        Note($"barn=[{barnLog} {MaterialDB.Ids[barn.mat]}]");
+        build.PlaceMachine(LogiAt + L(30, 0), MachineKind.Storage, false, Mat.Stone).stock[Mat.Gravel] = 600;
+        See(27, 8, 14f);
+        build.OpenCategory = 4;
+        build.Select(BuildCatalog.Categories[4].items[0]);
+        yield return Pause(0.5f);
+        ScreenCapture.CaptureScreenshot(Path.Combine(shotDir, "logi_barn.png"));
+        yield return Pause(0.2f);
+        build.Deselect();
 
         // for the screenshots: the ghost of a crossing over two belts that cross
         ClearMachines(); sim.Clear();

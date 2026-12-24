@@ -3,7 +3,8 @@ using UnityEngine;
 /// Rain: every so often a cloud crosses the world from one side to the other with a wall of rain under it. The water is
 /// real (particles of FluidSim.Rain): it runs downhill, fills the lakes and dries up in small puddles. Only the
 /// strip under the cloud gets any, so rain costs the same however wide the world is. Settings: WorldConfig.rain.
-public class Weather
+/// Thunderstorms: Thunder.cs.
+public partial class Weather
 {
     public const float CloudBase = 500f;     // units above the start area's ground
     const float Fall = 100f;                 // drops become real this high above what they fall on
@@ -28,13 +29,16 @@ public class Weather
     public void Reset()
     {
         Raining = false;
+        Count = 0;
+        ClearStorm();
         wait = Cfg.everyMinutes * 60f;
         var e = WorldConfig.Current.evaporation;
         sim.SetEvaporation(e.puddleMinutes, e.fromDegrees, e.shallowCubes);
     }
 
-    /// Lets it rain now; `at` puts the front edge of the rain at that x instead of the edge of the world (tests).
-    public void Begin(float at = -1f, int way = 0)
+    /// Lets it rain now; `at` puts the front edge of the rain at that x instead of the edge of the world, `storm` makes it
+    /// a thunderstorm (tests, debug panel).
+    public void Begin(float at = -1f, int way = 0, bool storm = false)
     {
         dir = way != 0 ? way : Random.value < 0.5f ? 1 : -1;
         float seconds = Mathf.Max(1f, Random.Range(Cfg.minSeconds, Cfg.maxSeconds));     // over one place
@@ -44,6 +48,8 @@ public class Weather
         drops = 0;
         Raining = true;
         Count++;
+        int n = Roll(Count);
+        PlanStrikes(storm && n == 0 ? StormCfg.strikesMax : n);
         wait += Cfg.everyMinutes * 60f;
     }
 
@@ -56,7 +62,8 @@ public class Weather
             return;
         }
         x += dir * speed * dt;
-        if (dir > 0 ? x - Half > FluidSim.GridW : x + Half < 0) { Raining = false; return; }
+        if (dir > 0 ? x - Half > FluidSim.GridW : x + Half < 0) { Raining = false; Thunder = false; strikes.Clear(); return; }
+        UpdateStorm(dt);
         drops += dose * 2f * Half * dt;
         int n = (int)drops;
         drops -= n;

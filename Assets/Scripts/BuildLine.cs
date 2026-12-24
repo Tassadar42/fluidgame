@@ -220,7 +220,7 @@ public partial class BuildUI
             if (s.act != Act.Fill)
             {
                 remove |= bit;
-                if (MaterialDB.ItemOf[v.MatAt(s.q)] == item) setOff++;      // turning a belt round costs nothing
+                if (BuildCatalog.PaidWith((int)v.MatAt(s.q), v.FlagsAt(s.q)) == item) setOff++;      // turning a belt round costs nothing
             }
             if (s.act == Act.Open) continue;
             build |= bit;
@@ -230,16 +230,43 @@ public partial class BuildUI
         }
         int net = cubes - setOff;
         int need = free ? 0 : Machines.BookCubes(item, net);
-        ulong plan = build != 0 ? build : remove;
-        var site = new Site { name = it.name, item = item, need = need, cubes = new RectInt(lo, hi - lo + Vector2Int.one), replaces = build == remove, cell = (x, y) => ((plan >> (y * M + x)) & 1ul) != 0, edits = edits };
-        if (!free) site.cancel = () => Machines.UnbookCubes(item, net, need);
-        void Build() { foreach (var l in looks) sim.BuildShape(lo.x, lo.y, M, l.Value, mat, l.Key); }
-        void Fill() { if (build != 0) sim.ClearLoose(lo.x, lo.y, M, M, build, counts => Machines.Spill(site.Above, counts), Build); }
+        var line = new Line { name = it.name, cubes = new RectInt(lo, hi - lo + Vector2Int.one), remove = remove, build = build, looks = looks, mat = mat, item = item, net = net, setOff = setOff, need = need, undo = undo };
+        return OrderLine(line, edits, deed, free);
+    }
+
+    /// Cubes of a line within a square of 8 x 8: `remove` goes, `build` comes, looking as `looks` says (flags -> cubes).
+    class Line
+    {
+        public string name;
+        public RectInt cubes;
+        public ulong remove, build;
+        public Dictionary<int, ulong> looks = new Dictionary<int, ulong>();
+        public int mat, item, net, setOff, need;      // net: cubes paid for, setOff: of `item`, that were there and pay for new ones
+        public bool undo;
+    }
+
+    bool OrderLine(Line l, List<CubeEdit> edits, Deed deed, bool free)
+    {
+        const int M = 8;
+        var lo = l.cubes.position;
+        ulong plan = l.build != 0 ? l.build : l.remove;
+        var site = new Site { name = l.name, item = l.item, need = l.need, cubes = l.cubes, replaces = l.build == l.remove, cell = (x, y) => ((plan >> (y * M + x)) & 1ul) != 0, edits = edits };
+        site.order = OrderKind.Line;
+        site.write = w =>
+        {
+            w.Write(l.name); w.Write(l.cubes.position); w.Write(l.cubes.size); w.Write(l.remove); w.Write(l.build); w.WriteMat(l.mat); w.Write(l.net); w.Write(l.setOff); w.Write(l.undo);
+            w.Write((byte)l.looks.Count);
+            foreach (var k in l.looks) { w.Write(k.Key); w.Write(k.Value); }
+        };
+        if (!free) site.cancel = () => Machines.UnbookCubes(l.item, l.net, l.need);
+        void Build() { foreach (var k in l.looks) sim.BuildShape(lo.x, lo.y, M, k.Value, l.mat, k.Key); }
+        void Fill() { if (l.build != 0) sim.ClearLoose(lo.x, lo.y, M, M, l.build, counts => Machines.Spill(site.Above, counts), Build); }
         site.finish = () =>
         {
-            if (remove == 0) Fill();
-            else sim.Deconstruct(lo.x, lo.y, M, counts => { if (!undo || !free) Machines.RefundCubes(site.Above, counts, item, setOff, undo); }, remove, Fill);
+            if (l.remove == 0) Fill();
+            else sim.Deconstruct(lo.x, lo.y, M, counts => { if (!l.undo || !free) Machines.RefundCubes(site.Above, counts, l.item, l.setOff, l.undo); }, l.remove, Fill);
         };
+        if (paid != null) { PutBack(site); return false; }
         Note(deed, site);
         Sites.Start(site, free);
         return site.done;
@@ -540,9 +567,12 @@ public partial class BuildUI
                 foreach (var f in feet)
                 {
                     uint l = view.FlagsAt(f.cube);
-                    if ((l & (t == 1 ? BuildCatalog.FlagTrough : BuildCatalog.FlagConveyor)) == 0 || !Buildable(view.MatAt(f.cube + up))) continue;
+                    int off = 0;
+                    if (KindOf(it) == MachineKind.Crossing)      // slopes that meet between cubes: one belt is a cube lower
+                        for (; off > -1 && (l & BuildCatalog.FlagConveyor) == 0; off--) l = view.FlagsAt(f.cube - up);
+                    if ((l & (t == 1 ? BuildCatalog.FlagTrough : BuildCatalog.FlagConveyor)) == 0 || !Buildable(view.MatAt(f.cube + up * (1 + off)))) continue;
                     // a belt has to run towards an input and away from an output
-                    if (t == 1 || ((l & BuildCatalog.FlagLeft) != 0 ? -1 : 1) == (f.output ? f.side : -f.side)) score += 40f;
+                    if (t == 1 || ((l & BuildCatalog.FlagLeft) != 0 ? -1 : 1) == (f.output ? f.side : -f.side)) score += off == 0 ? 40f : 36f;
                 }
             }
         else if (it.kind == BuildCatalog.Kind.Drill)

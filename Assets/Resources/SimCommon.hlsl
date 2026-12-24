@@ -2,7 +2,7 @@
 #define SIM_COMMON_INCLUDED
 
 // Shared between FluidSim.compute and FluidRender.compute. Keep in sync with Materials.cs.
-#define MAT_COUNT 40        // at most 64: material masks are 64 bits (HasMat)
+#define MAT_COUNT 64        // the limit: material masks are 64 bits (HasMat)
 #define OP_STRIDE (2 * MAT_COUNT)   // counters in one OpBuf slot
 #define FLAG_FLUID 1
 #define FLAG_GAS 2
@@ -62,6 +62,15 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_SAPLING 35
 #define MAT_IRON_ORE 37
 #define MAT_BRONZE_SCRAP 38
+#define MAT_STEEL 40
+#define MAT_STEEL_INGOT 41
+#define MAT_STEEL_SCRAP 42
+#define MAT_GOLD_VEIN 43
+#define MAT_GOLD_ORE 44
+#define MAT_GOLD 46
+#define MAT_GOLD_INGOT 47
+#define MAT_WATER_SAND 48
+#define MAT_OIL_ROCK 49
 
 struct Particle
 {
@@ -94,6 +103,19 @@ struct MatProps
     float beltSpeed;  // a conveyor built from it runs at this share of the default speed
     float evaporate;  // liquids: 1/s, how fast a lone drop dries up at 20 C (see Drying)
 };
+
+// What reaches a cube from the sky and from lamps (SightK), packed: light of the sky 0..1, how far the player's sight
+// still goes from here by daylight and by lamp light, in cubes of air. Read back by FluidSim.ReadSeen.
+#define DAY_REACH 40.0
+uint PackSight(float sun, float day, float lamp)
+{
+    return ((uint)(saturate(sun) * 4095.0) << 20) | ((uint)(clamp(day, 0.0, 40.9) * 25.0 + 0.01) << 10) | (uint)(clamp(lamp, 0.0, 25.5) * 40.0 + 0.01);
+}
+float SunOf(uint s) { return (float)(s >> 20) / 4095.0; }
+float DayOf(uint s) { return (float)((s >> 10) & 1023u) / 25.0; }
+float LampOf(uint s) { return (float)(s & 1023u) / 40.0; }
+// 1: clearly visible, 0: hidden. Daylight fades out over its last 20 cubes, a lamp's over its last 5.
+float SeenBy(float day, float lamp) { return max(smoothstep(0.0, 20.0, day), smoothstep(0.0, 5.0, lamp)); }
 
 // Bit m of a 64-bit material mask (x = low half).
 bool HasMat(uint2 mask, uint m) { return (((m < 32u ? mask.x : mask.y) >> (m & 31u)) & 1u) != 0u; }

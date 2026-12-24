@@ -1,6 +1,6 @@
 ﻿using UnityEngine;
 
-/// Built-in world: generated terrain with the steam engine in the middle. Coordinates are cells, y points up.
+/// Built-in worlds: the generated terrain, and the same with the steam engine in the middle (tests). Coordinates are cells, y points up.
 public static class ScenePresets
 {
     public const int SceneW = 512, SceneH = 288;          // the original sandbox area
@@ -11,18 +11,32 @@ public static class ScenePresets
 
     /// The generated terrain: takes a moment, so a reset uses it again unless world.json has changed.
     public static WorldGen World { get; private set; }
+    static WorldGen generated;
+    static bool withTrees;
 
-    static void LoadWorld()
+    /// The terrain of a loaded game.
+    public static void Use(WorldGen world) => World = world;
+
+    static void LoadWorld(bool homeTrees = false)
     {
-        if (!WorldConfig.Reload() && World != null) return;
-        World = new WorldGen();
-        Debug.Log("World\n" + World.Summary());
+        bool changed = WorldConfig.Reload();
+        if (changed || generated == null || withTrees != homeTrees) { generated = new WorldGen(withTrees = homeTrees); Debug.Log("World\n" + generated.Summary()); }
+        World = generated;
     }
 
     static void FillLakes(FluidSim sim)
     {
         const int C = FluidSim.Cube;
         foreach (var l in World.LakeList) sim.FillRect(new RectInt(l.x0 * C, l.bed * C, (l.x1 - l.x0 + 1) * C, (l.level - l.bed) * C), Mat.Water);
+    }
+
+    /// What a player starts with: flat ground for the first base, trees at its edges.
+    public static void Landscape(FluidSim sim)
+    {
+        sim.Clear();
+        LoadWorld(true);
+        sim.LoadCells(World.mats, World.flags, World.surface);
+        FillLakes(sim);
     }
 
     /// Terrain + lava chamber (filled through a side basin) -> metal plate -> water boiler -> chimney -> paddle wheel.

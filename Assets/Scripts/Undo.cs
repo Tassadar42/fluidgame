@@ -30,6 +30,9 @@ public partial class BuildUI
         public readonly List<Site> sites = new List<Site>();
     }
 
+    /// Tests: orders given in `what` are one deed of the player.
+    public void AsPlayer(System.Action what) { doing = act = new Deed { free = Free, gen = Sites.Generation }; what(); doing = null; }
+
     Deed doing;         // what orders given right now belong to (null: not the player's)
     Deed act;           // the click or stroke under way or the last one, also if nothing has come of it
     Deed last;          // the last one that ordered something
@@ -47,6 +50,8 @@ public partial class BuildUI
     }
 
     /// The price of something taken down; undoing looks for room in all storages and gives nothing for what was free.
+    void GiveBack(Vector2 pos, BuildCatalog.Option o, bool undo, bool free) { GiveBack(pos, o.item, o.count, undo, free); GiveBack(pos, o.also, o.alsoCount, undo, free); }
+
     void GiveBack(Vector2 pos, int item, int n, bool undo, bool free)
     {
         if (!undo || !free) Machines.Refund(pos, item, n, undo);

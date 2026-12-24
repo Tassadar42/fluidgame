@@ -6,10 +6,12 @@ using UnityEngine;
 public class Blueprint
 {
     public struct CubeAt { public Vector2Int at; public int mat, flags; }
-    public class MachineAt { public Vector2Int at; public MachineKind kind; public int turn, mat; public Recipe recipe; public ulong[] masks; }
+    public class MachineAt { public Vector2Int at; public MachineKind kind; public int turn, mat; public Recipe recipe; public ulong[] masks; public int[] cells; }
     public struct DrillAt { public Vector2Int at; public int mat; }
     public class ValveAt { public Vector2Int at; public int rot, mat, belt; public bool filter; public ulong mask, cells; }
-    public struct WheelAt { public Vector2 center; public float radius; public int mat; }
+    public struct WheelAt { public Vector2 center; public float radius; public int mat, dynamo; }
+    public struct WireAt { public Vector2 from, to; }
+    public struct PipeAt { public Vector2Int a, b; public int mat; public ulong mask; }     // mask: what its free beginning lets in
 
     public string name;
     public Vector2Int size;
@@ -17,10 +19,16 @@ public class Blueprint
     public readonly List<MachineAt> machines = new List<MachineAt>();
     public readonly List<DrillAt> drills = new List<DrillAt>();
     public readonly List<ValveAt> valves = new List<ValveAt>();
+    public struct LampAt { public Vector2Int at; public int mat; }
+    public readonly List<LampAt> lamps = new List<LampAt>();
     public readonly List<WheelAt> wheels = new List<WheelAt>();
+    public readonly List<Vector2Int> poles = new List<Vector2Int>();
+    public readonly List<WireAt> wires = new List<WireAt>();        // both ends are in it
+    public readonly List<PipeAt> pipes = new List<PipeAt>();
+    public readonly List<Vector2Int> pumps = new List<Vector2Int>();
     public readonly SortedDictionary<int, int> price = new SortedDictionary<int, int>();    // item -> pieces, about
     public Texture2D picture;                                                              // one pixel per cube
-    public bool Empty => cubes.Count + machines.Count + drills.Count + valves.Count + wheels.Count == 0;
+    public bool Empty => cubes.Count + machines.Count + drills.Count + valves.Count + wheels.Count + lamps.Count + poles.Count + pipes.Count == 0;
 }
 
 /// Blueprints: a frame dragged over buildings saves what the player built there, a click puts all of it up elsewhere.
@@ -110,7 +118,7 @@ public partial class BuildUI
                 return false;
             }
             foreach (var m in Machines.List)
-                if (Take(m.Rect)) b.machines.Add(new Blueprint.MachineAt { at = m.origin, kind = m.kind, turn = m.turn, mat = m.mat, recipe = m.recipe, masks = m.ports.ConvertAll(p => p.mask).ToArray() });
+                if (Take(m.Rect)) b.machines.Add(new Blueprint.MachineAt { at = m.origin, kind = m.kind, turn = m.turn, mat = m.mat, recipe = m.recipe, masks = m.ports.ConvertAll(p => p.mask).ToArray(), cells = (int[])m.doser?.want.Clone() });
             foreach (var d in Drills.List) if (Take(DrillSystem.Footprint(d.pos))) b.drills.Add(new Blueprint.DrillAt { at = d.pos, mat = d.mat });
             foreach (var l in Valves.List)
                 if (Take(ValveSystem.Bounds(l))) b.valves.Add(new Blueprint.ValveAt { at = l.pos, rot = l.rot, mat = l.mat, filter = l.filter, mask = l.mask, cells = l.cells, belt = l.belt });
@@ -119,8 +127,26 @@ public partial class BuildUI
                 const float C = FluidSim.Cube;
                 var a = new Vector2Int(Mathf.FloorToInt((w.center.x - w.radius) / C), Mathf.FloorToInt((w.center.y - w.radius) / C));
                 var z = new Vector2Int(Mathf.CeilToInt((w.center.x + w.radius) / C), Mathf.CeilToInt((w.center.y + w.radius) / C));
-                if (Take(new RectInt(a, z - a))) b.wheels.Add(new Blueprint.WheelAt { center = w.center, radius = w.radius, mat = w.mat });
+                if (Take(new RectInt(a, z - a))) b.wheels.Add(new Blueprint.WheelAt { center = w.center, radius = w.radius, mat = w.mat, dynamo = w.dynamo });
             }
+            foreach (var p in Current.Poles) if (Take(p.Rect)) b.poles.Add(p.pos);
+            foreach (var p in Pipes.Pipes)
+            {
+                var from = Vector2Int.Min(p.a, p.b) - Vector2Int.one;
+                if (Take(new RectInt(from, Vector2Int.Max(p.a, p.b) + Vector2Int.one - from))) b.pipes.Add(new Blueprint.PipeAt { a = p.a, b = p.b, mat = p.mat, mask = Pipes.Filters.TryGetValue(p.a, out ulong mask) ? mask : PipeSystem.AllLiquids });
+            }
+            foreach (var u in Pipes.Pumps) if (b.pipes.Exists(p => p.a == u.pipe.a && p.b == u.pipe.b)) b.pumps.Add(u.at);
+            bool Has(object end) => end switch
+            {
+                PowerSystem.Pole p => b.poles.Contains(p.pos),
+                Machine m => b.machines.Exists(x => x.at == m.origin && x.kind == m.kind),
+                DrillSystem.Drill d => b.drills.Exists(x => x.at == d.pos),
+                WheelSystem.Wheel w => b.wheels.Exists(x => x.center == w.center),
+                PipeSystem.Pump u => b.pumps.Contains(u.at),
+                _ => false,
+            };
+            foreach (var l in Current.Wires) if (Has(l.a) && Has(l.b)) b.wires.Add(new Blueprint.WireAt { from = l.from, to = l.to });
+            foreach (var l in Lamps.List) if (Take(l.Rect)) b.lamps.Add(new Blueprint.LampAt { at = l.pos, mat = l.mat });
             for (int y = Mathf.Max(0, r.yMin); y < Mathf.Min(r.yMax, FluidSim.CubesH); y++)
             for (int x = Mathf.Max(0, r.xMin); x < Mathf.Min(r.xMax, FluidSim.CubesW); x++)
             {
@@ -137,7 +163,12 @@ public partial class BuildUI
             foreach (var m in b.machines) m.at -= lo;
             for (int i = 0; i < b.drills.Count; i++) { var d = b.drills[i]; d.at -= lo; b.drills[i] = d; }
             foreach (var l in b.valves) l.at -= lo;
+            for (int i = 0; i < b.lamps.Count; i++) { var l = b.lamps[i]; l.at -= lo; b.lamps[i] = l; }
             for (int i = 0; i < b.wheels.Count; i++) { var w = b.wheels[i]; w.center -= (Vector2)lo * FluidSim.Cube; b.wheels[i] = w; }
+            for (int i = 0; i < b.poles.Count; i++) b.poles[i] -= lo;
+            for (int i = 0; i < b.pipes.Count; i++) { var p = b.pipes[i]; p.a -= lo; p.b -= lo; b.pipes[i] = p; }
+            for (int i = 0; i < b.pumps.Count; i++) b.pumps[i] -= lo;
+            for (int i = 0; i < b.wires.Count; i++) { var w = b.wires[i]; w.from -= (Vector2)lo * FluidSim.Cube; w.to -= (Vector2)lo * FluidSim.Cube; b.wires[i] = w; }
             Reckon(b);
             b.picture = Paint(b);
             b.name = $"Чертёж {++printNo}";
@@ -152,13 +183,23 @@ public partial class BuildUI
     static void Reckon(Blueprint b)
     {
         void Pay(int item, int n) { b.price.TryGetValue(item, out int had); b.price[item] = had + n; }
+        void PayAll(BuildCatalog.Option o) { Pay(o.item, o.count); if (o.alsoCount > 0) Pay(o.also, o.alsoCount); }
         var byItem = new Dictionary<int, int>();
-        foreach (var c in b.cubes) { int item = MaterialDB.ItemOf[c.mat]; byItem.TryGetValue(item, out int had); byItem[item] = had + 1; }
+        foreach (var c in b.cubes) { int item = BuildCatalog.PaidWith(c.mat, (uint)c.flags); byItem.TryGetValue(item, out int had); byItem[item] = had + 1; }
         foreach (var kv in byItem) Pay(kv.Key, BuildCatalog.CubePrice(kv.Value));
-        foreach (var m in b.machines) { var o = MachineSystem.PriceOf(m.kind, m.mat); Pay(o.item, o.count); }
-        foreach (var d in b.drills) { var o = BuildCatalog.OptionOf(BuildCatalog.Kind.Drill, d.mat); Pay(o.item, o.count); }
+        foreach (var m in b.machines) PayAll(MachineSystem.PriceOf(m.kind, m.mat));
+        foreach (var d in b.drills) PayAll(BuildCatalog.OptionOf(BuildCatalog.Kind.Drill, d.mat));
         foreach (var l in b.valves) Pay(MaterialDB.ItemOf[l.mat], ValvePrice);
-        foreach (var w in b.wheels) Pay(MaterialDB.ItemOf[w.mat], TurbinePrice(w.radius));
+        foreach (var l in b.lamps) { var o = BuildCatalog.OptionOf(BuildCatalog.Kind.Lamp, l.mat); Pay(o.item, o.count); }
+        foreach (var w in b.wheels)
+        {
+            Pay(MaterialDB.ItemOf[w.mat], TurbinePrice(w.radius));
+            if (w.dynamo != 0) PayAll(BuildCatalog.OptionOf(BuildCatalog.Kind.Dynamo, w.dynamo));
+        }
+        foreach (var _ in b.poles) PayAll(BuildCatalog.OptionOf(BuildCatalog.Kind.Pole, Mat.Wood));
+        foreach (var l in b.wires) Pay(Mat.CopperIngot, PowerSystem.WirePrice(l.from, l.to));
+        foreach (var p in b.pipes) Pay(MaterialDB.ItemOf[p.mat], PipeSystem.Price(p.a, p.b));
+        foreach (var _ in b.pumps) PayAll(BuildCatalog.OptionOf(BuildCatalog.Kind.Pump, Mat.Metal));
     }
 
     Texture2D Paint(Blueprint b)
@@ -167,6 +208,14 @@ public partial class BuildUI
         var px = new Color[w * h];
         void Dot(int x, int y, Color c) { if (x >= 0 && y >= 0 && x < w && y < h) { c.a = 1f; px[y * w + x] = c; } }
         Color Col(int mat) => sim.MatTable[mat].color;
+        foreach (var l in b.wires)
+            for (int i = 0; i <= 80; i++) { var q = CubeAt(PowerSystem.At(l.from, l.to, i / 80f)); Dot(q.x, q.y, new Color(0.62f, 0.38f, 0.26f)); }
+        foreach (var p in b.pipes)
+            for (int i = 0; i <= 160; i++) { var q = Vector2.Lerp(p.a, p.b, i / 160f); Dot((int)q.x, (int)q.y, Color.Lerp(Col(p.mat), Color.gray, 0.4f)); }
+        foreach (var p in b.pumps) for (int i = 0; i < 4; i++) Dot(p.x - 1 + (i & 1), p.y - 1 + (i >> 1), new Color(0.45f, 0.62f, 0.75f));
+        foreach (var p in b.poles)
+            for (int y = 0; y < PowerSystem.PoleH; y++)
+            for (int x = 0; x < PowerSystem.PoleW; x++) if (x == 0 || y == PowerSystem.PoleH - 1) Dot(p.x + x, p.y + y, new Color(0.45f, 0.3f, 0.2f));
         foreach (var l in b.wheels)
             for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
@@ -191,6 +240,7 @@ public partial class BuildUI
         }
         foreach (var l in b.valves)
             for (int i = 0; i < N * N; i++) if (((l.cells >> i) & 1ul) != 0) Dot(l.at.x + i % N, l.at.y + i / N, Color.Lerp(Col(l.mat), new Color(1f, 0.8f, 0.3f), 0.35f));
+        foreach (var l in b.lamps) for (int i = 0; i < 4; i++) Dot(l.at.x + (i & 1), l.at.y + (i >> 1), new Color(1f, 0.75f, 0.35f));
         var t = new Texture2D(w, h, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
         t.SetPixels(px);
         t.Apply();
@@ -220,22 +270,32 @@ public partial class BuildUI
             : (flags & BuildCatalog.FlagSlope) != 0 ? plat[plat.Count - 1] : plat[0];
     }
 
-    /// The first building in it that is not opened yet.
-    BuildCatalog.Item LockedIn(Blueprint b)
+    /// The first upgrade that is still missing for it, by name.
+    string LockedIn(Blueprint b)
     {
-        bool Shut(BuildCatalog.Item it) => it != null && Ups.Locked(it);
-        if (b.drills.Count > 0 && Shut(ItemOf(BuildCatalog.Kind.Drill))) return ItemOf(BuildCatalog.Kind.Drill);
-        if (b.wheels.Count > 0 && Shut(ItemOf(BuildCatalog.Kind.Turbine))) return ItemOf(BuildCatalog.Kind.Turbine);
-        foreach (var l in b.valves) if (Shut(ItemOf(BuildCatalog.Kind.Valve, l.filter))) return ItemOf(BuildCatalog.Kind.Valve, l.filter);
-        foreach (var m in b.machines) if (Shut(ItemOf(MachineSystem.CatalogKind(m.kind)))) return ItemOf(MachineSystem.CatalogKind(m.kind));
-        return null;
+        string Shut(BuildCatalog.Item it, int mat = 0) => it == null ? null : Ups.Locked(it) ? Ups.For(it).name : Ups.Locked(it, mat) ? Ups.For(it, mat).name : null;
+        string none = null;
+        foreach (var d in b.drills) none ??= Shut(ItemOf(BuildCatalog.Kind.Drill), d.mat);
+        foreach (var w in b.wheels)
+        {
+            none ??= Shut(ItemOf(BuildCatalog.Kind.Turbine), w.mat);
+            if (w.dynamo != 0) none ??= Shut(ItemOf(BuildCatalog.Kind.Dynamo), w.dynamo);
+        }
+        if (b.poles.Count > 0) none ??= Shut(ItemOf(BuildCatalog.Kind.Pole));
+        foreach (var p in b.pipes) none ??= Shut(ItemOf(BuildCatalog.Kind.Pipe), p.mat);
+        if (b.pumps.Count > 0) none ??= Shut(ItemOf(BuildCatalog.Kind.Pump));
+        foreach (var l in b.valves) none ??= Shut(ItemOf(BuildCatalog.Kind.Valve, l.filter), l.mat);
+        foreach (var m in b.machines) none ??= Shut(ItemOf(MachineSystem.CatalogKind(m.kind)), m.mat);
+        int last = 0;
+        foreach (var c in b.cubes) if (c.mat != last) none ??= Shut(ItemOf(c.flags), last = c.mat);
+        return none;
     }
 
     /// Why it cannot stand at `o` (its bottom left corner), null if it can. `bad` gets the cubes in the way.
     string PrintBlocked(Blueprint b, Vector2Int o, List<Vector2Int> bad)
     {
         bad?.Clear();
-        if (!Free && LockedIn(b) is BuildCatalog.Item shut) return $"в нём есть закрытое: {shut.name}. Откройте в улучшениях (U)";
+        if (!Free && LockedIn(b) is string shut) return $"для него нужно улучшение «{shut}» (U)";
         if (o.x < 1 || o.y < 1 || o.x + b.size.x >= FluidSim.CubesW || o.y + b.size.y >= FluidSim.CubesH) return "край мира";
         if (!view.Covers(o.y, o.y + b.size.y - 1)) return "";         // not read yet
         int taken = 0;
@@ -254,7 +314,7 @@ public partial class BuildUI
             for (int x = 0; x < r.width; x++) if (cell(x, y)) Test(r.min + new Vector2Int(x, y));
         }
         foreach (var c in b.cubes) Test(o + c.at);
-        string sky = null;
+        string sky = null, why = null;
         foreach (var m in b.machines)
         {
             Body(new RectInt(o + m.at, MachineSystem.CubesOf(m.kind)), (x, y) => MachineSystem.Body(m.kind, (m.turn & 1) == 1, x, y));
@@ -269,10 +329,14 @@ public partial class BuildUI
         }
         foreach (var l in b.valves) Body(new RectInt(o + l.at, new Vector2Int(N, N)), (x, y) => ((l.cells >> (y * N + x)) & 1ul) != 0);
         foreach (var w in b.wheels) lane |= LaneHit((Vector2)o * FluidSim.Cube + w.center, w.radius);
-        if (lane) return "здесь пролетает снаряд масс-драйвера";
+        foreach (var l in b.lamps) { why ??= LampBlocked(o + l.at) is string s ? "лампа: " + s : null; }
+        foreach (var p in b.poles) { why ??= PoleBlocked(o + p) is string s ? "опора: " + s : null; }
+        foreach (var p in b.pipes) { why ??= PipeBlocked(o + p.a, o + p.b) is string s ? "труба: " + s : null; }
+        if (lane) return "здесь пролетает снаряд пушки доставки";
         if (sky != null) return sky;
         if (clash) return "мешает другой механизм или стройка";
         if (taken > 0) return $"занято {taken} куб.";
+        if (why != null) return why;
         if (b.valves.Count > 0 && Valves.List.Count + b.valves.Count >= FluidSim.MaxValves) return "слишком много клапанов";
         if (b.wheels.Count > 0 && sim.Wheels.Count + b.wheels.Count > WheelSystem.Max) return "слишком много турбин";
         return null;
@@ -283,14 +347,24 @@ public partial class BuildUI
         string why = PrintBlocked(b, o, null);
         if (why != null) { if (why != "") Flash($"{b.name}: {why}"); return false; }
         foreach (var m in b.machines)
-            PlaceMachine(o + m.at, m.kind, m.turn, m.mat, made =>
-            {
-                if (m.recipe != null) Machines.SetRecipe(made, m.recipe);
-                for (int i = 0; i < made.ports.Count; i++) made.ports[i].mask = m.masks[i];
-            });
+            PlaceMachine(o + m.at, m.kind, m.turn, m.mat, null, m);
         foreach (var d in b.drills) PlaceDrill(o + d.at, d.mat);
-        foreach (var l in b.valves) PlaceValve(o + l.at, ItemOf(BuildCatalog.Kind.Valve, l.filter), l.rot, l.mat, made => Valves.SetMask(made, l.mask), l.belt);
-        foreach (var w in b.wheels) PlaceTurbine((Vector2)o * FluidSim.Cube + w.center, w.radius, w.mat);
+        foreach (var l in b.valves) PlaceValve(o + l.at, ItemOf(BuildCatalog.Kind.Valve, l.filter), l.rot, l.mat, null, l.belt, l.mask);
+        var off = (Vector2)o * FluidSim.Cube;
+        foreach (var w in b.wheels)
+        {
+            PlaceTurbine(off + w.center, w.radius, w.mat);
+            if (w.dynamo != 0) PlaceDynamo(off + w.center, w.dynamo, w.radius);
+        }
+        foreach (var l in b.lamps) PlaceLamp(o + l.at, l.mat);
+        foreach (var p in b.poles) PlacePole(o + p);
+        foreach (var p in b.pipes)
+        {
+            PlacePipe(o + p.a, o + p.b, p.mat);
+            if (p.mask != PipeSystem.AllLiquids) Pipes.Filters[o + p.a] = p.mask;
+        }
+        foreach (var p in b.pumps) PlacePump(o + p);
+        foreach (var l in b.wires) PlaceWire(off + l.from, off + l.to);
         // cubes: a site for every 8 x 8 square of one material and kind
         var pieces = new Dictionary<(int, int, int, BuildCatalog.Item), List<Step>>();
         foreach (var c in b.cubes)
@@ -360,7 +434,7 @@ public partial class BuildUI
     void DrawPrints(Vector2 mouse, ref string hoverText, ref Rect hoverAnchor)
     {
         int slots = Ups.BlueprintSlots;
-        var first = new Rect(itemsRect.x + 8, itemsRect.y + 26, ItemW, ItemH);
+        var first = new Rect(itemsRect.x + 8, itemsRect.y + 26, itemW, ItemH);
         var prev = GUI.backgroundColor;
         GUI.backgroundColor = capturing ? new Color(1f, 0.8f, 0.35f) : slots == 0 ? new Color(0.5f, 0.5f, 0.52f) : Color.white;
         if (GUI.Button(first, GUIContent.none, itemButton)) { if (capturing) EndPrint(); else StartCapture(); }
@@ -379,7 +453,7 @@ public partial class BuildUI
         for (int k = 0; k < PrintsPerPage && printPage * PrintsPerPage + k < Prints.Count; k++)
         {
             var b = Prints[printPage * PrintsPerPage + k];
-            var r = new Rect(itemsRect.x + 8 + (k + 1) * (ItemW + 4), itemsRect.y + 26, ItemW, ItemH);
+            var r = new Rect(itemsRect.x + 8 + (k + 1) * (itemW + 4), itemsRect.y + 26, itemW, ItemH);
             var del = new Rect(r.xMax - 18, r.y + 2, 16, 16);
             if (GUI.Button(del, "×", labelCenter)) { DeletePrint(b); return; }      // before the big button: it is on top of it
             GUI.backgroundColor = stamp == b ? new Color(1f, 0.8f, 0.35f) : Color.white;
