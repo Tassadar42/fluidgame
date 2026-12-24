@@ -15,6 +15,7 @@ public class FluidRenderer : IDisposable
 
     readonly ComputeShader cs;
     readonly FluidSim sim;
+    readonly Texture2D blockArt;
     ComputeBuffer acc, accGas;
     RenderTexture fluidTex, extraTex, tempTex, flowTex, glowA, glowB, gasTex, lightSrc, lightA, lightB;
     RenderTexture sceneTex;
@@ -47,6 +48,8 @@ public class FluidRenderer : IDisposable
         kLightPrep = cs.FindKernel("LightPrep");
         kLightStep = cs.FindKernel("LightStep");
         kScene = cs.FindKernel("ScenePass");
+        blockArt = MakeBlockArt();
+        cs.SetTexture(kScene,"BlockArt",blockArt);
         kFinal = cs.FindKernel("FinalPass");
         allKernels = new[] { kSplat, kResolve, kResolveGas, kGlow, kBlurH, kBlurV, kLightPrep, kLightStep, kScene, kFinal };
 
@@ -259,8 +262,73 @@ public class FluidRenderer : IDisposable
         GpuTimer.Mark("R:Final");
     }
 
+    // Wrapped stamps. Each material owns a 64x64 swatch, sampled with point loads.
+    Texture2D MakeBlockArt()
+    {
+        var atlas = new Texture2D(64,64*Mat.Count,TextureFormat.RGBA32,false,true);
+        var pixels = new Color32[4096*Mat.Count];
+        string[] vein = {
+            "        33333332","      3332222221","    33222222221","   32222222221",
+            "  32222222211"," 2222222211","122222211","1111111" };
+        string[] slab = {
+            "     3333333","    32222222333","  33222222222221"," 322222222222211",
+            "322222222222111","222222222211","1222222221"," 11222211","   1111" };
+        string[] chip = {
+            "   33333","  3322221"," 32222221","2222222211","222222211",
+            "12222111"," 11111" };
+        string[] fan = {
+            "      33","     3333  333"," 33  3222 3322"," 3322222232222",
+            "  32222222221","  22222222211","   222222211","    1122111","      11" };
+        string[] twig = {
+            " 33      333"," 332    3322","  222  4222","   22442","    44  222",
+            "  24422222"," 244 2221"," 44","44" };
+        string[] flake = {" 3333","222221"," 1111"};
+        for (int m=1;m<Mat.Count;m++)
+        {
+            bool seam = m==Mat.Copper || m==Mat.Tin || m==Mat.IronVein || m==Mat.Coal;
+            bool green = m==Mat.Leaves || m==Mat.Litter;
+            bool fine = m==Mat.LooseDirt || m==Mat.Sand || m==Mat.Ash;
+            if (!seam && !green && !fine && m!=Mat.Gravel && m!=Mat.BasaltGravel &&
+                m!=Mat.CoalLump && m!=Mat.CopperOre && m!=Mat.TinOre && m!=Mat.IronOre && m!=Mat.BronzeScrap) continue;
+            Color b = (Color)sim.MatTable[m].color;
+            if (m==Mat.Leaves) b = new Color(.21f,.365f,.263f);
+            Color shadow = b * (fine ? .95f : .82f);
+            for (int i=0;i<4096;i++) pixels[m*4096+i]=shadow;
+            var rng = new System.Random(317*m);
+            var rows = seam ? vein : fine ? flake : m==Mat.Leaves ? fan : m==Mat.Litter ? twig : chip;
+            int nx = seam || green ? 5 : 8, ny = m==Mat.Leaves ? 8 : 10;
+            for (int j=0;j<ny;j++)
+            for (int i=0;i<nx;i++)
+            {
+                int x0=(i*64+j*29)/nx+rng.Next(3), y0=j*64/ny+rng.Next(3);
+                int stretch = seam ? rng.Next(8,17) : 10;
+                if (seam)
+                {
+                    rows = rng.Next(3)==0 ? vein : slab;
+                    y0 += rng.Next(4);
+                }
+                int sign = !seam && rng.Next(2)==0 ? -1 : 1;
+                Color face = b*(.96f+.04f*rng.Next(3));
+                Color top = green ? Color.Lerp(face,new Color(.58f,.63f,.24f),.34f) :
+                    Color.Lerp(face,Color.white,fine ? .045f : seam ? .104f : .136f);
+                for (int y=0;y<rows.Length;y++)
+                for (int x=0;x*10<rows[y].Length*stretch;x++)
+                {
+                    char k=rows[y][x*10/stretch];
+                    if (k==' ') continue;
+                    Color ink = k=='4' ? new Color(.49f,.33f,.18f) : k=='3' ? top : k=='2' ? face : face*.88f;
+                    pixels[m*4096+((y0-y)&63)*64+((x0+x*sign)&63)]=ink;
+                }
+            }
+        }
+        atlas.SetPixels32(pixels);
+        atlas.Apply(false,true);
+        return atlas;
+    }
+
     public void Dispose()
     {
+        UnityEngine.Object.Destroy(blockArt);
         acc?.Release();
         accGas?.Release();
         foreach (var rt in new[] { fluidTex, extraTex, tempTex, flowTex, glowA, glowB, gasTex, lightSrc, lightA, lightB, sceneTex, Output })

@@ -126,7 +126,7 @@ public partial class MachineSystem
 
     // ------------------------------------------------------------ drawing
     bool LauncherOpen => Array.Exists(Market.Demands, d => d.Room > 0);
-    static readonly Color CoilCol = new Color(0.78f, 0.45f, 0.2f), ChargeCol = new Color(0.45f, 0.85f, 1f), HullCol = new Color(0.86f, 0.88f, 0.92f);
+    static readonly Color CoilCol = new Color(0.75f, 0.38f, 0.15f), ChargeCol = new Color(0.42f, 0.76f, 0.89f), HullCol = new Color(0.67f, 0.74f, 0.83f);
 
     /// Base: a board with the cargo of the coming shot. Rails: copper coils around a dark bore that light up one after
     /// the other in the last seconds, the capsule waits at the breech.
@@ -162,7 +162,8 @@ public partial class MachineSystem
             float a = side == 0 ? bx0 - rail - 0.6f : bx1, b = side == 0 ? bx0 : bx1 + rail + 0.6f;
             Gfx.Fill(Gfx.WorldRect(a, by1 - 1.2f, b, by1), SteelCol);
             float foot = side == 0 ? bx0 - rail - 8f : bx1 + rail + 8f, up = side == 0 ? bx0 - rail : bx1 + rail;
-            Gfx.WorldLine(new Vector2(foot, Y0 + H), new Vector2(up, Y0 + H + 14f), 0.9f, Gfx.Shade(SteelCol, 0.75f));
+            Gfx.Fill(Gfx.WorldRect(foot-1.2f,Y0+H-0.5f,foot+1.2f,Y0+H+0.9f),SteelCol);
+            Gfx.Fill(Gfx.WorldRect(up-0.8f,Y0+H+13.2f,up+0.8f,Y0+H+14.8f),CoilCol);
         }
 
         // the board
@@ -189,8 +190,8 @@ public partial class MachineSystem
         var c = Color.Lerp(HullCol, Color.white, glow);
         Gfx.Fill(Gfx.WorldRect(foot.x - 2.2f, foot.y, foot.x + 2.2f, foot.y + 6f), c);
         Gfx.Fill(Gfx.WorldRect(foot.x - 1.5f, foot.y + 6f, foot.x + 1.5f, foot.y + 7.4f), c);
-        Gfx.Fill(Gfx.WorldRect(foot.x - 0.7f, foot.y + 7.4f, foot.x + 0.7f, foot.y + 8.4f), new Color(0.85f, 0.25f, 0.18f));
-        Gfx.Fill(Gfx.WorldRect(foot.x - 2.2f, foot.y + 1.2f, foot.x + 2.2f, foot.y + 2.2f), new Color(0.85f, 0.25f, 0.18f));
+        Gfx.Fill(Gfx.WorldRect(foot.x - 0.7f, foot.y + 7.4f, foot.x + 0.7f, foot.y + 8.4f), new Color(0.76f, 0.32f, 0.15f));
+        Gfx.Fill(Gfx.WorldRect(foot.x - 2.2f, foot.y + 1.2f, foot.x + 2.2f, foot.y + 2.2f), new Color(0.76f, 0.32f, 0.15f));
         Gfx.Fill(Gfx.WorldRect(foot.x + 1.2f, foot.y, foot.x + 2.2f, foot.y + 6f), new Color(0, 0, 0, 0.2f));
     }
 

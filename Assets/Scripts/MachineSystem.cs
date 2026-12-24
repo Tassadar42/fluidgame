@@ -112,7 +112,7 @@ public class Machine
 ///   Taken down, it drops everything it holds where it stood. Its material sets the crafting speed.
 /// - Casting machine: 6 x 2 tiles, its input is a cup open at the top and towards the input side that
 ///   takes in liquid metal (FluidSim.RunSinks); its ingots come out hot (HotShare of their melting point).
-/// - Nursery: 6 x 2 tiles, works like the sawmill, but grows saplings from branches. Planter: Planter.cs. Splitter and crossing: Splitter.cs, Crossing.cs.
+/// - Nursery: 4 x 2 tiles, works like the sawmill, but grows saplings from branches. Planter: Planter.cs. Splitter and crossing: Splitter.cs, Crossing.cs.
 /// - Launcher: Launcher.cs.
 /// A machine whose body lost more than a quarter of its cubes (burnt, melted) falls apart as a whole: it leaves a
 /// heap of what is left of it and of its contents, which burns if the machine burnt and the goods can burn.
@@ -125,7 +125,7 @@ public class Machine
 public partial class MachineSystem
 {
     const int N = BuildCatalog.N, Cube = FluidSim.Cube;
-    public const int StorageW = 6, StorageH = 4, BenchW = 6, BenchH = 2, SawW = 4, SawH = 1;   // build tiles
+    public const int StorageW = 6, StorageH = 4, BenchW = 6, BenchH = 2, SawW = 4, SawH = 1, NurseryH = 2;   // build tiles
     public const int Pack = 10;
     public const float TileUnits = N * Cube;
     public static int StorageCapacity => (StorageW - 2) * (StorageH - 2) * N * N * Pack;
@@ -137,7 +137,6 @@ public partial class MachineSystem
     static ulong MaskOf(int[] mats) { ulong m = 0; foreach (int i in mats) m |= 1ul << i; return m; }
     static bool Has(ulong mask, int m) => ((mask >> m) & 1ul) != 0;
 
-    static bool IsBench(MachineKind k) => k == MachineKind.Caster || k == MachineKind.Nursery;
 
     static readonly string[] KindNames = { "Склад", "Лесопилка", "Масс-драйвер", "Литейная машина", "Питомник", "Лесник", "Разделитель", "Перекрёсток" };
     public static string NameOf(MachineKind k) => KindNames[(int)k];
@@ -149,7 +148,8 @@ public partial class MachineSystem
     /// Size in cubes.
     public static Vector2Int CubesOf(MachineKind k) =>
         k == MachineKind.Planter ? new Vector2Int(PlanterW, PlanterH) : k == MachineKind.Splitter ? new Vector2Int(SplitterSide, SplitterSide) : k == MachineKind.Crossing ? new Vector2Int(CrossW, CrossH)
-        : k == MachineKind.Launcher ? new Vector2Int(StorageW * N, LauncherH) : k == MachineKind.Sawmill ? new Vector2Int(SawW, SawH) * N : IsBench(k) ? new Vector2Int(BenchW, BenchH) * N : new Vector2Int(StorageW, StorageH) * N;
+        : k == MachineKind.Launcher ? new Vector2Int(StorageW * N, LauncherH) : k == MachineKind.Sawmill ? new Vector2Int(SawW, SawH) * N
+        : k == MachineKind.Nursery ? new Vector2Int(SawW, NurseryH) * N : k == MachineKind.Caster ? new Vector2Int(BenchW, BenchH) * N : new Vector2Int(StorageW, StorageH) * N;
 
     // by MachineKind
     static readonly BuildCatalog.Kind[] CatalogKinds = { BuildCatalog.Kind.Storage, BuildCatalog.Kind.Sawmill, BuildCatalog.Kind.Launcher, BuildCatalog.Kind.Caster, BuildCatalog.Kind.Nursery, BuildCatalog.Kind.Planter, BuildCatalog.Kind.Splitter, BuildCatalog.Kind.Crossing };
@@ -160,8 +160,7 @@ public partial class MachineSystem
     public static BuildCatalog.Option PriceOf(MachineKind k, int mat) => BuildCatalog.OptionOf(CatalogKind(k), mat);
 
     /// Body cubes in local cube coordinates ((0, 0) bottom left). Storage: a ring of build tiles around the hollow
-    /// inside; launcher: the same with two rails on top. Nursery: housings one tile wide at both ends and a worktop of two cubes on top, hollow
-    /// underneath. Sawmill, splitter and crossing: a ring one cube thick. All symmetric, so mirroring moves only the ports and the looks. Casting machine: a bed with the
+    /// inside; launcher: the same with two rails on top. Nursery, sawmill, splitter and crossing: a ring one cube thick. All symmetric, so mirroring moves only the ports and the looks. Casting machine: a bed with the
     /// cup at the input end (its lip is level with the floor of a trough in the neighbouring upper tile).
     public static bool Body(MachineKind k, bool mirrored, int x, int y)
     {
@@ -174,14 +173,10 @@ public partial class MachineSystem
         if (k == MachineKind.Planter) return x == 0 || x == PlanterW - 1 || y == PlanterBase - 1;       // open below for the winch, a bowl on top
         if (k == MachineKind.Splitter) return x == 0 || y == 0 || x == SplitterSide - 1 || y == SplitterSide - 1;
         if (k == MachineKind.Crossing) return x == 0 || y == 0 || x == CrossW - 1 || y == CrossH - 1;
-        if (k == MachineKind.Sawmill) return x == 0 || y == 0 || x == SawW * N - 1 || y == SawH * N - 1;
+        if (k == MachineKind.Sawmill || k == MachineKind.Nursery) return x == 0 || y == 0 || x == SawW * N - 1 || y == CubesOf(k).y - 1;
         if (k == MachineKind.Launcher && y >= StorageH * N) return OnRail(x);
-        if (!IsBench(k))
-        {
-            int tx = x / N, ty = y / N;
-            return tx == 0 || ty == 0 || tx == StorageW - 1 || ty == StorageH - 1;
-        }
-        return x < N || x >= (BenchW - 1) * N || y >= BenchH * N - 2;
+        int tx = x / N, ty = y / N;
+        return tx == 0 || ty == 0 || tx == StorageW - 1 || ty == StorageH - 1;
     }
 
     /// Build mask of one tile of the body (bit y * N + x).
@@ -202,14 +197,13 @@ public partial class MachineSystem
         (0, 1, 1, true), (0, (StorageH - 1) * N + 1, 1, false),
         (StorageW * N - 1, 1, 3, false), (StorageW * N - 1, (StorageH - 1) * N + 1, 3, true),
     };
-    static readonly (int x, int y, int dir, bool output)[] BenchPorts = { (0, 1, 1, false), (BenchW * N - 1, 1, 3, true) };
     static readonly (int x, int y, int dir, bool output)[] SawPorts = { (0, 1, 1, false), (SawW * N - 1, 1, 3, true) };
     static readonly (int x, int y, int dir, bool output)[] CasterPorts = { (BenchW * N - 1, 1, 3, true) };
     static readonly (int x, int y, int dir, bool output)[] PlanterPorts = { (0, 1, 1, false), (PlanterW - 1, PlanterBase, 3, true) };
     static readonly (int x, int y, int dir, bool output)[] SplitterPorts = { (0, 1, 1, false), (SplitterSide - 1, 1, 3, true), (SplitterSide - 1, SplitterSide - 1, 3, true) };
 
     static (int x, int y, int dir, bool output)[] PortsOf(MachineKind k, int turn) =>
-        k == MachineKind.Crossing ? CrossPorts[turn & 3] : k == MachineKind.Sawmill ? SawPorts : k == MachineKind.Nursery ? BenchPorts : k == MachineKind.Caster ? CasterPorts
+        k == MachineKind.Crossing ? CrossPorts[turn & 3] : (k == MachineKind.Sawmill || k == MachineKind.Nursery) ? SawPorts : k == MachineKind.Caster ? CasterPorts
         : k == MachineKind.Planter ? PlanterPorts : k == MachineKind.Splitter ? SplitterPorts : StoragePorts;
 
     /// Height of the belt that serves a port, local cubes.
@@ -282,12 +276,13 @@ public partial class MachineSystem
         }
     }
 
-    /// The bottom of a splitter and of a sawmill is a running belt, all else plain cubes.
+    /// The bottom of a splitter, nursery or sawmill is a running belt, all else plain cubes.
     void BuildBody(Machine m) => ForBody(m, (cx, cy, mask) =>
     {
-        ulong belt = (m.kind == MachineKind.Splitter || m.kind == MachineKind.Sawmill) && cy == m.origin.y ? mask & ((1ul << N) - 1) : 0ul;
+        ulong belt = (m.kind == MachineKind.Splitter || m.kind == MachineKind.Sawmill || m.kind == MachineKind.Nursery) && cy == m.origin.y ? mask & ((1ul << N) - 1) : 0ul;
         if (belt != 0) sim.BuildShape(cx, cy, N, belt, m.mat, BuildCatalog.FlagBuilt | BuildCatalog.FlagConveyor | (m.mirrored ? BuildCatalog.FlagLeft : 0));
-        sim.BuildShape(cx, cy, N, mask & ~belt, m.mat);
+        // Non-valve cells can use the low nibble of the valve id for the visual panel origin.
+        sim.BuildShape(cx, cy, N, mask & ~belt, m.mat, BuildCatalog.HousingFlags(m.origin));
     });
 
     /// The same machine from another material: contents, recipe, a craft under way and port settings stay.
@@ -829,8 +824,8 @@ public partial class MachineSystem
     }
 
     // ------------------------------------------------------------ drawing (OnGUI, after Gfx.SetView)
-    public static readonly Color InCol = new Color(0.35f, 0.9f, 0.45f), OutCol = new Color(1f, 0.6f, 0.2f);
-    static readonly Color Gold = new Color(1f, 0.8f, 0.35f, 0.9f), ClosedCol = new Color(0.55f, 0.55f, 0.58f), SteelCol = new Color(0.7f, 0.73f, 0.78f);
+    public static readonly Color InCol = new Color(0.49f, 0.78f, 0.65f), OutCol = new Color(0.92f, 0.65f, 0.36f);
+    static readonly Color Gold = new Color(1f, 0.8f, 0.35f, 0.9f), ClosedCol = new Color(0.55f, 0.55f, 0.58f), SteelCol = new Color(0.60f, 0.68f, 0.78f);
     GUIStyle center;
 
     public static Rect GuiRect(MachineKind k, Vector2Int origin) => GuiRect(new RectInt(origin, CubesOf(k)));
@@ -844,6 +839,15 @@ public partial class MachineSystem
         if (center == null) center = new GUIStyle(small) { alignment = TextAnchor.MiddleCenter, wordWrap = false };
         foreach (var m in List)
         {
+            if (m.kind != MachineKind.Splitter && m.kind != MachineKind.Crossing)
+            {
+                var origin = m.origin * Cube;
+                var end = origin + m.Size * Cube;
+                var rect = Gfx.WorldRect(origin.x,origin.y,end.x,end.y);
+                if (Event.current.type == EventType.Repaint && rect.xMax > 0 && rect.xMin < Screen.width && rect.yMax > 0 && rect.yMin < Screen.height)
+                    GUI.DrawTextureWithTexCoords(rect, WorkshopArt.Skin(m.kind,m.mat,MatColor(m.mat)),
+                        m.mirrored ? new Rect(1,0,-1,1) : new Rect(0,0,1,1));
+            }
             if (m.kind == MachineKind.Storage) DrawStorage(m);
             else if (m.kind == MachineKind.Launcher) DrawLauncher(m);
             else if (m.kind == MachineKind.Caster) DrawCaster(m);
@@ -851,7 +855,7 @@ public partial class MachineSystem
             else if (m.kind == MachineKind.Splitter) DrawSplitter(m);
             else if (m.kind == MachineKind.Crossing) DrawCrossing(m);
             else if (m.kind == MachineKind.Sawmill) DrawSawmill(m);
-            else DrawBench(m);
+            else DrawNursery(m);
             foreach (var p in m.ports) if (m.kind != MachineKind.Splitter || !p.output) DrawPort(p, m.site == null && (m.kind == MachineKind.Storage ? p.mask != 0 : m.kind == MachineKind.Crossing ? m.splitter.open[LaneOf(m, p)] : m.kind != MachineKind.Launcher || LauncherOpen), 1f);
             if (m == hover || m == Selected) foreach (var p in Parts(m.kind, m.origin)) Gfx.Frame(GuiRect(p), Gold, 2f);
         }
@@ -864,26 +868,15 @@ public partial class MachineSystem
     {
         var r = Gfx.CubeRect(p.cube.x, p.cube.y);
         var c = !open ? ClosedCol : p.output ? OutCol : InCol;
-        Gfx.Fill(r, new Color(c.r, c.g, c.b, 0.8f * alpha));
-        if (!p.output)      // an input also takes what comes one cube higher or lower
-            for (int k = -1; k <= 1; k += 2) Gfx.Fill(Gfx.CubeRect(p.cube.x, p.cube.y + k), new Color(c.r, c.g, c.b, 0.3f * alpha));
+        Gfx.Fill(r,new Color(c.r,c.g,c.b,.34f*alpha));
+        if (!p.output)
+            for (int k=-1;k<=1;k+=2) Gfx.Fill(Gfx.CubeRect(p.cube.x,p.cube.y+k),new Color(c.r,c.g,c.b,.13f*alpha));
         var d = ValveSystem.DirOf(p.dir);
-        var dg = new Vector2(d.x, -d.y);
-        float s = Cube * Gfx.Ppc, w = Mathf.Max(1.5f, Gfx.Ppc * 0.4f);
-        var mid = r.center + new Vector2(0, -s);
-        Vector2 inner = mid - dg * s * 0.4f, outer = mid + dg * s * 1.8f;
-        c.a = 0.95f * alpha;
-        if (p.output) Arrow(inner, outer, w, c); else Arrow(outer, inner, w, c);
-    }
-
-    static void Arrow(Vector2 a, Vector2 b, float w, Color c)
-    {
-        var d = (b - a).normalized;
-        var n = new Vector2(-d.y, d.x);
-        float head = Mathf.Min((b - a).magnitude * 0.4f, Cube * 1.5f * Gfx.Ppc);
-        Gfx.Line(a, b, w, c);
-        Gfx.Line(b, b - d * head + n * head * 0.75f, w, c);
-        Gfx.Line(b, b - d * head - n * head * 0.75f, w, c);
+        var dg = new Vector2(d.x,-d.y);
+        float s = Cube*Gfx.Ppc;
+        var mid = r.center + new Vector2(0,-s) + dg*s*.7f;
+        c.a = .93f*alpha;
+        Gfx.FlowArrow(mid,p.output ? dg : -dg,Mathf.Max(14,2.2f*s),c);
     }
 
     Color MatColor(int m) { Color c = sim.MatTable[m].color; return new Color(c.r, c.g, c.b, 1f); }
@@ -894,7 +887,6 @@ public partial class MachineSystem
         float T = TileUnits;
         float x0 = m.origin.x * Cube + T, y0 = m.origin.y * Cube + T, x1 = m.origin.x * Cube + (StorageW - 1) * T, y1 = m.origin.y * Cube + (StorageH - 1) * T;
         var inside = Gfx.WorldRect(x0, y0, x1, y1);
-        Gfx.Fill(inside, new Color(0.08f, 0.075f, 0.07f, 0.93f));
         int cap = StorageCapacity, total = 0;
         float y = y0;
         for (int mat = 1; mat < Mat.Count; mat++)
@@ -902,14 +894,17 @@ public partial class MachineSystem
             int c = m.stock[mat];
             if (c <= 0) continue;
             total += c;
-            float h = Mathf.Max((y1 - y0) * c / cap, 0.7f);   // every material inside stays visible
+            float h = Mathf.Max(0f, Mathf.Min(y1-y, Mathf.Max((y1-y0)*c/cap, 0.7f))); // keep stock inside the door
+            if (h <= 0) continue;
             Gfx.Fill(Gfx.WorldRect(x0, y, x1, y + h), MatColor(mat));
             y += h;
             Gfx.Fill(Gfx.WorldRect(x0, y - 0.15f, x1, y), new Color(0, 0, 0, 0.35f));
         }
         if (y > y0)   // packed crates: a faint grid over the goods
         {
-            var filled = Gfx.WorldRect(x0, y0, x1, y);
+            var filled = Gfx.WorldRect(x0, y0, x1, Mathf.Min(y,y1));
+            for (float gy = y0+3.5f; gy<Mathf.Min(y,y1); gy+=3.5f)
+                Gfx.Fill(Gfx.WorldRect(x0,gy-0.22f,x1,gy),new Color(0,0,0,0.38f));
             for (float gx = x0 + 4f; gx < x1 - 0.1f; gx += 4f)
             {
                 float px = Gfx.ToGui(new Vector2(gx, 0)).x;
@@ -926,74 +921,55 @@ public partial class MachineSystem
         }
     }
 
-    /// Nursery looks (mirrored with it): a hopper with the inputs over the input housing, a row of pots on the worktop,
-    /// the stack of products over the output housing.
-    void DrawBench(Machine m)
+    void DrawNursery(Machine m)
     {
-        float T = TileUnits, X0 = m.origin.x * Cube, Y0 = m.origin.y * Cube, W = BenchW * T, top = Y0 + BenchH * T;
-        float L(float u) => m.mirrored ? X0 + W - u : X0 + u;
-        Rect R(float u0, float v0, float u1, float v1) => Gfx.WorldRect(Mathf.Min(L(u0), L(u1)), v0, Mathf.Max(L(u0), L(u1)), v1);
+        float w = m.Size.x * Cube, x0 = m.origin.x * Cube, y0 = m.origin.y * Cube;
+        float X(float u) => x0 + (m.mirrored ? w-u : u);
+        Rect R(float u, float y, float width, float height) =>
+            Gfx.WorldRect(X(u)-width/2, y0+y, X(u)+width/2, y0+y+height);
         var r = m.recipe;
-        int inMat = r != null ? r.inMat[0] : 0, outMat = r != null ? r.outMat[0] : 0;
-        // hopper
-        float fill = r != null ? Mathf.Clamp01(m.stock[inMat] / (float)Mathf.Max(1, m.InCap(inMat))) : 0f;
-        if (fill > 0) Gfx.Fill(R(1.2f, top, T - 1.2f, top + 0.4f + fill * 3.6f), MatColor(inMat));
-        Gfx.WorldLine(new Vector2(L(0.2f), top + 4.5f), new Vector2(L(1.4f), top), 0.5f, SteelCol);
-        Gfx.WorldLine(new Vector2(L(T - 0.2f), top + 4.5f), new Vector2(L(T - 1.4f), top), 0.5f, SteelCol);
-        // flow arrow in the hollow under the worktop
-        var a = Gfx.ToGui(new Vector2(L(T + 3f), Y0 + 6f));
-        var b = Gfx.ToGui(new Vector2(L(W - T - 3f), Y0 + 6f));
-        Arrow(a, b, Mathf.Max(1f, Gfx.Ppc * 0.3f), new Color(1f, 0.8f, 0.3f, 0.35f));
+        int input = r.inMat[0], output = r.outMat[0];
+        int count = m.stock[input], ready = m.output[output];
+        float u = m.crafting ? Mathf.Clamp01(m.progress/r.seconds) : 0;
+        // A single batch goes from feed hopper to pot to the output chute.
+        if (count > 0) GUI.DrawTexture(R(2,3,3.8f,4.6f),ToolIcons.Item(input));
+        if (m.crafting)
         {
-            // a row of pots on the worktop, their sprouts grow with the craft
-            float u = m.crafting ? Mathf.Clamp01(m.progress / r.seconds) : 0f;
-            for (int k = 0; k < 5; k++)
+            if (u < 0.22f) GUI.DrawTexture(R(Mathf.Lerp(2,8,u/0.22f),2+u*22,3.4f,3.4f),ToolIcons.Item(input));
+            for (int k=0;k<3;k++)
             {
-                float x = T + 3.2f + k * (W - 2f * T - 6.4f) / 4f;
-                Gfx.Fill(R(x - 1.3f, top, x + 1.3f, top + 1.4f), new Color(0.62f, 0.33f, 0.2f));
-                Gfx.Fill(R(x - 1.5f, top + 1.1f, x + 1.5f, top + 1.6f), new Color(0.72f, 0.4f, 0.25f));
-                if (m.crafting) DrawSprout(new Vector2(L(x), top + 1.6f), Mathf.Clamp01(u * 1.3f - k * 0.06f));
+                float t = Mathf.InverseLerp(0.09f+0.19f*k,0.36f+0.22f*k,u);
+                if (t > 0 && (k<2 || u<0.84f))
+                    GUI.DrawTexture(R(8+8*k,7.1f,4.7f*t,5.1f*t),ToolIcons.Sprout);
+            }
+            if (u >= 0.84f)
+            {
+                float t = Mathf.InverseLerp(0.84f,1,u);
+                GUI.DrawTexture(R(24+6*t,7.1f-4.8f*t,4.2f,4.6f),ToolIcons.Item(output));
             }
         }
-        // products waiting for the output
-        int outN = r != null ? m.output[outMat] : 0;
-        if (outN > 0)
-        {
-            float h = Mathf.Clamp01(outN / (float)Mathf.Max(1, m.OutCap(outMat))) * 5f + 0.4f;
-            Gfx.Fill(R(W - T + 0.6f, top, W - 0.6f, top + h), MatColor(outMat));
-            for (float v = top + 0.8f; v < top + h; v += 0.8f) Gfx.Fill(R(W - T + 0.6f, v - 0.08f, W - 0.6f, v), new Color(0, 0, 0, 0.35f));
-        }
-        // progress bar
-        if (r != null)
-        {
-            var bar = R(T, top + 5.5f, W - T, top + 6.3f);
-            Gfx.Fill(bar, new Color(0, 0, 0, 0.6f));
-            float u = m.crafting ? Mathf.Clamp01(m.progress / r.seconds) : 0f;
-            if (u > 0) Gfx.Fill(R(T, top + 5.5f, T + (W - 2f * T) * u, top + 6.3f), new Color(1f, 0.8f, 0.3f, 0.9f));
-            if (Gfx.Ppc >= 2.5f && !InfoMode)
-            {
-                string txt = $"{r.name}:  {MaterialDB.Names[inMat]} {m.stock[inMat]}/{m.InCap(inMat)}  →  {MaterialDB.Names[outMat]} {outN}/{m.OutCap(outMat)}";
-                var w = center.CalcSize(new GUIContent(txt)).x;
-                var tr = new Rect(bar.center.x - w * 0.5f, bar.y - 20, w, 18);
-                Gfx.Fill(new Rect(tr.x - 4, tr.y + 1, w + 8, 16), new Color(0, 0, 0, 0.55f));
-                GUI.Label(tr, txt, center);
-            }
-        }
+        if (ready > 0) GUI.DrawTexture(R(30,3,3.65f,5.3f),ToolIcons.Item(output));
+        Gfx.Fill(R(w/2,14.3f,w-4,0.85f),new Color(0.04f,0.08f,0.12f));
+        if (u>0) Gfx.Fill(R(2+(w-4)*u/2,14.3f,(w-4)*u,0.85f),new Color(0.66f,0.79f,0.34f));
+        if (Gfx.Ppc >= 2.5f && !InfoMode)
+            Caption(x0+w/2,y0+m.Size.y*Cube+1,$"{MaterialDB.Names[input]} {count}/{m.InCap(input)}  →  {MaterialDB.Names[output]} {ready}/{m.OutCap(output)}");
     }
 
     /// Sawmill, a conveyor on whose way the logs become planks: the pile of logs behind the input, one log riding out
     /// of it under three saws set in the roof (behind each saw it is cut once more), the stack of planks at the output.
     void DrawSawmill(Machine m)
     {
-        const float C = Cube, W = SawW * N * C, H = SawH * N * C, Floor = C, Roof = H - C, Thick = 1f, LogW = 2.7f;
+        const float C = Cube, W = SawW * N * C, H = SawH * N * C, Floor = C, Roof = H - C, Thick = 1f, LogW = 1.98f;
         float X0 = m.origin.x * C, Y0 = m.origin.y * C;
         float L(float u) => m.mirrored ? X0 + W - u : X0 + u;
         Rect R(float u0, float v0, float u1, float v1) => Gfx.WorldRect(Mathf.Min(L(u0), L(u1)), Y0 + v0, Mathf.Max(L(u0), L(u1)), Y0 + v1);
         var r = m.recipe;
         int inMat = r.inMat[0], outMat = r.outMat[0], outN = m.output[outMat];
         Color log = MatColor(inMat), plank = MatColor(outMat), dark = new Color(0, 0, 0, 0.45f);
-        Gfx.Fill(R(C, Floor, W - C, Roof), new Color(0.09f, 0.085f, 0.08f, 0.93f));
-        // the buffer: every log it holds, three side by side in a row
+        var enamel = new Color(0.76f, 0.36f, 0.135f);
+        Gfx.Fill(R(5, Roof - 1.1f, 6.4f, Roof), dark);
+        Gfx.Fill(R(5.2f, Roof - 0.95f, 6.2f, Roof - 0.2f), m.crafting ? Gold : enamel);
+        // Input buffer, three logs per row.
         for (int k = 0; k < Mathf.Min(m.stock[inMat], 12); k++)
         {
             float a = C + 0.2f + k % 3 * LogW, v = Floor + k / 3 * Thick;
@@ -1001,7 +977,7 @@ public partial class MachineSystem
             Gfx.Fill(R(a + LogW - 0.7f, v + 0.12f, a + LogW - 0.2f, v + Thick - 0.24f), Color.Lerp(log, plank, 0.7f));     // the cut end
         }
         // the log being sawn: solid before the saws, sliced and pale behind them
-        const float From = 5.4f, To = 25.6f, Len = 4.6f, Tall = 1.7f;
+        const float From = 4.0f, To = 27.6f, Len = 4.6f, Tall = 1.7f;
         if (m.crafting)
         {
             float tail = Mathf.Lerp(From, To - Len, Mathf.Clamp01(m.progress / r.seconds)), head = tail + Len;
@@ -1022,7 +998,7 @@ public partial class MachineSystem
             Gfx.Fill(R(a, v, a + 2.05f, v + board * 0.8f), plank);
         }
         // saws: they stand out of the roof and reach down through the log
-        float spin = m.crafting ? Time.time * 700f * (m.mirrored ? -1f : 1f) : 0f, size = 6.6f * Gfx.Ppc;
+        float spin = m.crafting ? Time.time * 700f * (m.mirrored ? -1f : 1f) : 0f, size = 6.3f * Gfx.Ppc;
         var gm = GUI.matrix;
         for (int k = 0; k < SawAt.Length; k++)
         {
@@ -1030,7 +1006,8 @@ public partial class MachineSystem
             GUIUtility.RotateAroundPivot(spin + k * 17f, c);
             GUI.DrawTexture(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size), ToolIcons.SawBlade);
             GUI.matrix = gm;
-            Gfx.Fill(R(SawAt[k] - 0.8f, Roof - 1.2f, SawAt[k] + 0.8f, Roof + 0.4f), new Color(0.25f, 0.26f, 0.3f));      // the motor on its axle
+            Gfx.Fill(R(SawAt[k] - 0.85f, Roof - 1.25f, SawAt[k] + 0.85f, Roof + 0.45f), enamel);
+            Gfx.Fill(R(SawAt[k] - 0.42f, Roof - 0.82f, SawAt[k] + 0.42f, Roof + 0.02f), SteelCol);
         }
         if (Gfx.Ppc < 2.5f || InfoMode) return;
         string txt = $"{MaterialDB.Names[inMat]} {m.stock[inMat]}/{m.InCap(inMat)}  →  {MaterialDB.Names[outMat]} {outN}/{m.OutCap(outMat)}";
@@ -1040,7 +1017,7 @@ public partial class MachineSystem
         Gfx.Fill(new Rect(tr.x - 4, tr.y + 1, w + 8, 16), new Color(0, 0, 0, 0.55f));
         GUI.Label(tr, txt, center);
     }
-    static readonly float[] SawAt = { 13.2f, 17.4f, 21.6f };       // units from the input end
+    static readonly float[] SawAt = { 10.4f, 17.4f, 24.4f };       // units from the input end
 
     /// Casting machine, after a real ingot casting line (a tundish pouring into moulds on an endless chain): the cup
     /// with the melt at the input end, moulds riding to the output end while their metal goes from glowing to solid.
@@ -1060,7 +1037,7 @@ public partial class MachineSystem
         float x0 = 8f * C, x1 = 20f * C, y = 4f * C + 0.9f;
         const int moulds = 6;
         float pitch = (x1 - x0) / moulds, u = m.crafting ? Mathf.Clamp01(m.progress / r.seconds) : 0f;
-        Gfx.Fill(R(x0, 4f * C, x1, 4f * C + 0.8f), new Color(0.12f, 0.12f, 0.13f));
+        Gfx.Fill(R(x0, 4f * C, x1, 4f * C + 0.8f), new Color(0.09f, 0.13f, 0.19f));
         for (float x = x0 + Mathf.Repeat(u * pitch, 1.6f); x < x1 - 0.4f; x += 1.6f) Gfx.Fill(R(x, 4f * C + 0.15f, x + 0.7f, 4f * C + 0.65f), SteelCol);
         int poured = m.crafted + (m.crafting ? 1 : 0);
         for (int k = 0; k < moulds; k++)
@@ -1068,11 +1045,11 @@ public partial class MachineSystem
             float x = x0 + (k + (m.crafting ? u : 1f)) * pitch - pitch;      // the first mould slides in from under the spout
             float a = Mathf.Max(x + 0.4f, x0), b = Mathf.Min(x + pitch - 0.4f, x1);
             if (b <= a) continue;
-            Gfx.Fill(R(a, y, b, y + 2.6f), new Color(0.2f, 0.19f, 0.19f));
+            Gfx.Fill(R(a, y, b, y + 2.6f), new Color(0.17f, 0.21f, 0.28f));
             if (k < poured && b - a > 1.2f) Gfx.Fill(R(a + 0.5f, y + 0.7f, b - 0.5f, y + 2.6f), GlowColor(metal, Mathf.Lerp(hotT, HotShare * hotT, (k + u) / moulds)));
         }
         // spout from the cup over the first mould, and the stream while pouring
-        Gfx.Fill(R(6f * C, 6.2f * C, 9.2f * C, 6.7f * C), new Color(0.27f, 0.25f, 0.24f));
+        Gfx.Fill(R(6f * C, 6.2f * C, 9.2f * C, 6.7f * C), new Color(0.24f, 0.29f, 0.37f));
         if (m.crafting && u < 0.6f) Gfx.Fill(R(8.6f * C, y + 1.4f, 9f * C, 6.2f * C), melt);
         // ingots waiting for the output
         int outN = m.output[outMat];

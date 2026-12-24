@@ -32,12 +32,12 @@
 | плавильня | **не здание**: постройка игрока из камня, клапанов, лент и желобов, плавит физикой. Пример — `App.SmeltTest` |
 | литейная машина, выплавка/формовка слитков | `MachineKind.Caster` |
 | лесник, машина для деревьев, лебёдка | `MachineKind.Planter` (`Planter.cs`), дерево — `TreeGrowth` (`Trees.cs`) |
-| питомник, саженцы | `MachineKind.Nursery`, `Mat.Sapling` |
+| питомник, саженцы | `MachineKind.Nursery`, `Mat.Sapling`, корпус 4×2 и порты `SawPorts`, отрисовка `DrawNursery` |
 | разделитель, развилка, I и II | `MachineKind.Splitter` (`Splitter.cs`), I — нижний выход, II — верхний |
 | перекрёсток, крест-накрест | `MachineKind.Crossing` (`Crossing.cs`): варианты R — `CrossPorts`, `Machine.turn` |
 | поставить поверх ленты, заменить блоки | `BuildUI.GoesOver`/`Replaceable`/`ClearUnder`; клапан вровень с лентой — `LevelBelt`, `Valve.belt` |
 | отмена, Ctrl+Z | `Undo.cs`: `Deed` — последнее действие, `Undo`, `PutBack` |
-| стрелка на клапане | `ValveCubes` и шеврон в `ShadeSolid` (`ren`), направление — `ValveDir` |
+| стрелка на клапане | `ValveCubes` и стрелка с боковыми полосами для фильтра в `ShadeSolid` (`ren`), направление — `ValveDir` |
 | груз высыпался за стену, крюк в узком месте | `Reach.Find` — свободные связные кубы, `FluidSim.DropInto` кладёт по маске |
 | дырка в начале жёлоба или ленты | `BuildUI.Grip` (откуда начинается линия), `branch` в `Plan` |
 | чаша, буфер бура или лесника | настоящие кубы в мире: `DrillSystem.Bowl`, `MS.PlanterBowl`; кладёт `FluidSim.DropIn`, на ленту берёт `PortK` (`\|16`) |

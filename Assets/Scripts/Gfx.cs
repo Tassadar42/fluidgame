@@ -5,6 +5,18 @@ using UnityEngine;
 /// plus small debris particles flying off hit blocks.
 public static class Gfx
 {
+    public static void FlowArrow(Vector2 center,Vector2 direction,float length,Color tint,bool filtered=false)
+    {
+        var matrix = GUI.matrix;
+        var color = GUI.color;
+        GUIUtility.RotateAroundPivot(Mathf.Atan2(direction.y,direction.x)*Mathf.Rad2Deg,center);
+        GUI.color = color*tint;
+        GUI.DrawTexture(new Rect(center.x-length*.5f,center.y-length*.5f,length,length),
+            filtered ? ToolIcons.FilterArrow : ToolIcons.FlowArrow);
+        GUI.color = color;
+        GUI.matrix = matrix;
+    }
+
     public static Vector2 Cam;      // world position of the screen's bottom-left corner
     public static float Ppc = 1f;   // pixels per world unit
 
@@ -53,6 +65,16 @@ public static class Gfx
     public static void WorldLine(Vector2 a, Vector2 b, float widthUnits, Color c) =>
         Line(ToGui(a), ToGui(b), Mathf.Max(1f, widthUnits * Ppc), c);
 
+    public static void Rotor(Vector2 world, float diameter, float degrees, Texture2D sprite)
+    {
+        var pivot = ToGui(world);
+        float side = diameter * Ppc;
+        var old = GUI.matrix;
+        GUIUtility.RotateAroundPivot(degrees,pivot);
+        GUI.DrawTexture(new Rect(pivot.x-side/2,pivot.y-side/2,side,side),sprite);
+        GUI.matrix = old;
+    }
+
     public static Color Shade(Color c, float k) => new Color(c.r * k, c.g * k, c.b * k, c.a);
 
     // ------------------------------------------------------------ debris
@@ -95,5 +117,285 @@ public static class Gfx
             c.a = Mathf.Clamp01(b.life * 4f);
             Fill(new Rect(g.x - s * 0.5f, g.y - s * 0.5f, s, s), c);
         }
+    }
+}
+
+// Fixed parts are baked once per material in local world units. Transparent cutouts
+// keep the real belts, charge indicators, molten metal and inventory visible.
+public static class WorkshopArt
+{
+    static readonly Dictionary<(MachineKind, int), Texture2D> skins = new Dictionary<(MachineKind, int), Texture2D>();
+    static readonly Color Ink = new Color32(22,30,43,255), Iron = new Color32(66,82,106,255),
+        Edge = new Color32(155,173,187,255), Rust = new Color32(186,88,37,255),
+        Light = new Color32(255,194,84,255), Glass = new Color32(74,111,124,255);
+
+    sealed class Plate
+    {
+        const int Scale = 5;
+        readonly int w, h;
+        readonly Color32[] color;
+        public Plate(int width, int height)
+        {
+            w = width * Scale; h = height * Scale;
+            color = new Color32[w * h];
+        }
+
+        public void Rect(float x, float y, float right, float top, Color c)
+        {
+            int a = Mathf.Max(0, Mathf.RoundToInt(x * Scale)), b = Mathf.Min(w, Mathf.RoundToInt(right * Scale));
+            int low = Mathf.Max(0, Mathf.RoundToInt(y * Scale)), high = Mathf.Min(h, Mathf.RoundToInt(top * Scale));
+            Color32 value = c;
+            for (int j = low; j < high; j++)
+                for (int i = a; i < b; i++) color[j*w+i] = value;
+        }
+
+        public void Panel(float x, float y, float right, float top, Color c)
+        {
+            Rect(x,y,right,top,Ink);
+            Rect(x+0.18f,y+0.2f,right-0.18f,top-0.18f,c);
+            if (top-y>2 && right-x>2)
+            {
+                Rect(x+0.2f,y+0.4f,right-0.2f,y+(top-y)*0.29f,Gfx.Shade(c,0.83f));
+                Rect(x+0.2f,y+0.48f,x+0.52f,top-0.4f,Color.Lerp(c,Edge,0.26f));
+                Rect(right-0.68f,y+0.4f,right-0.2f,top-0.4f,Gfx.Shade(c,0.73f));
+            }
+            Rect(x+0.2f,top-0.42f,right-0.2f,top-0.2f,Color.Lerp(c,Edge,0.55f));
+            Rect(x+0.2f,y+0.2f,right-0.2f,y+0.48f,Gfx.Shade(c,0.60f));
+        }
+
+        public void Beam(float x, float y, float right, float top, float half, Color c)
+        {
+            int count = Mathf.CeilToInt(Mathf.Max(Mathf.Abs(right-x), Mathf.Abs(top-y)) * Scale);
+            for (int i=0; i<=count; i++)
+            {
+                float u = (float)i / Mathf.Max(1,count);
+                float a = Mathf.Lerp(x,right,u), b = Mathf.Lerp(y,top,u);
+                Rect(a-half,b-half,a+half,b+half,c);
+            }
+        }
+
+        public void Bolt(float x, float y)
+        {
+            Rect(x-0.52f,y-0.52f,x+0.52f,y+0.52f,Ink);
+            Rect(x-0.34f,y-0.20f,x+0.27f,y+0.36f,Edge);
+        }
+
+        public Texture2D Finish()
+        {
+            var t = new Texture2D(w,h,TextureFormat.RGBA32,true) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            t.SetPixels32(color);
+            t.Apply(true, true);
+            return t;
+        }
+    }
+
+    static readonly Dictionary<int,Texture2D> frames = new Dictionary<int,Texture2D>();
+    static readonly Texture2D[] bits = new Texture2D[6];
+
+    public static Texture2D DrillFrame(int mat,Color material)
+    {
+        if (frames.TryGetValue(mat,out var t)) return t;
+        var p = new Plate(12,20);
+        Color trim = mat==Mat.Wood ? new Color32(161,94,49,255) : Color.Lerp(material,Edge,.26f);
+        for (int i=0;i<2;i++)
+        {
+            float x = i*10, sign = 1-i*2;
+            p.Beam(x+1,4,x+1+sign*3,8,.57f,Ink);
+            p.Beam(x+1,4,x+1+sign*3,8,.33f,Rust);
+            p.Panel(x,0,x+2,20,trim);
+            p.Rect(x+.4f,1,x+.75f,19,Gfx.Shade(trim,1.28f));
+            p.Panel(x,0,x+2,1.8f,Iron);
+            p.Panel(x,18,x+2,20,Iron);
+            p.Bolt(x+1,19);
+            p.Bolt(x+1,1);
+            for(int k=0;k<3;k++) p.Rect(x+.2f,11+2*k,x+1.8f,11.55f+2*k,Iron);
+        }
+        p.Panel(0,8,12,10,trim);
+        p.Panel(2,7,10,8.6f,Iron);
+        p.Panel(4,6.2f,8,9.6f,Ink);
+        for(int k=0;k<5;k++) p.Rect(4.6f+k*.6f,6.8f,5+k*.6f,9,Edge);
+        p.Panel(3.6f,6,4.6f,9.7f,Rust);
+        p.Panel(7.4f,6,8.4f,9.7f,Rust);
+        p.Bolt(1,9); p.Bolt(11,9);
+        return frames[mat]=p.Finish();
+    }
+
+    public static Texture2D DrillBit(int phase)
+    {
+        if (bits[phase]!=null) return bits[phase];
+        var p = new Plate(14,12);
+        p.Panel(4,9,10,12,Iron);
+        p.Panel(1,6,13,10.5f,Rust);
+        p.Panel(0,5,14,7,Iron);
+        p.Bolt(2,8.7f); p.Bolt(12,8.7f);
+        p.Rect(3.4f,7.5f,10.6f,9.7f,Ink);
+        for(int k=0;k<3;k++) p.Beam(4+k*2.3f,8,4.9f+k*2.3f,9.3f,.42f,Light);
+        for(int k=0;k<3;k++)
+        {
+            float x=1+4*k, y=k==1 ? 0 : .8f;
+            p.Panel(x,y+1,x+4,5.6f,Iron);
+            p.Panel(x+.7f,y,x+3.3f,y+1.8f,Edge);
+            for(int j=0;j<3;j++)
+            {
+                float h=y+1.6f+j*1.36f;
+                float dx=Mathf.Repeat(phase*.6f+j*1.1f,3.4f);
+                p.Beam(x+.3f+dx,h,x+.96f+dx,h+.8f,.27f,Edge);
+            }
+        }
+        return bits[phase]=p.Finish();
+    }
+
+    public static Texture2D Skin(MachineKind kind, int mat, Color material)
+    {
+        if (skins.TryGetValue((kind,mat),out var texture)) return texture;
+        var size = MachineSystem.CubesOf(kind) * FluidSim.Cube;
+        int w = size.x, h = size.y;
+        var p = new Plate(w,h);
+        Color trim = mat == Mat.Wood ? new Color32(161,94,49,255) : Color.Lerp(material,Edge,0.26f);
+        Color low = Color.Lerp(trim,Ink,0.45f);
+        if (kind == MachineKind.Storage || kind == MachineKind.Launcher)
+        {
+            bool depot = kind == MachineKind.Storage;
+            float roof = MachineSystem.StorageH * MachineSystem.TileUnits;
+            p.Panel(0,0,w,roof,low);
+            p.Panel(0,0,w,2.6f,Iron);
+            p.Panel(0,2.6f,w,6.6f,trim);
+            p.Panel(6,6,w-6,roof-6,Iron);
+            p.Rect(7,7,w-7,roof-7,Ink);
+            for (int side=0; side<2; side++)
+            {
+                float x = side == 0 ? 0 : w-6;
+                p.Panel(x,1,x+6,roof-4,trim);
+                p.Panel(x+1,5,x+5,roof-7,low);
+                for (int j=0; j<5; j++) p.Rect(x+1.6f,9+j*2,x+4.4f,9.8f+j*2,Ink);
+                for (int j=0; j<2; j++)
+                {
+                    float y = j == 0 ? 1 : roof-8;
+                    p.Panel(x,y,x+6,y+3,Iron);
+                    p.Bolt(x+3,y+1.5f);
+                }
+            }
+            if (depot)
+            {
+                // Recessed rolling shutter and pair of folding door braces behind the stock.
+                for (int j=0;j<8;j++)
+                {
+                    int y=8+j*2;
+                    p.Rect(8,y,40,y+1.8f,Color.Lerp(Ink,Iron,0.46f-0.027f*j));
+                    p.Rect(8,y+1.5f,40,y+1.8f,Color.Lerp(Ink,Iron,0.57f));
+                }
+                for (int x=8; x<=24; x+=16)
+                {
+                    p.Beam(x+1,9,x+15,23,0.59f,Ink);
+                    p.Beam(x+1,9,x+15,23,0.32f,low);
+                    p.Beam(x+1,23,x+15,9,0.58f,Ink);
+                    p.Beam(x+1,23,x+15,9,0.32f,low);
+                    p.Bolt(x+8,16);
+                }
+                p.Panel(23.3f,7.5f,24.7f,24.5f,Iron);
+                p.Rect(22,14.6f,26,17.4f,Ink);
+                p.Rect(22.6f,15.2f,25.4f,16.8f,Rust);
+                // Clerestory glazing above the cargo door.
+                for (int x=6;x<w-6;x+=6)
+                {
+                    p.Panel(x,roof-7,x+6,roof-2,Glass);
+                    p.Beam(x+1,roof-5.8f,x+3,roof-3.8f,0.23f,Edge);
+                }
+                p.Panel(0,roof-2.6f,w,roof,Iron);
+                for (int x=2;x<w;x+=5) p.Rect(x,roof-2.3f,x+0.44f,roof-0.4f,Ink);
+                for (int x=8;x<w-8;x+=4) p.Beam(x,3,x+2,5,0.44f,Rust);
+                p.Panel(w/2-4,roof-8,w/2+4,roof-5,Ink);
+                p.Rect(w/2-2,roof-7,w/2+2,roof-6,Light);
+            }
+            else
+            {
+                p.Panel(0,roof-5,w,roof,Iron);
+                // Stacked accelerators and breech behind the variable charge lights.
+                p.Rect(w/2-4,roof-7,w/2+4,h,Ink);
+                p.Panel(w/2-9,roof-7,w/2+9,roof+1,Iron);
+                for (int side=0;side<2;side++)
+                {
+                    float x = side == 0 ? 3 : w-15;
+                    p.Panel(x,roof-6,x+12,roof-1,low);
+                    for (int k=1;k<5;k++) p.Rect(x+2*k,roof-5,x+2*k+1,roof-2,Rust);
+                    float rail = side==0 ? w/2-8 : w/2+4;
+                    p.Rect(rail,roof,rail+4,h,Iron);
+                    p.Rect(rail+1,roof,rail+1.7f,h,Edge);
+                    p.Panel(rail,roof,rail+4,roof+6,trim);
+                    float foot = side==0 ? 7 : w-7, shoulder=side==0 ? w/2-8 : w/2+8;
+                    p.Beam(foot,roof,shoulder,roof+14,0.9f,Ink);
+                    p.Beam(foot,roof,shoulder,roof+14,0.54f,trim);
+                    p.Panel(rail-0.6f,h-1.6f,rail+4.6f,h,Edge);
+                }
+                for (int k=0;k<7;k++)
+                {
+                    float y = Mathf.Lerp(roof+2,h-2.6f,k/6f);
+                    p.Panel(w/2-9,y-1.5f,w/2-3.5f,y+1.5f,Rust);
+                    p.Panel(w/2+3.5f,y-1.5f,w/2+9,y+1.5f,Rust);
+                }
+                p.Panel(w/2-6,1,w/2+6,6,Iron);
+                for (int k=-2;k<=2;k++) p.Rect(w/2+k*2-0.5f,2,w/2+k*2+0.5f,5,Rust);
+            }
+        }
+        else if (kind == MachineKind.Nursery)
+        {
+            p.Panel(0,2,w,h,low);
+            for (int i=0;i<3;i++)
+            {
+                float x=4+i*8;
+                p.Panel(x,3.3f,x+8,14,Glass);
+                p.Beam(x+1,10,x+3.5f,12.5f,0.2f,Edge);
+                p.Rect(x+1,4,x+7,7.5f,new Color32(43,68,74,255));
+                p.Panel(x+1.4f,3.8f,x+6.6f,6.5f,new Color32(146,68,41,255));
+                p.Panel(x+0.9f,6,x+7.1f,7.3f,Rust);
+                p.Rect(x+1.6f,7,x+6.4f,7.5f,new Color32(67,43,37,255));
+                p.Rect(x+2,12.7f,x+6,13.2f,Light);
+            }
+            p.Panel(0,2,w,3.7f,trim);
+            for (int u=6;u<w;u+=4) p.Bolt(u,2.8f);
+            p.Panel(0,13.5f,w,h,Iron);
+            for (int k=0;k<2;k++)
+            {
+                float x = k*(w-4);
+                p.Panel(x,2,x+4,14,trim);
+                p.Panel(x+0.25f,3,x+3.75f,9,Ink);
+                p.Bolt(x+2,11.5f);
+            }
+        }
+        else if (kind == MachineKind.Caster)
+        {
+            p.Panel(0,0,16,8,trim);
+            p.Panel(12,8,16,h,Iron);
+            p.Panel(16,4,40,8,low);
+            p.Panel(40,0,48,h,trim);
+            p.Panel(41,4,47,14,Iron);
+            for (int k=0;k<4;k++) p.Rect(42,6+1.6f*k,46,6.6f+1.6f*k,Ink);
+            p.Panel(1,1,15,7,Iron);
+            for (int k=0;k<5;k++) p.Rect(3+2.2f*k,2,4+2.2f*k,6,Rust);
+            for (int k=0;k<6;k++) p.Bolt(18+k*4,6);
+        }
+        else if (kind == MachineKind.Planter)
+        {
+            p.Panel(0,0,w,8,low);
+            p.Panel(0,6,w,8,trim);
+            for (int k=0;k<2;k++)
+            {
+                float x=k*(w-2);
+                p.Panel(x,0,x+2,h,trim);
+                p.Panel(x,h-2,x+2,h,Iron);
+                p.Bolt(x+1,7);
+            }
+        }
+        else if (kind == MachineKind.Sawmill)
+        {
+            p.Panel(0,2,w,h,trim);
+            p.Rect(2,2,w-2,h-2,Ink);
+            p.Rect(2,2.1f,w-2,2.5f,Iron);
+            p.Panel(0,h-2,w,h,Iron);
+            p.Rect(1,h-2,w-1,h-1.55f,Rust);
+            p.Bolt(1,h-1);
+            p.Bolt(w-1,h-1);
+        }
+        return skins[(kind,mat)] = p.Finish();
     }
 }

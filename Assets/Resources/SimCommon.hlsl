@@ -22,6 +22,7 @@
 #define CELL_UNDER (1u << 26)      // ... the lower cube of a step: it closes the corner between two upper ones
 #define CELL_RISE_LEFT (1u << 27)  // ... the slope goes up to the left (else to the right)
 #define CELL_RICH (1u << 28)       // CellFlags: cube of a rich vein: only a drill takes ore from it, fire does not touch it
+#define CELL_HOUSING (1u << 29)  // machine panel, bits 16..19 hold origin modulo four cubes (never a valve)
 #define RICH_MELT 9999.0           // its melting point, whatever the ore (MaterialDB.RichMeltT)
 #define LINING 0.05          // troughs, belts and valves of a material that does not burn are lined: they conduct this share
 #define TROUGH_H 3          // height of that wall in cubes
@@ -45,6 +46,9 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_SAND 18
 #define MAT_WATER 7
 #define MAT_SLAG 10
+#define MAT_LOOSE_DIRT 20
+#define MAT_GRAVEL 21
+#define MAT_BASALT_GRAVEL 22
 #define MAT_LOGS 23
 #define MAT_LITTER 24
 #define MAT_COPPER_ORE 25

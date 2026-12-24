@@ -678,10 +678,10 @@ public class PlayerTools
         {
             case Tool.Grab: icon = ToolIcons.Hook; hot = new Vector2(0.39f, 0.8f); pivot = new Vector2(0.5f, 0.1f); break;
             case Tool.Deconstruct: icon = ToolIcons.Wrench; hot = new Vector2(0.7f, 0.3f); pivot = new Vector2(0.17f, 0.83f); break;
-            case Tool.Ignite: icon = ToolIcons.Torch; hot = new Vector2(0.68f, 0.33f); pivot = new Vector2(0.15f, 0.85f); break;
+            case Tool.Ignite: icon = ToolIcons.Torch; hot = new Vector2(.50f,.29f); pivot = new Vector2(.375f,.91f); break;
             default:
                 int m = (int)sim.ProbeData[0];
-                if (m == Mat.Wood || m == Mat.Leaves || m == Mat.Logs || m == Mat.Litter) { icon = ToolIcons.Axe; hot = new Vector2(0.72f, 0.3f); pivot = new Vector2(0.25f, 0.88f); }
+                if (m == Mat.Wood || m == Mat.Leaves || m == Mat.Logs || m == Mat.Litter) { icon = ToolIcons.Axe; hot = new Vector2(.81f,.39f); pivot = new Vector2(.21f,.89f); }
                 else if (m == Mat.Dirt || m == Mat.LooseDirt || m == Mat.Sand) { icon = ToolIcons.Shovel; hot = new Vector2(0.12f, 0.88f); pivot = new Vector2(0.83f, 0.17f); }
                 else { icon = ToolIcons.Pickaxe; hot = new Vector2(0.67f, 0.33f); pivot = new Vector2(0.15f, 0.85f); }
                 break;

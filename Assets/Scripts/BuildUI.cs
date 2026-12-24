@@ -785,7 +785,7 @@ public partial class BuildUI
             if (Selected.kind == BuildCatalog.Kind.Valve)
             {
                 var d = ValveSystem.DirOf(Rotation);
-                Arrow(box.center, new Vector2(d.x, -d.y), box.width * 1.1f, Mathf.Max(2f, box.width * 0.07f));
+                Gfx.FlowArrow(box.center,new Vector2(d.x,-d.y),box.width,DirectionColor,Selected.filter);
             }
 
             string txt;
@@ -821,7 +821,7 @@ public partial class BuildUI
             bool clash = Sites.Overlaps(foot) || Machines.Overlaps(foot) || (!swap && Drills.Overlaps(foot));
             bool lane = !swap && LaneHit(foot, DrillSystem.Body);
             if (lane) WarnLane(foot);
-            DrillSystem.DrawRig(ghost, clash ? new Color(1f, 0.3f, 0.25f) : mc, false, 0.55f);
+            DrillSystem.DrawRig(ghost, mc, false, 0.55f, clash);
             DrillSystem.DrawPorts(pos, true, 0.9f);
             Frame(Gfx.WorldRect(foot.xMin * FluidSim.Cube, foot.yMin * FluidSim.Cube, foot.xMax * FluidSim.Cube, foot.yMax * FluidSim.Cube),
                 clash || lane || blocked > 0 ? new Color(1f, 0.3f, 0.25f, 0.8f) : border, 1f);
@@ -855,7 +855,7 @@ public partial class BuildUI
             for (int i = 0; kind == MachineKind.Crossing && i < ports.Count; i += 2)      // where each stream goes
             {
                 Vector2 from = CubeRect(ports[i].cube.x, ports[i].cube.y).center, to = CubeRect(ports[i + 1].cube.x, ports[i + 1].cube.y).center;
-                Arrow((from + to) * 0.5f, (to - from).normalized, (to - from).magnitude, Mathf.Max(2f, ppc * 0.6f));
+                Gfx.FlowArrow((from + to) * 0.5f, (to - from).normalized, (to - from).magnitude, DirectionColor);
             }
             string ground = kind == MachineKind.Planter && old == null ? DrawDrop(origin) : null;
             var rect = new RectInt(origin, s);
@@ -968,16 +968,7 @@ public partial class BuildUI
         if (!any) GUI.Label(new Rect(paletteRect.x + 8, y, PaletteW - 16, 38), "<color=#aaa>Пусто. Стройке материалы приносят захватом (G).</color>", labelSmall);
     }
 
-    static void Arrow(Vector2 c, Vector2 d, float len, float w) => Arrow(c, d, len, w, new Color(1f, 0.8f, 0.3f, 0.95f));
-
-    static void Arrow(Vector2 c, Vector2 d, float len, float w, Color col)
-    {
-        var tip = c + d * len * 0.5f;
-        var n = new Vector2(-d.y, d.x);
-        Gfx.Line(c - d * len * 0.5f, tip, w, col);
-        Gfx.Line(tip, tip - d * len * 0.25f + n * len * 0.18f, w, col);
-        Gfx.Line(tip, tip - d * len * 0.25f - n * len * 0.18f, w, col);
-    }
+    static readonly Color DirectionColor = new Color(.90f,.71f,.42f,.91f);
 
     /// While a belt, a platform or a trough is selected: every place in view it can serve. Belts: the ports of all
     /// machines. The others, as floors for liquids: the cups of casting machines and the outlets of valves that let a liquid through.
@@ -1025,14 +1016,14 @@ public partial class BuildUI
         if (r.xMax < -100 || r.yMax < -100 || r.x > Screen.width + 100 || r.y > Screen.height + 100) return;
         float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 5f);
         var c = output ? MachineSystem.OutCol : MachineSystem.InCol;
-        Fill(r, new Color(c.r, c.g, c.b, 0.15f + 0.2f * pulse));
-        Frame(r, new Color(c.r, c.g, c.b, 0.6f + 0.4f * pulse), 2f);
+        Fill(r, new Color(c.r, c.g, c.b, 0.08f + 0.09f * pulse));
+        Frame(r, new Color(c.r, c.g, c.b, 0.4f + 0.22f * pulse), 2f);
 
         // the arrow stands outside: in front of an input, behind an output
         var dir = new Vector2(d.x, -d.y);
         float len = Mathf.Clamp(4f * C * Gfx.Ppc, 18f, 44f);
         var at = r.center + dir * ((output ? 1f : -1f) * ((d.x != 0 ? r.width : r.height) * 0.5f + len * 0.5f + 4f + 3f * pulse));
-        Arrow(at, dir, len, Mathf.Max(2.5f, len * 0.1f), c);
+        Gfx.FlowArrow(at,dir,len,c);
         if (Gfx.Ppc < 1.6f) return;     // from afar the texts would cover the machines
         float w = label.CalcSize(new GUIContent(text)).x + 8;
         float x = d.x == 0 ? r.xMax + 4 : at.x < r.center.x ? r.x - w - 2 : r.xMax + 2;     // away from the machine
@@ -1070,7 +1061,7 @@ public partial class BuildUI
             bool along = r.flow == r.dx;
             var d = new Vector2(r.flow, r.Sloped ? (along ? -r.slope : r.slope) : 0).normalized;       // GUI y down
             for (int i = Mathf.Min(1, r.Count - 1); i < r.Count; i += 8)
-                Arrow(cubeRect(r.Main(i).x, r.Main(i).y).center + new Vector2(0, -1.6f * size), i < r.len ? d : new Vector2(r.flow, 0), Mathf.Max(14f, 2.6f * size), Mathf.Max(2f, 0.24f * size));
+                Gfx.FlowArrow(cubeRect(r.Main(i).x, r.Main(i).y).center + new Vector2(0, -1.6f * size), i < r.len ? d : new Vector2(r.flow, 0), Mathf.Max(14f, 2.6f * size), DirectionColor);
         }
         string txt = lane ? LaneLabel : cubes + open == 0 ? (blocked > 0 ? "<color=#ff7a6a>здесь занято</color>" : "<color=#aaa>уже построено</color>")
             : CostText(Machines.CubesCost(Option.item, cubes - setOff)) + $"   длина {r.Count}" + (blocked > 0 ? $"   <color=#ff7a6a>занято {blocked}</color>" : "");

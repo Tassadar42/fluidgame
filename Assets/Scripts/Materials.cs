@@ -114,48 +114,48 @@ public static class MaterialDB
         Names[0] = "Пусто";
 
         // ---- solids (grid cells)
-        var m = Base("Камень", Mat.Stone, new Color(0.40f, 0.37f, 0.34f), Solid, 20);
+        var m = Base("Камень", Mat.Stone, new Color(0.335f, 0.385f, 0.482f), Solid, 20);
         m.heatCap = 2.0f; m.conductivity = 1.5f; m.ambient = 0.0005f; m.emissive = 0.6f;
         m.yield = 2f;
         m.beltSpeed = 0.25f;                      // heavy slabs: slow, but fire and hot goods do not hurt them
         t[Mat.Stone] = m;
 
-        m = Base("Железо", Mat.Metal, new Color(0.52f, 0.56f, 0.62f), Solid, 20);
+        m = Base("Железо", Mat.Metal, new Color(0.522f, 0.584f, 0.675f), Solid, 20);
         m.heatCap = 3.5f; m.conductivity = 30f;   // iron/steel: ~1/3 of copper
         m.ambient = 0.002f; m.emissive = 1f;
         m.hotT = 1538; m.hotTo = Mat.MoltenMetal;   // iron: hotter than lava, so lava alone does not melt it
         t[Mat.Metal] = m;
 
-        m = Base("Базальт", Mat.Basalt, new Color(0.20f, 0.18f, 0.18f), Solid, 20);
+        m = Base("Базальт", Mat.Basalt, new Color(0.188f, 0.204f, 0.286f), Solid, 20);
         m.heatCap = 2.2f; m.conductivity = 3f; m.ambient = 0.0005f; m.emissive = 1f;
         m.hotT = 1150; m.hotTo = Mat.Lava;
         m.yield = 2f;
         t[Mat.Basalt] = m;
 
-        m = Base("Медь", Mat.Copper, new Color(0.75f, 0.43f, 0.26f), Solid, 20);
+        m = Base("Медь", Mat.Copper, new Color(0.776f, 0.416f, 0.212f), Solid, 20);
         m.heatCap = 3.4f; m.conductivity = 100f;  // best common conductor
         m.ambient = 0.002f; m.emissive = 1f;
         m.hotT = 1085; m.hotTo = Mat.MoltenCopper;
         m.yield = 5f;      // ore vein seen in section: one cube holds more than one ingot of copper
         t[Mat.Copper] = m;
 
-        m = Base("Олово", Mat.Tin, new Color(0.70f, 0.72f, 0.75f), Solid, 20);
+        m = Base("Олово", Mat.Tin, new Color(0.627f, 0.761f, 0.788f), Solid, 20);
         m.heatCap = 1.7f; m.conductivity = 20f; m.ambient = 0.002f; m.emissive = 1f;
         m.hotT = 232; m.hotTo = Mat.MoltenTin;
         m.yield = 5f;
         t[Mat.Tin] = m;
 
-        m = Base("Бронза", Mat.Bronze, new Color(0.72f, 0.55f, 0.30f), Solid, 20);
+        m = Base("Бронза", Mat.Bronze, new Color(0.718f, 0.541f, 0.267f), Solid, 20);
         m.heatCap = 3.2f; m.conductivity = 18f; m.ambient = 0.002f; m.emissive = 1f;
         m.hotT = 950; m.hotTo = Mat.MoltenBronze;
         t[Mat.Bronze] = m;
 
-        m = Base("Земля", Mat.Dirt, new Color(0.55f, 0.40f, 0.27f), Solid, 20);
+        m = Base("Земля", Mat.Dirt, new Color(0.443f, 0.271f, 0.220f), Solid, 20);
         m.heatCap = 2.0f; m.conductivity = 0.8f; m.ambient = 0.0005f; m.emissive = 0.6f;
         m.yield = 2f;
         t[Mat.Dirt] = m;
 
-        m = Base("Дерево", Mat.Wood, new Color(0.46f, 0.31f, 0.17f), Solid, 20);
+        m = Base("Дерево", Mat.Wood, new Color(0.475f, 0.271f, 0.173f), Solid, 20);
         m.heatCap = 2.0f; m.conductivity = 0.3f; m.ambient = 0.001f; m.emissive = 0.5f;
         m.yield = 10f;     // a tree cube gives a stack of logs
         m.beltSpeed = 0.5f;
@@ -164,85 +164,85 @@ public static class MaterialDB
         Burn(ref m, 300f, WoodFlame, 14000f, 35f, 0.15f);
         t[Mat.Wood] = m;
 
-        m = Base("Листва", Mat.Leaves, new Color(0.25f, 0.50f, 0.17f), Solid, 20);
+        m = Base("Листва", Mat.Leaves, new Color(0.188f, 0.345f, 0.275f), Solid, 20);
         m.heatCap = 1.5f; m.conductivity = 0.2f; m.ambient = 0.002f; m.emissive = 0.3f;
         m.yield = 3f;
         Burn(ref m, 250f, 700f, 6000f, 10f, 0.03f);
         t[Mat.Leaves] = m;
 
-        m = Base("Песок", Mat.Sand, new Color(0.80f, 0.70f, 0.45f), Solid | Powder, 20);
+        m = Base("Песок", Mat.Sand, new Color(0.769f, 0.647f, 0.416f), Solid | Powder, 20);
         m.heatCap = 1.8f; m.conductivity = 0.6f; m.ambient = 0.0005f; m.emissive = 0.6f; m.yield = 2f;
         t[Mat.Sand] = m;
 
         // ---- loose materials (powder cubes: fall and pile up). Real bulk values: a heap holds 30-45 % air,
         // so it is lighter, stores less heat per volume and conducts far worse than the solid rock it came from.
         // mass = bulk density relative to water (below 1: floats on liquids instead of sinking).
-        m = Base("Рыхлая земля", Mat.LooseDirt, new Color(0.50f, 0.36f, 0.23f), Solid | Powder, 20);
+        m = Base("Рыхлая земля", Mat.LooseDirt, new Color(0.533f, 0.337f, 0.263f), Solid | Powder, 20);
         m.mass = 1.3f; m.heatCap = 1.3f; m.conductivity = 0.3f; m.ambient = 0.0005f; m.emissive = 0.6f;
         t[Mat.LooseDirt] = m;
 
-        m = Base("Щебень", Mat.Gravel, new Color(0.47f, 0.45f, 0.42f), Solid | Powder, 20);
+        m = Base("Щебень", Mat.Gravel, new Color(0.396f, 0.451f, 0.541f), Solid | Powder, 20);
         m.mass = 1.6f; m.heatCap = 1.5f; m.conductivity = 0.5f; m.ambient = 0.0005f; m.emissive = 0.6f;
         t[Mat.Gravel] = m;
 
-        m = Base("Базальтовый щебень", Mat.BasaltGravel, new Color(0.25f, 0.23f, 0.23f), Solid | Powder, 20);
+        m = Base("Базальтовый щебень", Mat.BasaltGravel, new Color(0.263f, 0.278f, 0.353f), Solid | Powder, 20);
         m.mass = 1.8f; m.heatCap = 1.6f; m.conductivity = 0.6f; m.ambient = 0.0005f; m.emissive = 1f;
         m.hotT = 1150; m.hotTo = Mat.Lava;     // same rock as basalt: melts back into lava
         t[Mat.BasaltGravel] = m;
 
-        m = Base("Брёвна", Mat.Logs, new Color(0.52f, 0.35f, 0.19f), Solid | Powder, 20);
+        m = Base("Брёвна", Mat.Logs, new Color(0.522f, 0.314f, 0.196f), Solid | Powder, 20);
         m.mass = 0.5f;                         // pine ~0.5 t/m3: floats
         m.heatCap = 0.6f; m.conductivity = 0.12f; m.ambient = 0.001f; m.emissive = 0.5f;
         Burn(ref m, 280f, WoodFlame, 24000f, 40f, 0.1f);   // firewood: a belt of it keeps a stone furnace going
         t[Mat.Logs] = m;
 
-        m = Base("Ветки и листва", Mat.Litter, new Color(0.36f, 0.44f, 0.18f), Solid | Powder, 20);
+        m = Base("Ветки и листва", Mat.Litter, new Color(0.376f, 0.388f, 0.204f), Solid | Powder, 20);
         m.mass = 0.15f; m.heatCap = 0.3f; m.conductivity = 0.06f; m.ambient = 0.002f; m.emissive = 0.3f;
         Burn(ref m, 250f, 700f, 6000f, 10f, 0.03f);     // keeps a furnace at ~500 C: too cool for copper
         t[Mat.Litter] = m;
 
-        m = Base("Медная руда", Mat.CopperOre, new Color(0.56f, 0.42f, 0.31f), Solid | Powder, 20);
+        m = Base("Медная руда", Mat.CopperOre, new Color(0.843f, 0.482f, 0.243f), Solid | Powder, 20);
         m.mass = 2.4f; m.heatCap = 1.8f; m.conductivity = 1.0f; m.ambient = 0.0005f; m.emissive = 0.8f;
         m.hotT = 1085; m.hotTo = Mat.MoltenCopper;  // as the metal: ore melting cooler than copper freezes would set at once
         t[Mat.CopperOre] = m;
 
-        m = Base("Оловянная руда", Mat.TinOre, new Color(0.36f, 0.32f, 0.33f), Solid | Powder, 20);
+        m = Base("Оловянная руда", Mat.TinOre, new Color(0.580f, 0.725f, 0.776f), Solid | Powder, 20);
         m.mass = 3.8f; m.heatCap = 1.8f; m.conductivity = 1.2f; m.ambient = 0.0005f; m.emissive = 0.8f;
         m.hotT = 232; m.hotTo = Mat.MoltenTin;      // as the metal, like every ore (the real mineral needs 1630 C)
         t[Mat.TinOre] = m;
 
         // iron: hematite, dark red to tell it from tin and stone. Melts as the metal does (see copper ore)
-        m = Base("Железная жила", Mat.IronVein, new Color(0.62f, 0.25f, 0.18f), Solid, 20);
+        m = Base("Железная жила", Mat.IronVein, new Color(0.659f, 0.259f, 0.200f), Solid, 20);
         m.heatCap = 2.6f; m.conductivity = 4f; m.ambient = 0.0005f; m.emissive = 0.9f;
         m.hotT = 1538; m.hotTo = Mat.MoltenMetal;
         m.yield = 5f;
         t[Mat.IronVein] = m;
 
-        m = Base("Железная руда", Mat.IronOre, new Color(0.46f, 0.25f, 0.20f), Solid | Powder, 20);
+        m = Base("Железная руда", Mat.IronOre, new Color(0.706f, 0.302f, 0.216f), Solid | Powder, 20);
         m.mass = 2.8f; m.heatCap = 1.8f; m.conductivity = 1.1f; m.ambient = 0.0005f; m.emissive = 0.8f;
         m.hotT = 1538; m.hotTo = Mat.MoltenMetal;
         t[Mat.IronOre] = m;
 
-        m = Base("Бронзовый лом", Mat.BronzeScrap, new Color(0.58f, 0.43f, 0.24f), Solid | Powder, 20);
+        m = Base("Бронзовый лом", Mat.BronzeScrap, new Color(0.745f, 0.565f, 0.294f), Solid | Powder, 20);
         m.mass = 3.6f; m.heatCap = 2.0f; m.conductivity = 4f; m.ambient = 0.001f; m.emissive = 0.9f;
         m.hotT = 950; m.hotTo = Mat.MoltenBronze;
         t[Mat.BronzeScrap] = m;
 
         // coal: ~3x the heat of wood per volume, burns hotter (hot enough to melt copper ore), needs ~500 C to catch
         // fire (more than the heat tool gives: it is lit with burning wood)
-        m = Base("Уголь", Mat.Coal, new Color(0.13f, 0.125f, 0.13f), Solid, 20);
+        m = Base("Уголь", Mat.Coal, new Color(0.125f, 0.129f, 0.173f), Solid, 20);
         m.heatCap = 2.6f; m.conductivity = 0.5f; m.ambient = 0.0005f; m.emissive = 0.9f;
         m.yield = 5f;
         Burn(ref m, 500f, CoalFlame, 40000f, 80f, 0.3f);
         t[Mat.Coal] = m;
 
-        m = Base("Кусковой уголь", Mat.CoalLump, new Color(0.16f, 0.155f, 0.16f), Solid | Powder, 20);
+        m = Base("Кусковой уголь", Mat.CoalLump, new Color(0.161f, 0.169f, 0.220f), Solid | Powder, 20);
         m.mass = 0.9f;                         // a loose heap floats on liquids (and on lava, where it catches fire)
         m.heatCap = 1.2f; m.conductivity = 0.4f; m.ambient = 0.0005f; m.emissive = 0.9f;
         Burn(ref m, 500f, CoalFlame, 30000f, 50f, 0.25f);
         t[Mat.CoalLump] = m;
 
-        m = Base("Доски", Mat.Planks, new Color(0.74f, 0.56f, 0.34f), Solid | Powder, 20);
+        m = Base("Доски", Mat.Planks, new Color(0.784f, 0.529f, 0.259f), Solid | Powder, 20);
         m.mass = 0.55f;                        // a stack of boards: less air than a log heap, still floats
         m.heatCap = 0.8f; m.conductivity = 0.14f; m.ambient = 0.001f; m.emissive = 0.5f;
         Burn(ref m, 280f, WoodFlame, 12000f, 20f, 0.1f);   // half a log each: a log gives two
@@ -267,13 +267,13 @@ public static class MaterialDB
         }
 
         // wood ash: light and a good heat insulator, does not melt or burn. Smothers a fire if it is not cleared away
-        m = Base("Зола", Mat.Ash, new Color(0.56f, 0.55f, 0.53f), Solid | Powder, 20);
+        m = Base("Зола", Mat.Ash, new Color(0.565f, 0.557f, 0.573f), Solid | Powder, 20);
         m.mass = 0.8f; m.heatCap = 0.8f; m.conductivity = 0.15f; m.ambient = 0.001f; m.emissive = 0.5f;
         t[Mat.Ash] = m;
         Sound[Mat.Ash] = HitSound.Dirt;
 
         // young trees with a ball of soil at the root
-        m = Base("Саженцы", Mat.Sapling, new Color(0.33f, 0.56f, 0.22f), Solid | Powder, 20);
+        m = Base("Саженцы", Mat.Sapling, new Color(0.396f, 0.514f, 0.278f), Solid | Powder, 20);
         m.mass = 0.4f; m.heatCap = 0.6f; m.conductivity = 0.1f; m.ambient = 0.002f; m.emissive = 0.3f;
         Burn(ref m, 250f, 700f, 6000f, 10f, 0.03f);
         t[Mat.Sapling] = m;
@@ -298,7 +298,7 @@ public static class MaterialDB
         Sound[Mat.Planks] = HitSound.Wood;
 
         // ---- liquids & gases (particles)
-        m = Base("Вода", Mat.Water, new Color(0.12f, 0.42f, 0.85f, 0.62f), Fluid, 20);
+        m = Base("Вода", Mat.Water, new Color(0.173f, 0.323f, 0.438f, 0.62f), Fluid, 20);
         m.mass = 1f; m.viscosity = 1f; m.heatCap = 4.2f; m.conductivity = 5f;   // boosted: stands in for convective boiling
         m.expansion = 0.0008f; m.ambient = 0.003f;
         m.hotT = 100; m.hotTo = Mat.Steam; m.hotLatent = 540;  // real ratio: boiling takes ~5.4x the heat of warming 20->100

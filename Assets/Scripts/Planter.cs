@@ -338,51 +338,38 @@ public partial class MachineSystem
     }
 
     // ------------------------------------------------------------ drawing
-    static readonly Color DrumCol = new Color(0.55f, 0.57f, 0.62f), RopeCol = new Color(0.8f, 0.72f, 0.5f), HazardCol = new Color(0.93f, 0.7f, 0.15f);
-
     void DrawPlanter(Machine m)
     {
         const float C = Cube;
         var p = m.planter;
         float X0 = m.origin.x * C, Y0 = m.origin.y * C, mid = X0 + PlanterW * C * 0.5f;
-        // winch house: a drum that turns with the rope
-        Gfx.Fill(Gfx.WorldRect(X0 + C, Y0 + 0.4f, X0 + (PlanterW - 1) * C, Y0 + (PlanterBase - 1) * C), new Color(0.09f, 0.085f, 0.08f, 0.92f));
-        var hub = new Vector2(mid, Y0 + 4f);
-        var end = p.claw + new Vector2(0, 2.6f);
-        float turn = (end - hub).magnitude * 0.7f;
-        if (end.y < hub.y - 1f) Gfx.WorldLine(hub + new Vector2(0, -1f), end, 0.3f, RopeCol);
-        for (int k = 0; k < 8; k++)
-        {
-            float a0 = turn + k * Mathf.PI / 4f, a1 = a0 + Mathf.PI / 4f;
-            Vector2 d0 = new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)), d1 = new Vector2(Mathf.Cos(a1), Mathf.Sin(a1));
-            Gfx.WorldLine(hub + d0 * 1.6f, hub + d1 * 1.6f, 0.4f, DrumCol);
-            if ((k & 1) == 0) Gfx.WorldLine(hub, hub + d0 * 1.5f, 0.3f, DrumCol);
-        }
-        // claw: a block with two jaws, open on its way down
-        bool full = p.LoadTotal > 0 || p.sapling;
+        var hub = new Vector2(mid,Y0+4.55f);
         var c = p.claw;
-        float open = full ? 1.1f : 1.9f;
-        Gfx.Fill(Gfx.WorldRect(c.x - 1.1f, c.y + 1.8f, c.x + 1.1f, c.y + 2.8f), HazardCol);
-        for (int side = -1; side <= 1; side += 2)
+        // Keep the jaws and their load clear of the drum, even when retracted.
+        c.y = Mathf.Min(c.y,hub.y-5.55f);
+        var end = c + Vector2.up*4.25f;
+        if (end.y < hub.y)
         {
-            var elbow = c + new Vector2(side * open, 1f);
-            Gfx.WorldLine(c + new Vector2(side * 0.8f, 1.9f), elbow, 0.4f, SteelCol);
-            Gfx.WorldLine(elbow, c + new Vector2(side * (open - 0.8f), 0f), 0.4f, SteelCol);
+            Gfx.WorldLine(hub,end,0.54f,new Color(0.085f,0.105f,0.14f));
+            Gfx.WorldLine(hub,end,0.22f,new Color(0.73f,0.59f,0.38f));
         }
-        if (p.sapling) DrawSprout(new Vector2(c.x, c.y - 1.2f), 1f);
+        Gfx.Rotor(hub,3.8f,(end-hub).magnitude*32f,ToolIcons.Winch);
+        bool full = p.LoadTotal > 0 || p.sapling;
+        GUI.DrawTexture(Gfx.WorldRect(c.x-2.45f,c.y-0.38f,c.x+2.45f,c.y+4.52f),full ? ToolIcons.GrappleClosed : ToolIcons.GrappleOpen);
+        if (p.sapling) GUI.DrawTexture(Gfx.WorldRect(c.x-1.6f,c.y-1.6f,c.x+1.6f,c.y+1.5f),ToolIcons.Sprout);
         int shown = 0;
         for (int i = 1; i < Mat.Count; i++)
             for (int k = 0; k < p.load[i]; k++, shown++)
             {
                 float x = c.x + (shown < 3 ? shown - 1f : shown - 3.5f) * 1.5f, y = c.y + (shown < 3 ? -0.9f : 0.6f);
                 var r = Gfx.WorldRect(x - 0.7f, y - 0.7f, x + 0.7f, y + 0.7f);
-                Gfx.Fill(r, MatColor(i));
+                GUI.DrawTexture(r, ToolIcons.Item(i));
                 Gfx.Frame(r, new Color(0, 0, 0, 0.5f));
             }
         if (p.state == Planter.State.Chop)       // axe strokes at the foot of the trunk
         {
             float s = Mathf.Sin(Time.time * 18f) * 1.2f;
-            Gfx.WorldLine(c + new Vector2(-3.4f + s, 1.6f), c + new Vector2(-0.9f + s, 0.6f), 0.7f, SteelCol);
+            GUI.DrawTexture(Gfx.WorldRect(c.x-4+s,c.y-1,c.x+s,c.y+3),ToolIcons.Axe);
         }
         // growth over the bowl
         float top = Y0 + PlanterH * C + 1.2f;
@@ -394,17 +381,6 @@ public partial class MachineSystem
         }
         if (Gfx.Ppc < 2.5f) return;
         Caption(mid, top + 1.2f, $"{p.status}   ·   саженцев {m.stock[Mat.Sapling]}");
-    }
-
-    /// A young tree standing at a point, `k`: 0..1 of its full size.
-    static void DrawSprout(Vector2 at, float k)
-    {
-        float h = 0.6f + 2.2f * k;
-        Gfx.WorldLine(at, at + new Vector2(0, h), 0.3f, new Color(0.45f, 0.33f, 0.18f));
-        var leaf = new Color(0.42f, 0.72f, 0.24f);
-        Gfx.WorldLine(at + new Vector2(0, h * 0.55f), at + new Vector2(-0.9f * k - 0.2f, h * 0.85f), 0.55f, leaf);
-        Gfx.WorldLine(at + new Vector2(0, h * 0.65f), at + new Vector2(0.9f * k + 0.2f, h * 0.95f), 0.55f, leaf);
-        Gfx.WorldLine(at + new Vector2(0, h * 0.8f), at + new Vector2(0, h + 0.5f), 0.6f, leaf);
     }
 
     /// One line of text on a dark strip whose bottom is at a height over the world.

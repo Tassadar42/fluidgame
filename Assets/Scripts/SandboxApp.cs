@@ -957,7 +957,7 @@ public partial class SandboxApp : MonoBehaviour
             ClearMachines(); sim.Clear();
             Fill(-60, -60, 330, 52, Mat.Stone);
             Fill(-60, -8, 330, 8, Mat.Dirt);
-            farmNursery = build.PlaceMachine(P(-28, 24), MachineKind.Nursery, false, Mat.Metal);
+            farmNursery = build.PlaceMachine(P(-4 - MachineSystem.CubesOf(MachineKind.Nursery).x, 24), MachineKind.Nursery, false, Mat.Metal);
             Belt(P(-4, 24), 1);
             farmPlanter = build.PlaceMachine(P(0, 24), MachineKind.Planter, false, Mat.Wood);
             Belt(P(5, 27), 3);

@@ -7,8 +7,9 @@ using UnityEngine;
 /// top left) and the whole icon a dark outline, in a blocky style a bit finer than classic 16 px art.
 public static class ToolIcons
 {
-    public const int S = 24;   // icon grid
+    public const int S = 24;   // logical icon grid, sampled at 3x for tool and build silhouettes
 
+    public static Texture2D FlowArrow, FilterArrow;
     public static Texture2D Pickaxe, Axe, Shovel, Hook, Wrench, Drill, Conveyor, ConveyorDiag, Torch, Valve, ValveFilter, Crate, Workbench, Sawmill, SawBlade, Launcher, Coin, Lock, Bucket, Blueprint, Info, Caster, Trough, TroughDiag, Nursery, Planter, Splitter, Crossing;
     public static Texture2D[] Cracks;   // stages of a breaking block, 32 x 32 over a 4 x 4 cube tile
     static bool ready;
@@ -17,6 +18,11 @@ public static class ToolIcons
     {
         if (ready) return;
         ready = true;
+        Sprout = MakeSprout();
+        GrappleOpen = MakeGrapple(9f);
+        GrappleClosed = MakeGrapple(5.7f);
+        Winch = MakeRotor(true);
+        Roller = MakeRotor(false);
         Pickaxe = MakePickaxe();
         Axe = MakeAxe();
         Shovel = MakeShovel();
@@ -26,6 +32,8 @@ public static class ToolIcons
         Conveyor = MakeConveyor(false);
         ConveyorDiag = MakeConveyor(true);
         Torch = MakeTorch();
+        FlowArrow = MakeArrow(false);
+        FilterArrow = MakeArrow(true);
         Valve = MakeValve(false);
         ValveFilter = MakeValve(true);
         Crate = MakeCrate();
@@ -49,31 +57,41 @@ public static class ToolIcons
     }
 
     // ------------------------------------------------------------ palette
-    static readonly Color Wood = C(0.58f, 0.38f, 0.19f), WoodDark = C(0.40f, 0.25f, 0.12f);
-    static readonly Color Steel = C(0.68f, 0.71f, 0.76f), SteelDark = C(0.42f, 0.45f, 0.50f), SteelEdge = C(0.90f, 0.93f, 0.97f);
-    static readonly Color Rope = C(0.84f, 0.74f, 0.50f), Hazard = C(0.95f, 0.72f, 0.12f), Black = C(0.12f, 0.11f, 0.10f);
-    static readonly Color Rubber = C(0.17f, 0.17f, 0.19f), Outline = new Color(0.07f, 0.06f, 0.05f, 1f);
+    static readonly Color Wood = C(0.64f, 0.37f, 0.20f), WoodDark = C(0.35f, 0.19f, 0.14f);
+    static readonly Color Steel = C(0.56f, 0.64f, 0.76f), SteelDark = C(0.29f, 0.35f, 0.46f), SteelEdge = C(0.80f, 0.86f, 0.93f);
+    static readonly Color Rope = C(0.84f, 0.74f, 0.50f), Hazard = C(0.87f, 0.46f, 0.18f), Black = C(0.09f, 0.12f, 0.17f);
+    static readonly Color Rubber = C(0.14f, 0.17f, 0.235f), Outline = new Color(0.055f, 0.08f, 0.13f, 1f);
     static readonly Color FlameOut = C(0.93f, 0.36f, 0.08f), FlameMid = C(0.99f, 0.62f, 0.14f), FlameCore = C(1f, 0.92f, 0.55f), Cloth = C(0.45f, 0.36f, 0.26f);
     static Color C(float r, float g, float b) => new Color(r, g, b, 1f);
 
     // ------------------------------------------------------------ canvas
     class Canvas
     {
-        public readonly Color[] px = new Color[S * S];
-        public readonly int[] layer = new int[S * S];   // 0 = empty
+        readonly Color[] px;
+        readonly int[] layer;
+        readonly int size;
+        readonly float scale;
+
+        public Canvas(int samples = 3)
+        {
+            size = S * samples;
+            scale = 1f / samples;
+            px = new Color[size * size];
+            layer = new int[px.Length];
+        }
         int nextLayer = 1;
 
         /// sdf < 0 inside; color(p) picks the pixel colour. Each call is one bevelled layer.
         public void Shape(Func<Vector2, float> sdf, Func<Vector2, Color> color)
         {
             int l = nextLayer++;
-            for (int y = 0; y < S; y++)
-            for (int x = 0; x < S; x++)
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
             {
-                var p = new Vector2(x + 0.5f, y + 0.5f);
+                var p = new Vector2(x + 0.5f, y + 0.5f) * scale;
                 if (sdf(p) >= 0) continue;
-                px[y * S + x] = color(p);
-                layer[y * S + x] = l;
+                px[y * size + x] = color(p);
+                layer[y * size + x] = l;
             }
         }
 
@@ -82,20 +100,20 @@ public static class ToolIcons
         /// Cuts pixels out (holes, jaw openings).
         public void Cut(Func<Vector2, float> sdf)
         {
-            for (int y = 0; y < S; y++)
-            for (int x = 0; x < S; x++)
-                if (sdf(new Vector2(x + 0.5f, y + 0.5f)) < 0) { layer[y * S + x] = 0; px[y * S + x] = Color.clear; }
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+                if (sdf(new Vector2(x + 0.5f, y + 0.5f) * scale) < 0) { layer[y * size + x] = 0; px[y * size + x] = Color.clear; }
         }
 
-        int L(int x, int y) => x < 0 || y < 0 || x >= S || y >= S ? 0 : layer[y * S + x];
+        int L(int x, int y) => x < 0 || y < 0 || x >= size || y >= size ? 0 : layer[y * size + x];
 
         public Texture2D Bake()
         {
-            var o = new Color[S * S];
-            for (int y = 0; y < S; y++)
-            for (int x = 0; x < S; x++)
+            var o = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
             {
-                int i = y * S + x, l = layer[i];
+                int i = y * size + x, l = layer[i];
                 if (l == 0)
                 {
                     bool edge = L(x - 1, y) != 0 || L(x + 1, y) != 0 || L(x, y - 1) != 0 || L(x, y + 1) != 0;
@@ -103,16 +121,24 @@ public static class ToolIcons
                     continue;
                 }
                 Color c = px[i];
+                // Broad facets hold up at toolbar size, even after mip filtering.
+                if (size > S)
+                {
+                    float angle = (x + size - y) / (float)size;
+                    c = Gfx.Shade(c, angle < 0.78f ? 1.09f : angle > 1.18f ? 0.82f : 1f);
+                    if (L(x, y-3) != l) c = Gfx.Shade(c,0.82f);
+                    else if (L(x-3,y) != l) c = Color.Lerp(c,SteelEdge,0.19f);
+                }
                 bool lit = L(x - 1, y) != l || L(x, y + 1) != l;          // light comes from the top left
                 bool shade = L(x + 1, y) != l || L(x, y - 1) != l;
-                if (lit && !shade) c = Color.Lerp(c, Color.white, 0.28f);
-                else if (shade && !lit) c = Color.Lerp(c, Color.black, 0.3f);
+                if (lit && !shade) c = Color.Lerp(c, Color.white, size == S ? 0.28f : 0.21f);
+                else if (shade && !lit) c = Color.Lerp(c, Color.black, size == S ? 0.30f : 0.24f);
                 // separation line between two different layers
                 if (L(x + 1, y) != l && L(x + 1, y) != 0 && L(x + 1, y) < l) c = Color.Lerp(c, Color.black, 0.15f);
                 c.a = 1f;
                 o[i] = c;
             }
-            var t = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            var t = new Texture2D(size, size, TextureFormat.RGBA32, size > S) { filterMode = size == S ? FilterMode.Point : FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
             t.SetPixels(o);
             t.Apply();
             return t;
@@ -162,26 +188,94 @@ public static class ToolIcons
     }
 
     // ------------------------------------------------------------ tools
+    public static Texture2D Sprout, GrappleOpen, GrappleClosed, Winch, Roller;
+    static Texture2D MakeSprout()
+    {
+        var c = new Canvas();
+        c.Shape(q => Seg(q,new Vector2(12,1),new Vector2(12,17),1.15f),LeafDark);
+        for (int j=0; j<2; j++)
+        {
+            float sign = j==0 ? -1 : 1;
+            var root = new Vector2(12,7+j*5);
+            c.Shape(q =>
+            {
+                Vector2 d=q-root;
+                float u=(sign*d.x+d.y)*0.707f, v=(d.y-sign*d.x)*0.707f;
+                return Mathf.Abs(v)-3.9f*(1-Mathf.Pow((u-6.2f)/6.7f,2));
+            },q => q.y-root.y > sign*(q.x-root.x) ? C(0.68f,0.79f,0.30f) : LeafCol);
+        }
+        return c.Bake();
+    }
+
+    static Texture2D MakeGrapple(float spread)
+    {
+        var c = new Canvas();
+        for (int sign=-1; sign<=1; sign+=2)
+        {
+            var pin = new Vector2(12+sign*4,15);
+            var elbow = new Vector2(12+sign*spread,8);
+            var tip = new Vector2(12+sign*(spread-4),2);
+            c.Shape(q => Seg(q,pin,elbow,2.16f),SteelDark);
+            c.Shape(q => Seg(q,elbow,tip,1.58f),SteelEdge);
+            c.Shape(q => Circle(q,elbow,2.1f),Rubber);
+            c.Shape(q => Circle(q,elbow,1.05f),Hazard);
+        }
+        c.Shape(q => Box(q,9,18,15,23),Steel);
+        c.Shape(q => Box(q,4,13,20,20),q => q.y>18 ? Hazard : C(0.65f,0.29f,0.12f));
+        for (int i=0;i<2;i++)
+            c.Shape(q => Circle(q,new Vector2(7+i*10,16.5f),1.4f),SteelEdge);
+        return c.Bake();
+    }
+
+    static Texture2D MakeRotor(bool drum)
+    {
+        var c = new Canvas();
+        Vector2 mid = new Vector2(12,12);
+        c.Shape(q => Circle(q,mid,11),q => (q-mid).magnitude > 9.5f ? SteelDark : Steel);
+        if (drum)
+        {
+            c.Shape(q => Circle(q,mid,8.5f),Rubber);
+            for (int i=0;i<3;i++)
+            {
+                var d = new Vector2(Mathf.Cos(i*1.0472f), Mathf.Sin(i*1.0472f))*8;
+                c.Shape(q => Seg(q,mid-d,mid+d,1.23f),Hazard);
+            }
+        }
+        else c.Shape(q => Box(q,3,11,21,13),SteelDark);
+        c.Shape(q => Circle(q,mid,4.5f),Black);
+        if (drum) c.Shape(q => Circle(q,mid,2.7f),SteelEdge);
+        return c.Bake();
+    }
+
     static Texture2D MakePickaxe()
     {
         var c = new Canvas();
-        Vector2 a = new Vector2(3.5f, 3.5f), b = new Vector2(16f, 16f);
-        c.Shape(p => Seg(p, a, b, 1.25f), p => Grain(p, a, b));
-        var cc = new Vector2(3.5f, 3.5f);
-        c.Shape(p => Arc(p, cc, 17.2f, 10f, 80f, 2.1f, 0.6f),
-            p => (p - cc).magnitude > 17.6f ? SteelEdge : (p - cc).magnitude < 16.4f ? SteelDark : Steel);
+        var a = new Vector2(3.4f,3.4f);
+        var b = new Vector2(17.4f,17.4f);
+        c.Shape(q => Seg(q,a,b,1.43f), q => q.y > q.x ? Wood : WoodDark);
+        c.Shape(q => Seg(q,a,new Vector2(7,7),1.51f), Rubber);
+        c.Shape(q => Seg(q,new Vector2(7,7),new Vector2(7.7f,7.7f),1.55f), Hazard);
+        c.Shape(q => Arc(q,a,17.3f,7,83,2.36f,0.84f),
+            q => (q-a).magnitude > 18 ? SteelEdge : (q-a).magnitude < 16.6f ? SteelDark : Steel);
+        c.Shape(q => Mathf.Abs(q.x-15.5f)+Mathf.Abs(q.y-15.5f)-3.15f, Hazard);
+        c.Shape(q => Circle(q,new Vector2(15.5f,15.5f),1.1f), Black);
         return c.Bake();
     }
 
     static Texture2D MakeAxe()
     {
         var c = new Canvas();
-        Vector2 a = new Vector2(6f, 2.5f), b = new Vector2(14.5f, 20f);
-        c.Shape(p => Seg(p, a, b, 1.25f), p => Grain(p, a, b));
-        c.Shape(p => Box(p, 9.3f, 15f, 12.2f, 19.5f), SteelDark);   // butt of the head
-        var blade = new[] { new Vector2(12.2f, 14.6f), new Vector2(16f, 13.6f), new Vector2(20.2f, 11.2f), new Vector2(22.2f, 16.6f),
-                            new Vector2(20.6f, 22.2f), new Vector2(16.2f, 19.8f), new Vector2(12.2f, 19.6f) };
-        c.Shape(p => Poly(p, blade), p => p.x > 20f ? SteelEdge : p.x < 14.5f ? SteelDark : Steel);
+        var a = new Vector2(5,2.6f);
+        var eye = new Vector2(12,18);
+        var axis = (eye-a).normalized;
+        var normal = new Vector2(axis.y,-axis.x);
+        Vector2 Local(Vector2 q) => new Vector2(Vector2.Dot(q-eye,normal),Vector2.Dot(q-eye,axis));
+        c.Shape(q=>Seg(q,a,eye+3*axis,1.32f),q=>Grain(q,a,eye));
+        var blade = new Vector2[]{new(-4,-2),new(2,-2),new(7,-5),new(8.5f,-2),
+            new(8.5f,2),new(7,5),new(2,2),new(-4,2)};
+        c.Shape(q=>Poly(Local(q),blade),q=>Local(q).x+.26f*Mathf.Abs(Local(q).y)>6.7f ? SteelEdge : Steel);
+        c.Shape(q=>Box(Local(q),-1.7f,-2.5f,1.7f,2.5f),SteelDark);
+        c.Shape(q=>Circle(q,eye,.81f),Rope);
         return c.Bake();
     }
 
@@ -207,14 +301,16 @@ public static class ToolIcons
     static Texture2D MakeHook()
     {
         var c = new Canvas();
-        c.Shape(p => Box(p, 6.5f, 16.5f, 17.5f, 22.5f), p => Mathf.Repeat((p.x + p.y) * 0.5f, 2f) < 1f ? Hazard : Black);   // pulley block
-        c.Shape(p => Circle(p, new Vector2(12f, 19.5f), 1.3f), SteelDark);
-        c.Shape(p => Seg(p, new Vector2(12f, 16.5f), new Vector2(12f, 12.8f), 0.6f), Rope);
-        c.Shape(p => Mathf.Abs((p - new Vector2(12f, 12f)).magnitude - 1.4f) - 0.55f, Steel);   // ring
-        c.Shape(p => Seg(p, new Vector2(12f, 10.6f), new Vector2(12f, 7.8f), 1.0f), Steel);    // shank
-        var hc = new Vector2(9.3f, 7.4f);
-        c.Shape(p => Arc(p, hc, 2.7f, 165f, 360f, 1.05f, 0.25f), p => p.y < 5.5f ? SteelDark : Steel);
-        c.Shape(p => Seg(p, new Vector2(6.7f, 8.1f), new Vector2(7.4f, 10f), 0.7f), SteelEdge);   // barb
+        c.Shape(q => Seg(q,new Vector2(12,12),new Vector2(12,22),1.15f), Steel);
+        c.Shape(q => Box(q,6,14,18,20), q => q.y < 15 ? SteelDark : Hazard);
+        c.Shape(q => Circle(q,new Vector2(12,17),2.75f), Rubber);
+        c.Shape(q => Circle(q,new Vector2(12,17),1.46f), SteelEdge);
+        c.Shape(q => Box(q,6,14,7.3f,20),SteelDark);
+        c.Shape(q => Box(q,16.7f,14,18,20),SteelDark);
+        var pivot = new Vector2(8,7.1f);
+        c.Shape(q => Seg(q,new Vector2(12,14),new Vector2(12,7),1.53f), Steel);
+        c.Shape(q => Arc(q,pivot,4,153,365,1.65f,0.24f), q => q.y < 3.5f ? SteelDark : SteelEdge);
+        c.Shape(q => Box(q,9.45f,11.1f,14.55f,13.1f), SteelDark);
         return c.Bake();
     }
 
@@ -235,36 +331,62 @@ public static class ToolIcons
     static Texture2D MakeTorch()
     {
         var c = new Canvas();
-        Vector2 a = new Vector2(3.5f, 3.5f), b = new Vector2(12.5f, 12.5f);
-        c.Shape(p => Seg(p, a, b, 1.35f), p => Grain(p, a, b));
-        c.Shape(p => Seg(p, new Vector2(11f, 11f), new Vector2(14.2f, 14.2f), 2.1f), p => Mathf.Repeat(p.x + p.y, 2.2f) < 1.1f ? Cloth : WoodDark);   // wrapped head
-        Func<Vector2, float> flame = p => Mathf.Min(Circle(p, new Vector2(16.4f, 16.2f), 4.4f),
-            Poly(p, new[] { new Vector2(12.6f, 18.6f), new Vector2(18.8f, 12.4f), new Vector2(22.6f, 22.6f) }));
-        c.Shape(flame, FlameOut);
-        c.Shape(p => Mathf.Min(Circle(p, new Vector2(16.6f, 16.4f), 2.8f), Poly(p, new[] { new Vector2(14.6f, 18.2f), new Vector2(18.4f, 14.4f), new Vector2(20.8f, 20.8f) })), FlameMid);
-        c.Shape(p => Circle(p, new Vector2(16.4f, 16.2f), 1.4f), FlameCore);
+        c.Shape(q=>Seg(q,new Vector2(9,2),new Vector2(12,12),1.46f),q=>q.x<8.4f+.3f*q.y ? Wood : WoodDark);
+        c.Shape(q=>Seg(q,new Vector2(7.8f,3.4f),new Vector2(11,2.5f),.66f),Steel);
+        var flame = new Vector2[]{new(9,10),new(6,14),new(6,18),new(9,16),new(9,19),
+            new(13,23.5f),new(13,20),new(16,16),new(18,19),new(18,14),new(15,10)};
+        var heart = new Vector2[]{new(10,10),new(8,15),new(11,13),new(12,19),new(15.5f,14),new(14,10)};
+        c.Shape(q=>Poly(q,flame),FlameOut);
+        c.Shape(q=>Poly(q,heart),FlameMid);
+        c.Shape(q=>Circle(q,new Vector2(12,12.4f),2),FlameCore);
+        var cup = new Vector2[]{new(7,11),new(17,11),new(14,7.5f),new(9,7.5f)};
+        c.Shape(q=>Poly(q,cup),SteelDark);
+        c.Shape(q=>Box(q,6.7f,10,17.3f,11.5f),Rope);
+        c.Shape(q=>Box(q,8.9f,7,14,8.4f),Steel);
         return c.Bake();
     }
 
-    // ------------------------------------------------------------ machines (build menu)
-    /// Valve: a body across the flow with chevrons, an arrow through it; the filter version has a mesh.
+    static void ArrowMark(Canvas c,bool filter,Color ink,Func<Vector2,Vector2> local)
+    {
+        float w = filter ? 3.6f : 6;
+        var mark = new Vector2[]{new(-11,-w*.43f),new(1,-w*.43f),new(1,-w),new(11,0),
+            new(1,w),new(1,w*.43f),new(-11,w*.43f)};
+        c.Shape(q=>Poly(local(q),mark),ink);
+        if (filter) c.Shape(q=>Box(new Vector2(local(q).x,Mathf.Abs(local(q).y)),-9,5,9,6.8f),ink);
+    }
+
+    static Texture2D MakeArrow(bool filter)
+    {
+        var c = new Canvas();
+        ArrowMark(c,filter,Color.white,q=>q-new Vector2(12,12));
+        return c.Bake();
+    }
+
     static Texture2D MakeValve(bool filter)
     {
         var c = new Canvas();
-        c.Shape(p => Box(p, 2.5f, 8.5f, 21.5f, 15.5f), p => filter && (Mathf.Repeat(p.x, 2f) < 1f || Mathf.Repeat(p.y, 2f) < 1f) ? SteelDark : Steel);
-        c.Shape(p => Mathf.Min(Box(p, 2.5f, 8.5f, 4.5f, 15.5f), Box(p, 19.5f, 8.5f, 21.5f, 15.5f)), SteelDark);   // flanges
-        c.Shape(p => Mathf.Min(Seg(p, new Vector2(12f, 22.5f), new Vector2(12f, 5f), 1.1f),
-            Poly(p, new[] { new Vector2(7.5f, 6.5f), new Vector2(16.5f, 6.5f), new Vector2(12f, 1.2f) })), Hazard);
+        c.Shape(q=>Box(q,1.5f,4,22.5f,20),Steel);
+        c.Shape(q=>Box(q,4,5,20,19),Rubber);
+        for(int x=3;x<=21;x+=18)
+            for(int y=6;y<=18;y+=12) c.Shape(q=>Circle(q,new Vector2(x,y),1),SteelEdge);
+        ArrowMark(c,filter,Hazard,q=>new Vector2((12-q.y)*1.72f,(q.x-12)*1.15f));
         return c.Bake();
     }
 
-    /// Storage: a plank crate with a steel frame and a cross brace.
+    /// Match the warehouse roof, clerestory and stacked crates.
     static Texture2D MakeCrate()
     {
         var c = new Canvas();
-        c.Shape(p => Box(p, 3.5f, 3.5f, 20.5f, 20.5f), p => Mathf.Repeat(p.y - 3.5f, 4.25f) < 0.8f ? WoodDark : Wood);
-        c.Shape(p => Mathf.Min(Seg(p, new Vector2(5f, 5f), new Vector2(19f, 19f), 1f), Seg(p, new Vector2(5f, 19f), new Vector2(19f, 5f), 1f)), WoodDark);
-        c.Shape(p => Mathf.Max(Box(p, 2.5f, 2.5f, 21.5f, 21.5f), -Box(p, 4.5f, 4.5f, 19.5f, 19.5f)), Steel);
+        c.Shape(q => Box(q,2,2,22,16),Wood);
+        c.Shape(q => Box(q,5,2,19,14),Black);
+        c.Shape(q => Box(q,1,15,23,17.2f),SteelDark);
+        c.Shape(q => Box(q,4,17,20,21), q => Mathf.Repeat(q.x,4)<0.6f ? SteelDark : C(0.52f,0.71f,0.74f));
+        c.Shape(q => Box(q,3,20,21,22),Steel);
+        for (int i=0;i<3;i++)
+        {
+            float x = i==2 ? 9 : 6+6.4f*i, y = i==2 ? 8.5f : 2.5f;
+            c.Shape(q => Box(q,x,y,x+5.6f,y+5.4f),q => Mathf.Abs(q.y-y-(q.x-x))<0.65f ? WoodDark : Hazard);
+        }
         return c.Bake();
     }
 
@@ -314,6 +436,9 @@ public static class ToolIcons
         for (int k = 0; k < 3; k++) { float y = 9.5f + k * 3f; c.Shape(p => Mathf.Min(Box(p, 7f, y, 10.5f, y + 1.6f), Box(p, 13.5f, y, 17f, y + 1.6f)), C(0.80f, 0.46f, 0.20f)); }
         c.Shape(p => Box(p, 3f, 1.5f, 21f, 8f), p => Mathf.Repeat(p.x, 5f) < 1f ? WoodDark : Wood);
         c.Shape(p => Box(p, 10f, 3f, 14f, 6f), Hazard);
+        c.Shape(p => Seg(p,new Vector2(4,8),new Vector2(8,14),0.9f),SteelDark);
+        c.Shape(p => Seg(p,new Vector2(20,8),new Vector2(16,14),0.9f),SteelDark);
+        c.Shape(p => Box(p,2.6f,7,21.4f,8.7f),Steel);
         c.Shape(p => Mathf.Min(Box(p, 10.7f, 17f, 13.3f, 21f), Circle(p, new Vector2(12f, 21f), 1.3f)), C(0.62f, 0.90f, 1f));
         return c.Bake();
     }
@@ -374,16 +499,29 @@ public static class ToolIcons
         var c = new Canvas();
         switch (mat)
         {
+            case Mat.Wood:
+                c.Shape(p => Box(p,3,2,21,22), p => Mathf.Repeat(p.x + Mathf.Floor(p.y / 6),7) < 2 ? dark : col);
+                break;
+            case Mat.Leaves:
+                c.Shape(p => Box(p,2,3,22,21), p => p.y > 15 + Mathf.Floor(p.x / 6) ? LeafCol : p.y > 8 ? col : LeafDark);
+                break;
             case Mat.Logs:
-                foreach (var q in new[] { new Vector2(7f, 7f), new Vector2(17f, 7f), new Vector2(12f, 15.5f) })
-                    c.Shape(p => Circle(p, q, 4.7f), p => { float d = (p - q).magnitude; return d > 3.6f ? WoodDark : Mathf.Repeat(d, 1.8f) < 0.8f ? C(0.70f, 0.50f, 0.28f) : C(0.84f, 0.66f, 0.42f); });
+                c.Shape(p => Box(p,2,5,18,19), p => p.y > 15 ? light : p.y < 9 ? dark : col);
+                c.Shape(p => Circle(new Vector2((p.x-17)*1.45f,p.y-12),Vector2.zero,7),
+                    p => Mathf.Abs(new Vector2((p.x-17)*1.45f,p.y-12).magnitude-3.6f)<1 ? Wood : C(0.81f,0.55f,0.29f));
                 break;
             case Mat.Planks:
                 for (int k = 0; k < 3; k++) { float y = 3.5f + k * 6f, x = k == 1 ? 1f : 0f; c.Shape(p => Box(p, 2.5f + x, y, 20.5f + x, y + 4.6f), p => p.x < 5f + x ? light : Mathf.Repeat(p.x + y, 7f) < 0.8f ? dark : col); }
                 break;
             case Mat.Litter:
-                c.Shape(p => Seg(p, new Vector2(4f, 4f), new Vector2(19f, 18f), 0.8f), WoodDark);
-                foreach (var q in new[] { new Vector2(8f, 13f), new Vector2(15f, 20f), new Vector2(13f, 6.5f), new Vector2(20f, 12f) }) c.Shape(p => Circle(p, q, 3.1f), p => p.y > q.y ? LeafCol : LeafDark);
+                c.Shape(q=>Seg(q,new Vector2(4,4),new Vector2(18,18),1),Wood);
+                for(int i=0;i<2;i++)
+                {
+                    int d=6*i;
+                    var leaf = new Vector2[]{new(8+d,8+d),new(4+d,11+d),new(4+d,16+d),new(8+d,14+d),new(10+d,11+d)};
+                    c.Shape(q=>Poly(q,leaf),q=>q.x<6+d ? LeafCol : col);
+                    c.Shape(q=>Poly(new Vector2(q.y,q.x),leaf),q=>q.y>6+d ? col : LeafDark);
+                }
                 break;
             case Mat.Sapling:
                 c.Shape(p => Seg(p, new Vector2(12f, 2f), new Vector2(12f, 14f), 0.9f), WoodDark);
@@ -399,10 +537,9 @@ public static class ToolIcons
                 c.Shape(p => Poly(p, new[] { new Vector2(7f, 12f), new Vector2(15f, 10.5f), new Vector2(17.5f, 17f), new Vector2(10f, 20f) }), light);
                 break;
             case Mat.CopperOre: case Mat.TinOre: case Mat.IronOre:
-                Color metal = Color.Lerp(table[mat == Mat.CopperOre ? Mat.CopperIngot : mat == Mat.TinOre ? Mat.TinIngot : Mat.IronVein].color, Color.white, 0.15f);      // the ores themselves are both grey
-                metal.a = 1f;
-                Lump(c, Rock, RockDark);
-                foreach (var q in new[] { new Vector2(8f, 9f), new Vector2(14f, 14f), new Vector2(16.5f, 7.5f) }) c.Shape(p => Circle(p, q, 2.6f), metal);
+                Lump(c, col, dark);
+                c.Shape(p => Poly(p, new[] { new Vector2(5,9), new Vector2(9,16), new Vector2(15,16), new Vector2(10,10) }), light);
+                c.Shape(p => Box(p,15,5,19,8), RockDark);
                 break;
             case Mat.CoalLump: case Mat.Coal:
                 Lump(c, C(0.20f, 0.20f, 0.22f), C(0.11f, 0.11f, 0.12f));
@@ -414,8 +551,16 @@ public static class ToolIcons
                     c.Shape(p => Mathf.Min(Circle(p, new Vector2(12f, 9f), 6.6f), Poly(p, new[] { new Vector2(6.1f, 12f), new Vector2(17.9f, 12f), new Vector2(12f, 22f) })), p => Circle(p, new Vector2(9.6f, 10f), 1.8f) < 0f ? light : col);
                 else if ((flags & MaterialDB.Solid) != 0 && (flags & MaterialDB.Powder) == 0)
                     c.Shape(p => Box(p, 4f, 4f, 20f, 20f), p => Mathf.Repeat(p.x + 3f * Mathf.Floor(p.y / 4f), 8f) < 1f || Mathf.Repeat(p.y, 4f) < 0.9f ? dark : col);
-                else        // a heap
-                    c.Shape(p => Mathf.Max(Circle(p, new Vector2(12f, 2.5f), 11f) + 0.6f * Mathf.Sin(p.x * 1.9f), 3f - p.y), p => { float h = Mathf.Repeat(Mathf.Sin(Mathf.Floor(p.x) * 12.99f + Mathf.Floor(p.y) * 78.23f) * 43758.5f, 1f); return h < 0.2f ? dark : h > 0.82f ? light : col; });
+                else
+                {
+                    var pile = new Vector2[]{new(1,3),new(5,10),new(10,14),new(14,14),new(21,8),new(23,3)};
+                    c.Shape(q=>Poly(q,pile),q=>q.x>19-q.y*.5f || q.y<5 ? dark : col);
+                    for(int k=0;k<4;k++)
+                    {
+                        float x=5+4*k,y=k==1 ? 10 : k==2 ? 8 : 6;
+                        c.Shape(q=>Box(q,x,y,x+2.5f,y+1.25f),light);
+                    }
+                }
                 break;
         }
         return c.Bake();
@@ -424,19 +569,21 @@ public static class ToolIcons
     static void Lump(Canvas c, Color col, Color dark) =>
         c.Shape(p => Poly(p, new[] { new Vector2(3f, 7f), new Vector2(8f, 3f), new Vector2(18f, 3f), new Vector2(21.5f, 9f), new Vector2(18.5f, 17f), new Vector2(11f, 20.5f), new Vector2(4.5f, 15.5f) }), p => p.x - p.y > 5f || p.y < 5f ? dark : col);
 
-    static readonly Color LeafCol = C(0.42f, 0.70f, 0.25f), LeafDark = C(0.30f, 0.54f, 0.18f), Clay = C(0.72f, 0.40f, 0.25f);
+    static readonly Color LeafCol = C(0.49f, 0.57f, 0.25f), LeafDark = C(0.13f, 0.30f, 0.26f), Clay = C(0.72f, 0.40f, 0.25f);
 
-    /// Nursery: two pots with sprouts on a worktop.
     static Texture2D MakeNursery()
     {
         var c = new Canvas();
-        c.Shape(p => Mathf.Min(Box(p, 2.5f, 1.5f, 6f, 6f), Box(p, 18f, 1.5f, 21.5f, 6f)), WoodDark);
-        c.Shape(p => Box(p, 1.5f, 5.5f, 22.5f, 8f), Wood);
-        foreach (float x in new[] { 7f, 17f })
+        c.Shape(q => Box(q,2,4,22,20), C(0.105f,0.23f,0.24f));
+        c.Shape(q => Box(q,1,19,23,21.5f), Steel);
+        c.Shape(q => Box(q,2,2,22,5),Wood);
+        foreach (float x in new[] { 7f,17f })
         {
-            c.Shape(p => Seg(p, new Vector2(x, 12f), new Vector2(x, 19f), 0.7f), WoodDark);
-            c.Shape(p => Mathf.Min(Circle(p, new Vector2(x - 2.2f, 17.5f), 2f), Mathf.Min(Circle(p, new Vector2(x + 2.2f, 18.5f), 2f), Circle(p, new Vector2(x, 21f), 1.8f))), LeafCol);
-            c.Shape(p => Poly(p, new[] { new Vector2(x - 3.4f, 13f), new Vector2(x + 3.4f, 13f), new Vector2(x + 2.3f, 8f), new Vector2(x - 2.3f, 8f) }), Clay);
+            c.Shape(q => Seg(q,new Vector2(x,9),new Vector2(x,16),0.63f), LeafCol);
+            c.Shape(q => Circle(q,new Vector2(x-1.7f,13),1.95f), C(0.51f,0.66f,0.28f));
+            c.Shape(q => Circle(q,new Vector2(x+1.75f,15.6f),2.06f), C(0.66f,0.75f,0.34f));
+            c.Shape(q => Box(q,x-3,5,x+3,10), Clay);
+            c.Shape(q => Box(q,x-3.8f,9,x+3.8f,10.7f), Hazard);
         }
         return c.Bake();
     }
@@ -450,54 +597,67 @@ public static class ToolIcons
         c.Shape(p => Seg(p, new Vector2(12f, 15.5f), new Vector2(12f, 9f), 0.5f), Rope);
         c.Shape(p => Seg(p, new Vector2(12f, 1f), new Vector2(12f, 5f), 1f), WoodDark);
         c.Shape(p => Mathf.Min(Circle(p, new Vector2(12f, 7.2f), 3f), Mathf.Min(Circle(p, new Vector2(8.8f, 5.6f), 2.3f), Circle(p, new Vector2(15.2f, 5.6f), 2.3f))), LeafCol);
-        c.Shape(p => Box(p, 10.2f, 10f, 13.8f, 12f), Hazard);
+        c.Shape(p => Circle(p,new Vector2(12,14),2.75f),SteelDark);
+        c.Shape(p => Circle(p,new Vector2(12,14),1.65f),Hazard);
+        c.Shape(p => Circle(p,new Vector2(12,14),0.83f),Black);
+        c.Shape(p => Seg(p,new Vector2(9,11),new Vector2(6,7),0.81f),Steel);
+        c.Shape(p => Seg(p,new Vector2(15,11),new Vector2(18,7),0.81f),Steel);
         return c.Bake();
     }
 
     /// Splitter: a belt that forks into a level and a rising one.
+    static void Belt(Canvas c,Vector2 a,Vector2 b,int count,float radius)
+    {
+        var d = (b-a).normalized;
+        var n = new Vector2(-d.y,d.x);
+        c.Shape(q=>Seg(q,a,b,radius),Rubber);
+        c.Shape(q=>Seg(q,a+n*radius,b+n*radius,.87f),
+            q=>Mathf.Repeat(Vector2.Dot(q-a,d),3)<.5f ? WoodDark : Wood);
+        c.Shape(q=>Seg(q,a-n*radius,b-n*radius,.57f),WoodDark);
+        for(int i=0;i<count;i++)
+        {
+            var center=Vector2.Lerp(a,b,i/(count-1f));
+            c.Shape(q=>Circle(q,center,radius*.72f),Steel);
+            c.Shape(q=>Circle(q,center,radius*.31f),SteelDark);
+        }
+    }
+
     static Texture2D MakeSplitter()
     {
         var c = new Canvas();
-        Vector2 a = new Vector2(3f, 6f), low = new Vector2(20f, 6f), up = new Vector2(20f, 17f), knee = new Vector2(9f, 6f);
-        var dir = (up - knee).normalized;
-        c.Shape(p => Seg(p, knee, up, 2.3f), p => Mathf.Repeat(Vector2.Dot(p - knee, dir), 2.6f) < 0.8f ? WoodDark : Wood);
-        c.Shape(p => Seg(p, a, low, 2.3f), p => Mathf.Repeat(p.x, 2.6f) < 0.8f ? WoodDark : Wood);
-        c.Shape(p => Box(p, 3f, 9f, 7f, 13f), Steel);
-        c.Shape(p => Box(p, 14f, 19.5f, 18f, 23f), LeafCol);
-        c.Shape(p => Box(p, 17f, 8.5f, 21f, 12f), Hazard);
+        Belt(c,new Vector2(8,6),new Vector2(20,18),4,2.45f);
+        Belt(c,new Vector2(4,6),new Vector2(20,6),4,2.5f);
+        c.Shape(q=>Box(q,3,11,9,17),SteelDark);
+        c.Shape(q=>Box(q,4,12,8,16),Hazard);
         return c.Bake();
     }
 
-    /// Crossing: two belts from corner to corner, each with a load of its own.
     static Texture2D MakeCrossing()
     {
         var c = new Canvas();
-        Vector2 a = new Vector2(3f, 4.5f), b = new Vector2(21f, 16.5f), e = new Vector2(3f, 16.5f), f = new Vector2(21f, 4.5f);
-        void Belt(Vector2 from, Vector2 to)
-        {
-            var dir = (to - from).normalized;
-            c.Shape(p => Seg(p, from, to, 2.2f), p => Mathf.Repeat(Vector2.Dot(p - from, dir), 2.6f) < 0.8f ? WoodDark : Wood);
-        }
-        Belt(e, f);
-        Belt(a, b);
-        c.Shape(p => Box(p, 2.5f, 7.5f, 6.5f, 11.5f), Hazard);
-        c.Shape(p => Box(p, 16.5f, 18.5f, 20.5f, 22.5f), Hazard);
-        c.Shape(p => Box(p, 2.5f, 18.5f, 6.5f, 22.5f), LeafCol);
-        c.Shape(p => Box(p, 17f, 7.5f, 21f, 11.5f), LeafCol);
+        Belt(c,new Vector2(4,18),new Vector2(20,6),5,2.5f);
+        Belt(c,new Vector2(4,6),new Vector2(20,18),5,2.5f);
+        c.Shape(q=>Circle(q,new Vector2(12,12),3.1f),SteelDark);
+        c.Shape(q=>Circle(q,new Vector2(12,12),1.9f),Hazard);
         return c.Bake();
     }
 
-    static readonly Color Rock = new Color(0.50f, 0.47f, 0.43f), RockDark = new Color(0.33f, 0.31f, 0.29f), Melt = new Color(1f, 0.62f, 0.18f);
+    static readonly Color Rock = new Color(0.36f, 0.43f, 0.54f), RockDark = new Color(0.21f, 0.25f, 0.34f), Melt = new Color(1f, 0.62f, 0.18f);
 
     /// Casting machine: a cup of melt pouring into moulds on a line.
     static Texture2D MakeCaster()
     {
         var c = new Canvas();
-        c.Shape(p => Box(p, 1.5f, 2f, 22.5f, 7f), p => Mathf.Repeat(p.x, 5f) < 1f ? RockDark : Rock);
-        c.Shape(p => Poly(p, new[] { new Vector2(1.5f, 20f), new Vector2(11.5f, 20f), new Vector2(9.5f, 12.5f), new Vector2(3.5f, 12.5f) }), RockDark);
-        c.Shape(p => Box(p, 3f, 18f, 10f, 20.5f), Melt);
-        c.Shape(p => Box(p, 7.4f, 9.5f, 9f, 13f), Melt);
-        for (int k = 0; k < 3; k++) { float x = 5f + k * 6f; int i = k; c.Shape(p => Box(p, x, 7f, x + 5f, 10.5f), Steel); c.Shape(p => Box(p, x + 1f, 8.8f, x + 4f, 10.8f), i == 0 ? Melt : i == 1 ? C(0.9f, 0.35f, 0.1f) : C(0.75f, 0.43f, 0.26f)); }
+        Belt(c,new Vector2(4,4),new Vector2(20,4),4,2.35f);
+        var crucible = new Vector2[]{new(1,18),new(12,22),new(16,18),new(13,17),new(12,12),new(6,11)};
+        c.Shape(q=>Poly(q,crucible),Rock);
+        c.Shape(q=>Seg(q,new Vector2(3,18),new Vector2(12,21),1.3f),SteelDark);
+        c.Shape(q=>Circle(q,new Vector2(7,15),2.1f),SteelDark);
+        c.Shape(q=>Circle(q,new Vector2(7,15),1.1f),SteelEdge);
+        c.Shape(q=>Seg(q,new Vector2(11,21),new Vector2(16,18),1.2f),FlameOut);
+        c.Shape(q=>Seg(q,new Vector2(16,18),new Vector2(16,9),1.14f),Melt);
+        c.Shape(q=>Box(q,10,6.5f,22,11),Steel);
+        c.Shape(q=>Box(q,11.5f,9,20.5f,11),Melt);
         return c.Bake();
     }
 
@@ -525,34 +685,32 @@ public static class ToolIcons
     static Texture2D MakeDrill()
     {
         var c = new Canvas();
-        c.Shape(p => Box(p, 6f, 16f, 18f, 20f), RockDark);                                          // goods in the bowl
-        c.Shape(p => Mathf.Min(Box(p, 4f, 3f, 6.5f, 23f), Mathf.Min(Box(p, 17.5f, 3f, 20f, 23f), Box(p, 4f, 13.5f, 20f, 16f))), Wood);   // legs and bowl
-        c.Shape(p => Seg(p, new Vector2(12f, 13.5f), new Vector2(12f, 8f), 0.45f), Rope);          // cable
-        c.Shape(p => Box(p, 8.5f, 3.5f, 15.5f, 8f), Hazard);                                       // head
-        c.Shape(p => Poly(p, new[] { new Vector2(8.5f, 3.6f), new Vector2(15.5f, 3.6f), new Vector2(12f, 0.4f) }), p => Mathf.Repeat(p.x - p.y, 2.4f) < 1.2f ? Steel : SteelDark);
+        for(int x=4;x<=20;x+=16)
+        {
+            c.Shape(q=>Box(q,x-1.6f,3,x+1.6f,22),Wood);
+            c.Shape(q=>Box(q,x-2,2,x+2,5),Steel);
+            c.Shape(q=>Box(q,x-2,19,x+2,22),Steel);
+        }
+        c.Shape(q=>Box(q,4,13,20,16),Steel);
+        c.Shape(q=>Box(q,11,7,13,14),Rope);
+        c.Shape(q=>Box(q,8,12,16,17),SteelDark);
+        c.Shape(q=>Box(q,9,13,15,16),q=>Mathf.Repeat(q.x,2)<.62f ? SteelDark : Steel);
+        for(int x=9;x<=15;x+=3)
+            c.Shape(q=>Box(q,x-1.25f,x==12 ? 1 : 2,x+1.25f,6),SteelEdge);
+        c.Shape(q=>Box(q,7,5,17,9),q=>Mathf.Repeat(q.x-q.y*.55f,4)<2 ? Hazard : Rubber);
         return c.Bake();
     }
 
     static Texture2D MakeConveyor(bool diagonal)
     {
         var c = new Canvas();
-        Vector2 a = diagonal ? new Vector2(5f, 5f) : new Vector2(4f, 11f), b = diagonal ? new Vector2(19f, 17f) : new Vector2(20f, 11f);
-        var dir = (b - a).normalized;
-        c.Shape(p => Seg(p, a, b, 3.4f), p => Mathf.Repeat(Vector2.Dot(p - a, dir), 2.6f) < 0.8f ? WoodDark : Wood);
-        for (int k = 0; k < 3; k++)
-        {
-            var rc = Vector2.Lerp(a, b, k / 2f);
-            c.Shape(p => Circle(p, rc, 2.1f), p => (p - rc).magnitude < 0.8f ? WoodDark : Rope);   // log ends
-        }
-        var nrm = new Vector2(-dir.y, dir.x);
-        for (int k = 0; k < 5; k++)   // cleats on top of the belt
-        {
-            var q = Vector2.Lerp(a, b, (k + 0.5f) / 5f) + nrm * 3.2f;
-            c.Shape(p => Circle(p, q, 0.75f), WoodDark);
-        }
-        var tip = (diagonal ? new Vector2(17f, 22f) : new Vector2(18f, 19f));
-        var tail = tip - dir * 7f;
-        c.Shape(p => Mathf.Min(Seg(p, tail, tip, 0.7f), Poly(p, new[] { tip + dir * 1.5f, tip - dir * 1.8f + nrm * 2f, tip - dir * 1.8f - nrm * 2f })), Hazard);
+        var a = diagonal ? new Vector2(5,5) : new Vector2(4,9);
+        var b = diagonal ? new Vector2(19,17) : new Vector2(20,9);
+        Belt(c,a,b,4,3);
+        var dir = (b-a).normalized;
+        var n = new Vector2(-dir.y,dir.x);
+        var center = (a+b)*.5f+n*8;
+        ArrowMark(c,false,Hazard,q=>new Vector2(Vector2.Dot(q-center,dir),Vector2.Dot(q-center,n))*1.65f);
         return c.Bake();
     }
 

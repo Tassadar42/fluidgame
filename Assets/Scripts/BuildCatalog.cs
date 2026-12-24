@@ -107,7 +107,7 @@ public static class BuildCatalog
         mech.items.Add(new Item { name = "Лесопилка", kind = Kind.Sawmill, icon = ToolIcons.Sawmill, options = new[] { Price(Mat.Wood, 5, 0.5f), Price(Mat.Stone, 5, 0.75f) },
             hint = $"4×1 блок: низкий конвейер, который по пути пилит брёвна на доски, 1 бревно → 2 доски. Вход слева, выход справа (R — зеркально). У входа копится запас до {MachineSystem.Pack} брёвен, дальше они едут через три пилы, доски складываются у выхода и уходят на ленту. Брёвна можно положить и захватом. Другой материал можно поставить поверх: содержимое сохранится. При разборе всё содержимое высыпается" });
         mech.items.Add(new Item { name = "Питомник", kind = Kind.Nursery, icon = ToolIcons.Nursery, options = new[] { Price(Mat.Wood, 5, 0.5f), Price(Mat.Stone, 5, 0.75f) },
-            hint = "6×2 блока: 10 «Веток и листвы» → 1 саженец. Вход слева, выход справа (R — зеркально): лента с ветками — во вход, саженцы уходят на ленту у выхода. Ветки можно положить и захватом. Саженцы нужны леснику" });
+            hint = "4×2 блока: 10 «Веток и листвы» → 1 саженец. Вход слева, выход справа (R — зеркально): лента с ветками — во вход, саженцы уходят на ленту у выхода. Ветки можно положить и захватом. Саженцы нужны леснику" });
         mech.items.Add(new Item { name = "Лесник", kind = Kind.Planter, icon = ToolIcons.Planter, options = new[] { Price(Mat.Wood, 10), Price(Mat.Metal, 10, 1.5f) },
             hint = $"5×9 кубов. Ставится высоко над землёй: до неё нужно от {TreeGrowth.Height} кубов и свободный проход. Лебёдка сажает саженец, ждёт {TreeGrowth.Stages * TreeGrowth.StageSeconds / 60f:0.#} мин, пока дерево вырастет, рубит его и поднимает в чашу наверху. Из чаши берут захватом, а лента у выхода увозит сама; без ленты выход закрыт. Саженцы — с ленты на вход внизу или захватом. R — вход и выход меняются сторонами" });
 
@@ -177,7 +177,10 @@ public static class BuildCatalog
     /// Belt runs to the left (else to the right).
     public static bool ConveyorLeft(Item it, int rot) => it.diagonal ? ((rot & 3) == 1 || (rot & 3) == 2) : (rot & 1) == 1;
 
-    public const int FlagBuilt = 1, FlagConveyor = 2, FlagLeft = 4, FlagValve = 8, FlagFilter = 128, FlagTrough = 1 << 24, FlagSlope = 1 << 25, FlagUnder = 1 << 26, FlagRiseLeft = 1 << 27;   // CellFlags, see SimCommon.hlsl
+    public static int HousingFlags(Vector2Int origin) =>
+        FlagBuilt | FlagHousing | (((origin.x & 3) | ((origin.y & 3) << 2)) << 16);
+
+    public const int FlagBuilt = 1, FlagConveyor = 2, FlagLeft = 4, FlagValve = 8, FlagFilter = 128, FlagTrough = 1 << 24, FlagSlope = 1 << 25, FlagUnder = 1 << 26, FlagRiseLeft = 1 << 27, FlagHousing = 1 << 29;   // CellFlags, see SimCommon.hlsl
 
     /// What sets the cubes of a line apart from plain walls (0 for a beam: it is told by FlagSlope).
     public static int LineFlag(Item it) => it.kind == Kind.Conveyor ? FlagConveyor : it.trough ? FlagTrough : 0;
@@ -210,12 +213,12 @@ public static class BuildCatalog
     }
 
     // ------------------------------------------------------------ procedural icons
-    const int IconSize = 40;
-    static readonly Color IconBg = new Color(0, 0, 0, 0), IconFill = new Color(0.86f, 0.84f, 0.78f), IconGrid = new Color(1, 1, 1, 0.12f);
+    const int IconSize = 64;
+    static readonly Color IconBg = new Color(0, 0, 0, 0), IconFill = new Color(0.50f, 0.59f, 0.71f), IconGrid = new Color(1, 1, 1, 0.12f);
 
     static Texture2D NewIcon()
     {
-        var t = new Texture2D(IconSize, IconSize, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+        var t = new Texture2D(IconSize, IconSize, TextureFormat.RGBA32, true) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
         var px = new Color[IconSize * IconSize];
         for (int i = 0; i < px.Length; i++) px[i] = IconBg;
         t.SetPixels(px);
@@ -230,9 +233,18 @@ public static class BuildCatalog
         for (int px = 0; px < IconSize; px++)
         {
             int x = px / cs, y = py / cs;
-            bool edge = px % cs == 0 || py % cs == 0;
-            if (cells[y * N + x]) t.SetPixel(px, py, edge ? IconFill * 0.8f : IconFill);
-            else if (edge || px == IconSize - 1 || py == IconSize - 1) t.SetPixel(px, py, IconGrid);
+            bool Filled(int u,int v) => u>=0 && v>=0 && u<N && v<N && cells[v*N+u];
+            int a = px%cs, b = py%cs;
+            if (Filled(x,y))
+            {
+                int lit = Mathf.Min(Filled(x-1,y) ? cs : a, Filled(x,y+1) ? cs : cs-b-1);
+                int dark = Mathf.Min(Filled(x+1,y) ? cs : cs-a-1, Filled(x,y-1) ? cs : b);
+                Color c = Mathf.Min(lit,dark)<2 ? new Color(0.10f,0.14f,0.20f) :
+                    lit<5 ? Color.Lerp(IconFill,Color.white,0.45f) :
+                    dark<5 ? Gfx.Shade(IconFill,0.62f) : IconFill;
+                t.SetPixel(px,py,c);
+            }
+            else if (a==0 || b==0 || px==IconSize-1 || py==IconSize-1) t.SetPixel(px,py,IconGrid);
         }
         t.Apply();
         return t;
@@ -251,8 +263,11 @@ public static class BuildCatalog
             var d = new Vector2(px + 0.5f, py + 0.5f) - c;
             float r = d.magnitude, a = Mathf.Atan2(d.y, d.x);
             float blade = Mathf.Abs(Mathf.Repeat(a + 0.3f, Mathf.PI / 3f) - Mathf.PI / 6f) * r;   // distance to the nearest of 6 spokes
-            if (r < 5f || (r < 18f && blade < 1.6f)) t.SetPixel(px, py, IconFill);
-            else if (Mathf.Abs(r - 18.5f) < 0.6f) t.SetPixel(px, py, IconGrid);
+            if (r<4) t.SetPixel(px,py,new Color(0.95f,0.54f,0.19f));
+            else if (r<9) t.SetPixel(px,py,r<7 ? IconFill : new Color(0.12f,0.17f,0.23f));
+            else if (r<30 && blade < (r>20 ? 4.5f : 2.6f))
+                t.SetPixel(px,py,blade<1.4f ? new Color(0.78f,0.84f,0.89f) : IconFill);
+            else if (Mathf.Abs(r-27)<1.4f) t.SetPixel(px,py,Gfx.Shade(IconFill,0.6f));
         }
         t.Apply();
         return t;

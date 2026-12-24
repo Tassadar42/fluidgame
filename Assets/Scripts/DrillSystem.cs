@@ -104,7 +104,7 @@ public class DrillSystem
         d.nextCheck = Time.time + 3f;       // the body is put up within a few frames
         List.Add(d);
         var r = Footprint(pos);
-        sim.ClearLoose(r.x, r.y, r.width, r.height, ulong.MaxValue, spill, () => ForBody(pos, (cx, cy, mask) => sim.BuildShape(cx, cy, N, mask, mat)));
+        sim.ClearLoose(r.x, r.y, r.width, r.height, ulong.MaxValue, spill, () => ForBody(pos, (cx, cy, mask) => sim.BuildShape(cx, cy, N, mask, mat, BuildCatalog.HousingFlags(r.min))));
         return d;
     }
 
@@ -151,7 +151,7 @@ public class DrillSystem
         d.mat = mat;
         d.speed = d.Price.speed;
         d.nextCheck = Time.time + 3f;
-        ForBody(d.pos, (cx, cy, mask) => { sim.RemoveBuilt(cx, cy, N, mask); sim.BuildShape(cx, cy, N, mask, mat); });
+        ForBody(d.pos, (cx, cy, mask) => { sim.RemoveBuilt(cx, cy, N, mask); sim.BuildShape(cx, cy, N, mask, mat, BuildCatalog.HousingFlags(Footprint(d.pos).min)); });
     }
 
     /// Takes the rig down (the caller gives its price back); the load falls out.
@@ -325,7 +325,7 @@ public class DrillSystem
     }
 
     // ------------------------------------------------------------ drawing (OnGUI, after Gfx.SetView)
-    static readonly Color HeadCol = new Color(0.93f, 0.7f, 0.15f), Dark = new Color(0.12f, 0.11f, 0.1f), Cable = new Color(0.8f, 0.72f, 0.5f);
+
 
     public void Draw(FluidSim sim, Drill hover)
     {
@@ -343,42 +343,23 @@ public class DrillSystem
     }
 
     /// Pulley under the bowl, cable, head and load (the legs and the bowl are cubes of the world); also used (transparent) as the placement ghost.
-    public static void DrawRig(Drill d, Color matColor, bool highlight, float alpha)
+    public static void DrawRig(Drill d, Color matColor, bool highlight, float alpha, bool blocked = false)
     {
-        float t = Time.time;
-        float c = Cube;
-        // steel ties and a pulley between the legs, right under the bowl
-        float under = (d.pos.y + Floor) * c, mid = d.CenterX;
-        Color tie = Color.Lerp(matColor, new Color(0.45f, 0.47f, 0.52f), 0.6f); tie.a = alpha;
-        for (int side = -1; side <= 1; side += 2)
-            Gfx.WorldLine(new Vector2(mid + side * N * 0.5f * c, under - 1.6f * c), new Vector2(mid + side * N * 0.2f * c, under - 0.2f), 0.6f, tie);
-        var apex = new Vector2(mid, under - 0.6f);
-        var pr = Gfx.WorldRect(apex.x - 1.1f, apex.y - 0.9f, apex.x + 1.1f, apex.y + 0.6f);
-        Gfx.Fill(pr, new Color(0.35f, 0.36f, 0.4f, alpha));
-        Gfx.Frame(pr, new Color(0, 0, 0, 0.6f * alpha));
-        // cable to the head
-        float headTop = d.headY + 3f * c;
-        Gfx.WorldLine(new Vector2(apex.x, apex.y), new Vector2(apex.x, headTop), 0.35f, new Color(Cable.r, Cable.g, Cable.b, alpha));
-        // head: body with hazard stripes, rotating teeth below
-        float x0 = d.ShaftX * c + 0.4f, x1 = (d.ShaftX + N) * c - 0.4f;
-        var body = Gfx.WorldRect(x0, d.headY + c, x1, headTop);
-        Gfx.Fill(body, new Color(HeadCol.r, HeadCol.g, HeadCol.b, alpha));
-        var band = Gfx.WorldRect(x0, d.headY + c * 1.6f, x1, d.headY + c * 2.2f);
-        Gfx.Fill(band, new Color(Dark.r, Dark.g, Dark.b, 0.8f * alpha));
-        Gfx.Frame(body, new Color(0, 0, 0, 0.7f * alpha), Mathf.Max(1f, Gfx.Ppc * 0.2f));
-        bool spinning = d.state == State.Dig;
-        float phase = spinning ? Mathf.Repeat(t * 6f, 1f) : 0f;
-        int teeth = 4;
-        for (int k = 0; k < teeth; k++)
+        float c = Cube, mid = d.CenterX, floor = d.pos.y*c;
+        float headTop = d.headY + 3*c;
+        float x0 = mid-3.6f, x1 = mid+3.6f;
+        var old = GUI.color;
+        GUI.color = old * (blocked ? new Color(1,.45f,.38f,alpha) : new Color(1,1,1,alpha));
+        if (headTop < floor+7)
         {
-            float tx = x0 + (x1 - x0) * ((k + phase) / teeth);
-            float tw = (x1 - x0) / teeth * 0.7f;
-            float tx1 = Mathf.Min(tx + tw, x1);
-            if (tx1 <= tx) continue;
-            var tr = Gfx.WorldRect(tx, d.headY, tx1, d.headY + c);
-            Gfx.Fill(tr, new Color(0.6f, 0.62f, 0.66f, alpha));
-            Gfx.Frame(tr, new Color(0, 0, 0, 0.5f * alpha));
+            Gfx.WorldLine(new Vector2(mid,floor+7),new Vector2(mid,headTop),.68f,new Color(.12f,.15f,.21f,alpha));
+            Gfx.WorldLine(new Vector2(mid-.1f,floor+7),new Vector2(mid-.1f,headTop),.24f,new Color(.8f,.72f,.52f,alpha));
         }
+        GUI.DrawTexture(Gfx.WorldRect(mid-6,floor,mid+6,floor+Height*c),
+            WorkshopArt.DrillFrame(d.mat,matColor));
+        int frame = d.state==State.Dig ? (int)(Time.time*18)%6 : 0;
+        GUI.DrawTexture(Gfx.WorldRect(x0,d.headY,x1,headTop),WorkshopArt.DrillBit(frame));
+        GUI.color = old;
         // load riding on top of the head, striped by material
         int total = d.LoadTotal;
         if (total > 0 && alpha >= 1f)

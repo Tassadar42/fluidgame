@@ -51,28 +51,19 @@ public partial class MachineSystem
         m.splitter.open[0] = m.splitter.open[1] = false;       // the ports will tell
     }
 
-    void DrawCrossing(Machine m) => DrawCrossingLooks(m.origin, m.turn, sim.MatTable[m.mat].color, sim.MatTable[m.mat].beltSpeed, m);
-
-    void DrawCrossingLooks(Vector2Int origin, int turn, Color body, float speed, Machine m)
+    void DrawCrossing(Machine m)
     {
-        const float W = CrossW * Cube, H = CrossH * Cube, Low = 3f, High = 9f;       // tops of the belts at the walls
-        float X0 = origin.x * Cube, Y0 = origin.y * Cube;
-        body.a = 1f;
-        Color slat = Color.Lerp(body, Color.white, 0.22f), gap = Gfx.Shade(body, 0.25f), rim = new Color(0.05f, 0.045f, 0.04f, 1f);
-        Gfx.Fill(Gfx.WorldRect(X0 + 0.5f, Y0 + 0.8f, X0 + W - 0.5f, Y0 + H - 0.5f), new Color(0.09f, 0.085f, 0.08f, 0.95f));
-        float run = Mathf.Repeat(Time.time * FluidSim.BeltSpeed * speed * 0.6f, 1.25f);
+        const float W = CrossW * Cube, H = CrossH * Cube, Low = CrossLow * Cube, High = CrossHigh * Cube;
+        float X0 = m.origin.x * Cube, Y0 = m.origin.y * Cube;
+        Gfx.Fill(Gfx.WorldRect(X0,Y0,X0+W,Y0+H),new Color(0.075f,0.105f,0.155f,0.94f));
+        int turn = m.turn;
         var ports = CrossPorts[turn & 3];
         for (int lane = 1; lane >= 0; lane--)          // the first stream passes in front
         {
             var from = ports[lane * 2];
             bool right = from.dir == 1, up = from.y == CrossLow;
             Vector2 P(float u) => new Vector2(X0 + (right ? u : W - u), Y0 + (up ? Mathf.Lerp(Low, High, u / W) : Mathf.Lerp(High, Low, u / W)));
-            var under = new Vector2(0f, -0.4f);
-            const float step = 0.25f;
-            Gfx.WorldLine(P(0f) + under, P(W) + under, 1.7f, rim);
-            for (float u = 0f; u < W - 0.01f; u += step)
-                Gfx.WorldLine(P(u) + under, P(u + step) + under, 0.9f, Mathf.Repeat(u * 1.41f - run, 1.25f) < 0.3f ? gap : slat);
-            if (m == null) continue;
+            DrawLane(P(0),P(W),m.mat,MatColor(m.mat),sim.MatTable[m.mat].beltSpeed);
             foreach (var p in m.splitter.lanes[lane])
             {
                 var c = P(0.4f + p.t * (W - 0.8f)) + new Vector2(0f, 0.9f);

@@ -93,30 +93,45 @@ public partial class MachineSystem
     /// Top of the inner belts over the splitter's bottom, `u` along it from the input, in world units.
     static float LaneTop(int lane, float u) => lane == 0 ? 2f : Mathf.Lerp(2f, 8f, Mathf.InverseLerp(1.2f, 6.8f, u));
 
-    void DrawSplitter(Machine m) => DrawSplitterLooks(m.origin, m.mirrored, sim.MatTable[m.mat].color, sim.MatTable[m.mat].beltSpeed, m);
+    // Match the vertical section of the world belt (two units, 31% moving surface).
+    static void DrawLane(Vector2 a, Vector2 b, int mat, Color body, float speed)
+    {
+        bool wood = mat == Mat.Wood;
+        float dx = Mathf.Abs(b.x-a.x);
+        float thickness = 2 * dx / Vector2.Distance(a,b);
+        Color frame = wood ? new Color(0.66f,0.365f,0.17f) : body;
+        Color ink = new Color(0.075f,0.095f,0.15f);
+        void Strip(float y, float width, Color shade)
+        {
+            var shift = Vector2.down*y;
+            Gfx.WorldLine(a+shift,b+shift,thickness*width*0.5f,shade);
+        }
+        Strip(1,2,ink);
+        Strip(1.87f,0.25f,Gfx.Shade(frame,0.73f));
+        Strip(0.31f,0.62f,frame);
+        Strip(0.11f,0.22f,Color.Lerp(frame,SteelCol,0.24f));
+        float pitch = (wood ? 1f/0.64f : 1f/0.44f) * 0.5f;
+        float travel = Time.time * FluidSim.BeltSpeed * speed;
+        for (float x = Mathf.Repeat(travel,pitch); x < dx; x+=pitch)
+            Gfx.WorldLine(Vector2.Lerp(a,b,x/dx),Vector2.Lerp(a,b,x/dx)-Vector2.up*0.62f,pitch*0.12f,ink);
+        var old = GUI.color;
+        if (wood) GUI.color *= new Color(1f,0.75f,0.42f);
+        for (float x=1; x<dx; x+=2)
+            Gfx.Rotor(Vector2.Lerp(a,b,x/dx)-Vector2.up*1.28f,thickness*0.65f,travel*86f*Mathf.Sign(b.x-a.x),ToolIcons.Roller);
+        GUI.color = old;
+    }
 
-    void DrawSplitterLooks(Vector2Int origin, bool mirrored, Color body, float speed, Machine m)
+    void DrawSplitter(Machine m)
     {
         const float S = SplitterSide * Cube;
-        float X0 = origin.x * Cube, Y0 = origin.y * Cube;
-        float L(float u) => mirrored ? X0 + S - u : X0 + u;
+        float X0 = m.origin.x * Cube, Y0 = m.origin.y * Cube;
+        float L(float u) => m.mirrored ? X0 + S - u : X0 + u;
         Vector2 P(float u, float v) => new Vector2(L(u), Y0 + v);
-        body.a = 1f;
-        Color slat = Color.Lerp(body, Color.white, 0.22f), gap = Gfx.Shade(body, 0.25f);
-        Gfx.Fill(Gfx.WorldRect(X0 + 0.5f, Y0 + 2f, X0 + S - 0.5f, Y0 + S - 0.5f), new Color(0.09f, 0.085f, 0.08f, 0.95f));
-        // both belts of the fork: slats running over a dark band
-        float run = Mathf.Repeat(Time.time * FluidSim.BeltSpeed * speed * 0.6f, 1.25f);
-        for (int lane = 1; lane >= 0; lane--)
-        {
-            const float step = 0.25f;
-            for (float u = 0f; u < S - 0.01f; u += step)
-            {
-                float a = LaneTop(lane, u), b = LaneTop(lane, u + step), way = lane == 0 ? u : u * 1.46f;
-                Gfx.WorldLine(P(u, a - 0.4f), P(u + step, b - 0.4f), 0.8f, Mathf.Repeat(way - run, 1.25f) < 0.3f ? gap : slat);
-            }
-        }
-        if (m != null)
-            for (int lane = 0; lane < 2; lane++)
+        // The lower lane is already a real conveyor in the GPU grid.
+        Gfx.Fill(Gfx.WorldRect(X0,Y0+2,X0+S,Y0+S),new Color(0.073f,0.096f,0.14f,0.94f));
+        DrawLane(P(1.2f,2),P(6.8f,8),m.mat,MatColor(m.mat),sim.MatTable[m.mat].beltSpeed);
+        Gfx.WorldLine(P(6.8f,7.69f),P(S,7.69f),0.62f,m.mat == Mat.Wood ? new Color(0.66f,0.365f,0.17f) : MatColor(m.mat));
+        for (int lane = 0; lane < 2; lane++)
                 foreach (var p in m.splitter.lanes[lane])
                 {
                     float u = 0.4f + p.t * (S - 0.8f), v = LaneTop(lane, u) + 0.9f;
@@ -127,7 +142,7 @@ public partial class MachineSystem
         // outlets by number: orange while something may leave there, grey when closed or without a belt
         for (int lane = 0; lane < 2; lane++)
         {
-            var col = m == null || (m.splitter.open[lane] && LaneMask(m, lane) != 0) ? OutCol : ClosedCol;
+            var col = m.splitter.open[lane] && LaneMask(m, lane) != 0 ? OutCol : ClosedCol;
             float v = lane == 0 ? 4.4f : 6.3f, u = lane == 0 ? 6.4f : 3.5f;
             for (int k = 0; k <= lane; k++)
                 Gfx.WorldLine(P(u, v) + new Vector2(k * 0.8f - lane * 0.4f, -0.8f), P(u, v) + new Vector2(k * 0.8f - lane * 0.4f, 0.8f), 0.35f, col);
