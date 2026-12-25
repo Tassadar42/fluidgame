@@ -77,6 +77,25 @@ public static class ToolIcons
         LampFrame = MakeLamp(false);
         Disk = MakeDisk();
         Coin = MakeCoin();
+        Log = MakeLog();
+        alerts = new Texture2D[Enum.GetValues(typeof(Alerts.Kind)).Length];
+        void Of(Alerts.Kind kind, Texture2D icon) => alerts[(int)kind] = icon;
+        Of(Alerts.Kind.Fire, MakeFlame());
+        Of(Alerts.Kind.Wreck, MakeWreck());
+        Of(Alerts.Kind.Lightning, Current);
+        Of(Alerts.Kind.Drill, Drill);
+        Of(Alerts.Kind.Flood, MakeFlood());
+        Of(Alerts.Kind.Dark, MakeEye());
+        Of(Alerts.Kind.Lamp, Lamp);
+        Of(Alerts.Kind.Battery, Accumulator);
+        Of(Alerts.Kind.Well, Well);
+        Of(Alerts.Kind.Column, Column);
+        Of(Alerts.Kind.Burner, Burner);
+        Of(Alerts.Kind.Storm, MakeCloud());
+        Of(Alerts.Kind.Income, Coin);
+        Of(Alerts.Kind.Milestone, MakeFlag());
+        Of(Alerts.Kind.Slow, MakeClock());
+        Of(Alerts.Kind.Save, Disk);
         Cracks = MakeCracks(5, 32, 1234);
     }
 
@@ -951,6 +970,94 @@ public static class ToolIcons
         foreach (float x in new[]{5.6f,18.4f}) c.Shape(q=>Box(q,x-1,4,x+1,19),SteelDark);
         c.Shape(q=>Box(q,11.5f,5,12.5f,18),SteelDark);
         c.Shape(q=>Box(q,5,11,19,12),SteelDark);
+        return c.Bake();
+    }
+
+    // ------------------------------------------------------------ the log of events
+    public static Texture2D Log;
+    static Texture2D[] alerts;
+    /// What an entry of the log is about (Alerts).
+    public static Texture2D Alert(Alerts.Kind kind) => alerts[(int)kind];
+
+    static Texture2D MakeFlame()
+    {
+        var c = new Canvas();
+        var flame = new Vector2[]{new(8,2),new(3.5f,7),new(3.5f,13),new(7,11),new(7.5f,16),new(12.5f,22.5f),new(13,17),new(16.5f,12.5f),new(18.5f,16),new(20.5f,10),new(19,5),new(15.5f,2)};
+        var heart = new Vector2[]{new(9,2.5f),new(6.5f,7.5f),new(10.5f,9),new(12,14.5f),new(16.5f,8.5f),new(15,2.5f)};
+        c.Shape(q=>Poly(q,flame),FlameOut);
+        c.Shape(q=>Poly(q,heart),FlameMid);
+        c.Shape(q=>Circle(q,new Vector2(12,5),2.4f),FlameCore);
+        return c.Bake();
+    }
+
+    /// A machine with a crack through it.
+    static Texture2D MakeWreck()
+    {
+        var c = new Canvas();
+        c.Shape(q=>Box(q,3,3,21,17),Steel);
+        c.Shape(q=>Box(q,2,16,22,19.5f),SteelDark);
+        c.Shape(q=>Box(q,6,6,18,13),SteelEdge);
+        var crack = new Vector2[]{new(13.5f,21),new(10,14.5f),new(14,11.5f),new(9.5f,7),new(12,2)};
+        for(int i=1;i<crack.Length;i++){ var a=crack[i-1]; var b=crack[i]; c.Shape(q=>Seg(q,a,b,1.1f),Black); }
+        return c.Bake();
+    }
+
+    /// Water over a belt.
+    static Texture2D MakeFlood()
+    {
+        var c = new Canvas();
+        Belt(c,new Vector2(5,5),new Vector2(19,5),4,3);
+        var tip = new Vector2[]{new(8.2f,15),new(12,22.5f),new(15.8f,15)};
+        c.Shape(q=>Mathf.Min(Circle(q,new Vector2(12,14),4.2f),Poly(q,tip)),C(0.30f,0.60f,0.95f));
+        c.Shape(q=>Circle(q,new Vector2(10.4f,13.4f),1.2f),C(0.80f,0.92f,1f));
+        return c.Bake();
+    }
+
+    static Texture2D MakeEye()
+    {
+        var c = new Canvas();
+        // two arcs that meet at the corners
+        c.Shape(q=>Mathf.Max(Circle(q,new Vector2(12,5),12.4f),Circle(q,new Vector2(12,19),12.4f)),C(0.90f,0.92f,0.95f));
+        c.Shape(q=>Circle(q,new Vector2(12,12),4f),C(0.35f,0.42f,0.55f));
+        c.Shape(q=>Circle(q,new Vector2(12,12),1.9f),Black);
+        c.Shape(q=>Seg(q,new Vector2(4,3.5f),new Vector2(20,20.5f),1.2f),C(0.80f,0.22f,0.16f));
+        return c.Bake();
+    }
+
+    static Texture2D MakeCloud()
+    {
+        var c = new Canvas();
+        var bolt = new Vector2[]{new(13,12),new(8.5f,6),new(11.5f,6),new(9.5f,1),new(16,7.6f),new(13,7.6f),new(15.5f,12)};
+        c.Shape(q=>Poly(q,bolt),C(1f,0.82f,0.28f));
+        c.Shape(q=>Mathf.Min(Mathf.Min(Circle(q,new Vector2(7,14),4.2f),Circle(q,new Vector2(12.5f,16.5f),5.2f)),Mathf.Min(Circle(q,new Vector2(18,14),3.8f),Box(q,7,10.2f,18,14))),C(0.42f,0.48f,0.58f));
+        return c.Bake();
+    }
+
+    static Texture2D MakeFlag()
+    {
+        var c = new Canvas();
+        c.Shape(q=>Box(q,5,2,7.2f,22),Wood);
+        var cloth = new Vector2[]{new(7.2f,21.5f),new(20.5f,17.2f),new(7.2f,11.5f)};
+        c.Shape(q=>Poly(q,cloth),C(0.30f,0.66f,0.36f));
+        return c.Bake();
+    }
+
+    static Texture2D MakeClock()
+    {
+        var c = new Canvas();
+        c.Shape(q=>Circle(q,new Vector2(12,12),9.5f),SteelDark);
+        c.Shape(q=>Circle(q,new Vector2(12,12),7.4f),C(0.93f,0.94f,0.90f));
+        c.Shape(q=>Seg(q,new Vector2(12,12),new Vector2(12,17),0.9f),Black);
+        c.Shape(q=>Seg(q,new Vector2(12,12),new Vector2(15.4f,10),0.9f),Black);
+        return c.Bake();
+    }
+
+    static Texture2D MakeLog()
+    {
+        var c = new Canvas();
+        c.Shape(q=>Box(q,4,2,20,22),C(0.88f,0.86f,0.78f));
+        c.Shape(q=>Box(q,4,2,7,22),C(0.62f,0.30f,0.20f));
+        for(int k=0;k<4;k++){ float y=17.6f-4*k; c.Shape(q=>Box(q,9,y-0.7f,k==3?14:18,y+0.7f),C(0.42f,0.42f,0.42f)); }
         return c.Bake();
     }
 

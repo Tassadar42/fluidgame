@@ -21,7 +21,8 @@ public partial class SandboxApp
         ("machines", () => { build.Free = true; build.OpenCategory = 1; build.Select(BuildCatalog.Categories[1].Shown[2]); }),
         ("film", () => { build.Deselect(); Films.Force = "sawmill"; }),
         ("belts", () => { Films.Force = null; build.OpenCategory = 6; build.Select(BuildCatalog.Categories[6].Shown[0]); }),
-        ("debug", () => { build.Deselect(); showDebug = true; }),
+        ("log", () => { build.Deselect(); alerts.Open = true; }),
+        ("debug", () => { alerts.Open = false; showDebug = true; }),
         ("menu", () => { showDebug = false; build.OpenCategory = -1; menu.Show(); }),
         ("settings", () => menu.Show(GameMenu.Page.Settings)),
         ("keys", () => menu.Show(GameMenu.Page.Keys)),
@@ -44,6 +45,10 @@ public partial class SandboxApp
         if (uiStage % 2 == 0)
         {
             GameSettings.Current.uiScale = scale;
+            foreach (Alerts.Level level in System.Enum.GetValues(typeof(Alerts.Level)))      // the longest texts there are
+                for (int k = 0; k < 2; k++)
+                    Alerts.Tell(level == Alerts.Level.Red ? Alerts.Kind.Fire : level == Alerts.Level.Yellow ? Alerts.Kind.Flood : Alerts.Kind.Income, level,
+                        level == Alerts.Level.White ? "+1250 монет: доски 96, медные слитки 12, железные слитки 40, бронзовые слитки 8" : "Вода мешает лентам: 3 места. Накройте крышей или выпарите нагревом (E)", key: level.ToString() + k);
             set();
         }
         else
@@ -61,6 +66,7 @@ public partial class SandboxApp
         build.AddRects(all);
         hud.AddRects(all);
         all.Add(guide.Panel);
+        alerts.AddRects(all);
         if (showDebug) all.Add(panelRect);
         var screen = new Rect(0, 0, Ui.W, Ui.H);
         for (int i = 0; i < all.Count; i++)

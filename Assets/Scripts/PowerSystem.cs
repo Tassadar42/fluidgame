@@ -61,6 +61,7 @@ public partial class PowerSystem
     public readonly List<Wire> Wires = new List<Wire>();
     public readonly List<Net> Nets = new List<Net>();
     public WheelSystem.Wheel Selected;
+    const float LowCharge = 0.15f;                               // of all accumulators of a net: time to say so
     public Func<bool> Free = () => false;                        // everything runs without current
     public PipeSystem Pipes;                                     // its pumps need current
     public double Made, Used;                                    // joules since the start (tests)
@@ -236,7 +237,12 @@ public partial class PowerSystem
         foreach (var m in machines.List) m.Power = alone;
         foreach (var u in Pipes.Pumps) u.Power = alone;
         foreach (var w in sim.Wheels.List) w.drag = w.watts = w.could = 0f;
-        foreach (var n in Nets) Share(n, dt);
+        foreach (var n in Nets)
+        {
+            Share(n, dt);
+            if (alone <= 0f && n.room > 0f && n.stored < n.room * LowCharge && n.asked > n.made * 1.02f)
+                Alerts.Trouble(Alerts.Kind.Battery, Alerts.Level.Yellow, "Аккумуляторы садятся: сеть тратит больше, чем получает", Alerts.Spot(n.cells[0].Center, 12f));
+        }
         if (alone > 0f) foreach (var n in Nets) foreach (var u in n.users) u.Power = 1f;
     }
 

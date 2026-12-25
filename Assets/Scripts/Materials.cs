@@ -112,6 +112,8 @@ public static class MaterialDB
 
     public static bool Burns(MatProps m) => m.igniteT > 0;
 
+    public static string AshLine(MatProps m) => $"Сгорая, оставляет золу: {m.ash * 100f:0} % кубов";
+
     public static bool IsPowder(int id) => id > 0 && id < Mat.Count && powder[id];
 
     static MatProps Base(string name, int id, Color c, int flags, float spawnTemp)
@@ -179,13 +181,13 @@ public static class MaterialDB
         m.beltSpeed = 0.5f;
         // wood ~8 GJ/m3, about twice the heat lava holds; catches fire at ~300 C. Its flame is hot enough to melt
         // copper through a stone floor (WoodFlame): logs and planks burn alike, leaves and litter far cooler
-        Burn(ref m, 300f, WoodFlame, 14000f, 35f, 0.15f);
+        Burn(ref m, 300f, WoodFlame, 14000f, 52f, 0.15f);
         t[Mat.Wood] = m;
 
         m = Base("Листва", Mat.Leaves, new Color(0.188f, 0.345f, 0.275f), Solid, 20);
         m.heatCap = 1.5f; m.conductivity = 0.2f; m.ambient = 0.002f; m.emissive = 0.3f;
         m.yield = 3f;
-        Burn(ref m, 250f, 700f, 6000f, 10f, 0.03f);
+        Burn(ref m, 250f, 700f, 6000f, 15f, 0.03f);
         t[Mat.Leaves] = m;
 
         m = Base("Песок", Mat.Sand, new Color(0.769f, 0.647f, 0.416f), Solid | Powder, 20);
@@ -211,12 +213,12 @@ public static class MaterialDB
         m = Base("Брёвна", Mat.Logs, new Color(0.522f, 0.314f, 0.196f), Solid | Powder, 20);
         m.mass = 0.5f;                         // pine ~0.5 t/m3: floats
         m.heatCap = 0.6f; m.conductivity = 0.12f; m.ambient = 0.001f; m.emissive = 0.5f;
-        Burn(ref m, 280f, WoodFlame, 24000f, 40f, 0.1f);   // firewood: a belt of it keeps a stone furnace going
+        Burn(ref m, 280f, WoodFlame, 24000f, 60f, 0.1f);   // firewood: a belt of it keeps a stone furnace going
         t[Mat.Logs] = m;
 
         m = Base("Ветки и листва", Mat.Litter, new Color(0.376f, 0.388f, 0.204f), Solid | Powder, 20);
         m.mass = 0.15f; m.heatCap = 0.3f; m.conductivity = 0.06f; m.ambient = 0.002f; m.emissive = 0.3f;
-        Burn(ref m, 250f, 700f, 6000f, 10f, 0.03f);     // keeps a furnace at ~500 C: too cool for copper
+        Burn(ref m, 250f, 700f, 6000f, 15f, 0.03f);     // keeps a furnace at ~500 C: too cool for copper
         t[Mat.Litter] = m;
 
         m = Base("Медная руда", Mat.CopperOre, new Color(0.843f, 0.482f, 0.243f), Solid | Powder, 20);
@@ -288,19 +290,19 @@ public static class MaterialDB
         m = Base("Уголь", Mat.Coal, new Color(0.125f, 0.129f, 0.173f), Solid, 20);
         m.heatCap = 2.6f; m.conductivity = 0.5f; m.ambient = 0.0005f; m.emissive = 0.9f;
         m.yield = 5f;
-        Burn(ref m, 500f, CoalFlame, 40000f, 80f, 0.1f);
+        Burn(ref m, 500f, CoalFlame, 40000f, 120f, 0.1f);
         t[Mat.Coal] = m;
 
         m = Base("Кусковой уголь", Mat.CoalLump, new Color(0.161f, 0.169f, 0.220f), Solid | Powder, 20);
         m.mass = 0.9f;                         // a loose heap floats on liquids (and on lava, where it catches fire)
         m.heatCap = 1.2f; m.conductivity = 0.4f; m.ambient = 0.0005f; m.emissive = 0.9f;
-        Burn(ref m, 500f, CoalFlame, 30000f, 50f, 0.08f);     // at 0.25 the ash choked a furnace within six minutes
+        Burn(ref m, 500f, CoalFlame, 30000f, 75f, 0.08f);     // at 0.25 the ash choked a furnace within six minutes
         t[Mat.CoalLump] = m;
 
         m = Base("Доски", Mat.Planks, new Color(0.784f, 0.529f, 0.259f), Solid | Powder, 20);
         m.mass = 0.55f;                        // a stack of boards: less air than a log heap, still floats
         m.heatCap = 0.8f; m.conductivity = 0.14f; m.ambient = 0.001f; m.emissive = 0.5f;
-        Burn(ref m, 280f, WoodFlame, 12000f, 20f, 0.1f);   // half a log each: a log gives two
+        Burn(ref m, 280f, WoodFlame, 12000f, 30f, 0.1f);   // half a log each: a log gives two
         t[Mat.Planks] = m;
 
         Ingot("Железные слитки", Mat.IronIngot, Mat.Metal, 4.5f);
@@ -332,7 +334,7 @@ public static class MaterialDB
         // young trees with a ball of soil at the root
         m = Base("Саженцы", Mat.Sapling, new Color(0.396f, 0.514f, 0.278f), Solid | Powder, 20);
         m.mass = 0.4f; m.heatCap = 0.6f; m.conductivity = 0.1f; m.ambient = 0.002f; m.emissive = 0.3f;
-        Burn(ref m, 250f, 700f, 6000f, 10f, 0.03f);
+        Burn(ref m, 250f, 700f, 6000f, 15f, 0.03f);
         t[Mat.Sapling] = m;
         Sound[Mat.Sapling] = HitSound.Wood;
 

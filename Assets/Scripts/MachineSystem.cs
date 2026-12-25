@@ -35,7 +35,7 @@ public static class Recipes
 
     public static readonly Recipe[] Nursery =
     {
-        new Recipe { name = "Саженцы", inMat = new[] { Mat.Litter }, inCount = new[] { 10 }, outMat = new[] { Mat.Sapling }, outCount = new[] { 1 }, seconds = 5f },
+        new Recipe { name = "Саженцы", inMat = new[] { Mat.Litter }, inCount = new[] { 25 }, outMat = new[] { Mat.Sapling }, outCount = new[] { 1 }, seconds = 5f },
     };
 
     /// Casting machine: one cube of melt gives one ingot (what one cube of ore melts into).
@@ -113,6 +113,10 @@ public class Machine : IPowered
     /// A cube of the machine: the space beside a launcher's rails is free.
     public bool Holds(Vector2Int q) => Array.Exists(MachineSystem.Parts(kind, origin), p => p.Contains(q));
     public Vector2 Center => Rect.center * FluidSim.Cube;
+    public Rect WorldRect => new Rect(Rect.x * FluidSim.Cube, Rect.y * FluidSim.Cube, Rect.width * FluidSim.Cube, Rect.height * FluidSim.Cube);
+    public int burning;                 // of its cubes, at the last look
+    public string lacks;                // it stands for want of this (MachineSystem.Lacks)
+    public float lacksSince;
 
     int Index(int[] mats, int m) => recipe == null ? -1 : Array.IndexOf(mats, m);
     /// Crafting machines' buffers hold MachineSystem.Pack crafts' worth of every input and output.
@@ -271,7 +275,6 @@ public partial class MachineSystem
     public Machine Selected;
     public Rect Panel;
     public readonly Market Market = new Market();
-    public Action<string> Notify = _ => { };
     public DrillSystem Drills;
     public int Destroyed;      // autotest: machines that fell apart
     readonly FluidSim sim;
@@ -521,6 +524,7 @@ public partial class MachineSystem
                 if (m.nextCheck != asked || !List.Contains(m)) return;     // rebuilt or checked again since
                 int left = 0, burning = 0;
                 for (int i = 1; i < Mat.Count; i++) { left += counts[i]; burning += counts[Mat.Count + i]; }
+                m.burning = burning;
                 float share = left / (float)BodyCubes(m);
                 if (share < Broken) Destroy(m, share, burning > 0);
             })) { m.nextCheck = 0f; return; }      // no result slot free: next frame
@@ -538,7 +542,7 @@ public partial class MachineSystem
         if (m.Price.alsoCount > 0) DropAt(m.Center, m.Price.also, Mathf.FloorToInt(m.Price.alsoCount * share), 0f, 8, DebrisTemp(m.Price.also, fire));
         Empty(m, fire);
         for (int k = 0; k < 12; k++) Gfx.Debris(m.Center + new Vector2((k % 4 - 1.5f) * 8f, (k / 4 - 1) * 6f), sim.MatTable[m.mat].color, 3);
-        Notify($"{NameOf(m.kind)} {(fire ? "сгорел" : "разрушен")}{(She(m.kind) ? "а" : "")}");
+        Alerts.Tell(fire ? Alerts.Kind.Fire : Alerts.Kind.Wreck, Alerts.Level.Red, $"{NameOf(m.kind)} {(fire ? "сгорел" : "разрушен")}{(She(m.kind) ? "а" : "")}", m.WorldRect);
     }
 
     public void Clear()
@@ -548,6 +552,7 @@ public partial class MachineSystem
         drops.Clear();
         shots.Clear();
         floaters.Clear();
+        Array.Clear(sold, 0, sold.Length);
         Market.Clear();
         Array.Clear(spare, 0, spare.Length);
         gen++;   // results of port passes still in flight belong to the old world
@@ -660,9 +665,9 @@ public partial class MachineSystem
             else if (m.kind == MachineKind.Planter) StepPlanter(m, dt);
             else if (m.splitter != null) StepSplitter(m, dt);
             else if (m.doser != null) StepDoser(m, dt);
-            else if (m.well != null) UpdateWell(m, dt);
-            else if (m.column != null) UpdateColumn(m, dt);
-            else if (m.burner != null) UpdateBurner(m, dt);
+            else if (m.well != null) { UpdateWell(m, dt); Lacks(m, Alerts.Kind.Well); }
+            else if (m.column != null) { UpdateColumn(m, dt); Lacks(m, Alerts.Kind.Column); }
+            else if (m.burner != null) { UpdateBurner(m, dt); Lacks(m, Alerts.Kind.Burner); }
         }
         RunFlames(dt);
         if (drops.Count > 0)
@@ -673,6 +678,16 @@ public partial class MachineSystem
         }
         CheckBodies();
         if (++frame % FluidSim.ConveyorEvery == 0) { Tick(); TakeMelt(); Intakes.Run(); }
+    }
+
+    const float LackFor = 30f;      // s it stands before the log says so
+
+    /// What it said this tick that it stands for want of; nothing: it works.
+    static void Lacks(Machine m, Alerts.Kind kind)
+    {
+        if (m.lacks == null) m.lacksSince = GameClock.Now;
+        else if (GameClock.Now - m.lacksSince > LackFor) Alerts.Trouble(kind, Alerts.Level.Yellow, m.lacks, m.WorldRect);
+        m.lacks = null;
     }
 
     // ------------------------------------------------------------ casting machines: melt from the cup
@@ -991,43 +1006,21 @@ public partial class MachineSystem
 
     Color MatColor(int m) { Color c = sim.MatTable[m].color; return new Color(c.r, c.g, c.b, 1f); }
 
-    /// Inside of a storage: packed goods in layers by material, the fill level against the capacity.
+    /// Inside of a storage: its goods as cubes (StorageView.cs), how much there is against the capacity.
     void DrawStorage(Machine m)
     {
-        float T = TileUnits;
-        float x0 = m.origin.x * Cube + T, y0 = m.origin.y * Cube + T, x1 = m.origin.x * Cube + (StorageW - 1) * T, y1 = m.origin.y * Cube + (StorageH - 1) * T;
-        var inside = Gfx.WorldRect(x0, y0, x1, y1);
-        int cap = m.Capacity, total = 0;
-        float y = y0;
-        for (int mat = 1; mat < Mat.Count; mat++)
-        {
-            int c = m.stock[mat];
-            if (c <= 0) continue;
-            total += c;
-            float h = Mathf.Max(0f, Mathf.Min(y1-y, Mathf.Max((y1-y0)*c/cap, 0.7f))); // keep stock inside the door
-            if (h <= 0) continue;
-            Gfx.Fill(Gfx.WorldRect(x0, y, x1, y + h), MatColor(mat));
-            y += h;
-            Gfx.Fill(Gfx.WorldRect(x0, y - 0.15f, x1, y), new Color(0, 0, 0, 0.35f));
-        }
-        if (y > y0)   // packed crates: a faint grid over the goods
-        {
-            var filled = Gfx.WorldRect(x0, y0, x1, Mathf.Min(y,y1));
-            for (float gy = y0+3.5f; gy<Mathf.Min(y,y1); gy+=3.5f)
-                Gfx.Fill(Gfx.WorldRect(x0,gy-0.22f,x1,gy),new Color(0,0,0,0.38f));
-            for (float gx = x0 + 4f; gx < x1 - 0.1f; gx += 4f)
-            {
-                float px = Gfx.ToGui(new Vector2(gx, 0)).x;
-                Gfx.Fill(new Rect(px, filled.y, 1f, filled.height), new Color(0, 0, 0, 0.3f));
-            }
-        }
+        var at = m.origin * Cube;
+        const float T = TileUnits;
+        var inside = Gfx.WorldRect(at.x + T, at.y + T, at.x + (StorageW - 1) * T, at.y + (StorageH - 1) * T);
+        if (Event.current.type != EventType.Repaint || inside.xMax < 0 || inside.yMax < 0 || inside.x > Screen.width || inside.y > Screen.height) return;
+        DrawGoods(m, inside);
         Gfx.Frame(inside, new Color(0, 0, 0, 0.6f), 1f);
         if (Gfx.Ppc >= 1.2f && !InfoMode)
         {
-            string txt = $"{total} / {cap}";
-            var tr = new Rect(inside.center.x - 60, inside.y + 4, 120, 18);
-            Gfx.Fill(new Rect(inside.center.x - center.CalcSize(new GUIContent(txt)).x * 0.5f - 4, tr.y + 1, center.CalcSize(new GUIContent(txt)).x + 8, 16), new Color(0, 0, 0, 0.55f));
-            GUI.Label(tr, txt, center);
+            var txt = new GUIContent($"{m.Total} / {m.Capacity}");
+            float w = center.CalcSize(txt).x;
+            Gfx.Fill(new Rect(inside.center.x - w * 0.5f - 4, inside.y + 5, w + 8, 16), new Color(0, 0, 0, 0.55f));
+            GUI.Label(new Rect(inside.center.x - 60, inside.y + 4, 120, 18), txt, center);
         }
     }
 

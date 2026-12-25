@@ -70,7 +70,7 @@ public class Guide : ISaved
             {
                 new Step { id = "look", title = "Осмотритесь", text = "WASD или правая кнопка мыши — двигать камеру, колесо — приближать. F — вернуться домой",
                     done = () => panned && zoomed },
-                new Step { id = "chop", title = "Срубите дерево", text = "«Сбор» (Q): кликайте по стволу у самой земли, пока дерево не упадёт", marks = new[] { "tool:Mine" }, where = Tree, clip = "chop",
+                new Step { id = "chop", title = "Срубите дерево", text = "«Сбор» (Q): держите левую кнопку на стволе у самой земли, пока дерево не упадёт", marks = new[] { "tool:Mine" }, where = Tree, clip = "chop",
                     done = () => All(Mat.Logs) >= 20 || Of(store) != null || Of(mill) != null, count = () => Of(All(Mat.Logs), 20) },
                 new Step { id = "grab", title = "Поднимите брёвна", text = "«Захват» (G): зажмите левую кнопку над брёвнами. Отпустите — высыплются", marks = new[] { "tool:Grab" }, clip = "grab",
                     done = () => lifted >= 5 || Of(store) != null || sites.List.Exists(s => s.item == Mat.Logs && s.have > 0), count = () => Of(lifted, 5) },
@@ -104,7 +104,7 @@ public class Guide : ISaved
             } },
             new Chain { name = "Лес не кончается", steps = new[]
             {
-                new Step { id = "nursery", title = "Питомник", text = "Ветки от деревьев — в питомник: из 10 веток вырастает саженец", marks = new[] { "cat:Механизмы", "item:Nursery" }, where = () => At(MachineKind.Nursery), clip = "nursery",
+                new Step { id = "nursery", title = "Питомник", text = $"Ветки от деревьев — в питомник: из {Recipes.Nursery[0].inCount[0]} веток вырастает саженец", marks = new[] { "cat:Механизмы", "item:Nursery" }, where = () => At(MachineKind.Nursery), clip = "nursery",
                     done = () => Most(MachineKind.Nursery, m => m.crafted) >= 1 },
                 new Step { id = "forester", title = "Откройте лесника", text = "«Улучшения» (U) → «Лесник», 15 монет. Там же потом можно ускорить рост деревьев", marks = new[] { "btn:upgrades", "up:planter" },
                     done = () => ups.Level("planter") >= 1 || Of(MachineKind.Planter) != null, count = () => Of(machines.Market.Coins, 15) },

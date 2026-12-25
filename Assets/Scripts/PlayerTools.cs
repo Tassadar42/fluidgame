@@ -4,17 +4,20 @@ using UnityEngine;
 
 /// Player tools of the bottom bar: heat tool, grab hook and mining on the left of the build menu,
 /// deconstruction on its right.
-/// - The heat tool (a torch) comes with an upgrade. It heats a small spot under the cursor with every click, but never
+/// - The heat tool (a torch) comes with an upgrade. It heats a small spot under the cursor with every strike, but never
 ///   above the cap of its level (Upgrades.HeatCaps): branches and leaves light first, then planks and logs, then coal.
-/// - Mining works on a spot of cubes around the cursor (MineShape, 3 x 3 at first, upgrades make it grow): every click
+/// - Mining works on a spot of cubes around the cursor (MineShape, 3 x 3 at first, upgrades make it grow): every strike
 ///   is a hit on all natural cubes there of the material clicked. Damage belongs to the cube: after its material's number of hits
 ///   it crumbles into a loose material that falls. A felled tree: every tree cube no longer connected to the ground
-///   crumbles too. Damage heals after a minute without hits. At most 5 hits per second; one click made during the
-///   cooldown is kept and lands as soon as it ends, further clicks are ignored.
+///   crumbles too. Damage heals after a minute without hits.
+/// - Both strike again and again while the button is held, 5 and 7 times a second by the clock of the world: at a higher
+///   speed they are as much faster as everything they work on. One click made during the cooldown is kept and lands as
+///   soon as it ends, further clicks are ignored.
 /// - The grab hook takes loose cubes while the button is held, HandCapacity at most, all of the material it took first
 ///   (others it passes over stay where they are), and drops them where it is released; released over a machine it puts
 ///   them inside, over a building site it pays with them (the surplus falls down). With the upgrade for it, it carries
-///   liquids too: they are counted in particles, PartPerCube to a cube, so none is lost on the way.
+///   liquids too: they are counted in particles, PartPerCube to a cube, so none is lost on the way. Pressed with an
+///   empty hand on goods in a storage, it takes them from there.
 /// - Deconstruction removes what the player built: a building site (gives back what was brought), a machine
 ///   under the cursor (only the machine), else the built cubes of a 4 x 4 block around the cursor. The price goes back to a storage that
 ///   keeps that material, else onto the ground. A storage with goods inside is refused.
@@ -22,10 +25,10 @@ public partial class PlayerTools
 {
     public enum Tool { None, Grab, Mine, Deconstruct, Ignite }
 
-    public const float HitInterval = 0.2f;     // 5 hits per second
+    public const float HitInterval = 0.2f;     // 5 hits per second of the game
     public const float DamageForget = 60f;     // seconds without hits before a cube heals
     public const float GrabRadius = 5f;        // world units
-    public const float IgniteInterval = 0.15f; // heat tool: clicks per second at most ~7
+    public const float IgniteInterval = 0.15f; // heat tool: ~7 strikes per second of the game
     public const float IgniteRadius = 3f;      // world units: about 3 x 3 cubes
 
     const int N = BuildCatalog.N, Cube = FluidSim.Cube;
@@ -83,21 +86,14 @@ public partial class PlayerTools
         switch (Current)
         {
             case Tool.Mine:
-                if (down && !overUI)
-                {
-                    if (Time.time >= nextHit) Hit(world);
-                    else buffered = true;      // one early click waits for the cooldown, more are dropped
-                }
-                break;
             case Tool.Ignite:
-                if (down && !overUI)
-                {
-                    if (Time.time >= nextHit) Ignite(world);
-                    else buffered = true;
-                }
+                if (down) refusal = null;
+                if (overUI || !(down || held)) break;
+                if (Ready) Strike(world);
+                else if (down) buffered = true;      // one early click waits for the cooldown, more are dropped
                 break;
             case Tool.Grab:
-                if (down && !overUI) GrabStart();
+                if (down && !overUI) GrabStart(world);
                 if (held && grabbing) GrabStep(world);
                 // the button may have come up while the mouse was not ours (another window, a build item)
                 if (grabbing && (up || !held)) GrabEnd(world);
@@ -121,15 +117,34 @@ public partial class PlayerTools
         }
     }
 
+    // the clock of the strikes: the world's, so that heat has as long to spread between two of them at any speed; in a
+    // pause it goes on by itself
+    double clock, nextHit;
+    float step;
+
+    bool Ready => clock >= nextHit - 1e-4;
+
+    /// One strike of the picked tool, several of the torch if a slow frame was longer than its cooldown.
+    void Strike(Vector2 world)
+    {
+        buffered = false;
+        if (Current == Tool.Mine) { Cool(HitInterval); Hit(world); return; }
+        for (int k = 0; k < 3 && Ready; k++) { Cool(IgniteInterval); Ignite(world); }
+    }
+
+    /// While the button is held the next strike is counted from when this one was due, not from the frame it fell on.
+    void Cool(float interval) => nextHit = (clock - nextHit < step ? nextHit : clock) + interval;
+
     /// Timers that run whatever the mouse does (buffered hit, healing of damaged cubes, effects).
     public void Update(float dt)
     {
-        if (Current == Tool.Mine && buffered && Time.time >= nextHit) { buffered = false; Hit(mouseWorld); }
+        step = GameClock.Paused ? dt : GameClock.TicksThisFrame * GameClock.Dt;
+        clock += step;
         if (Current == Tool.Ignite && HeatLevel == 0) Current = Tool.None;       // a new game
-        if (Current == Tool.Ignite && buffered && Time.time >= nextHit) { buffered = false; Ignite(mouseWorld); }
         if (Current != Tool.Mine && Current != Tool.Ignite) buffered = false;
+        if (buffered && Ready) Strike(mouseWorld);
         if (Current != Tool.Grab && grabbing) GrabEnd(mouseWorld);
-        swing = Mathf.Max(0f, swing - dt / 0.2f);
+        swing = Mathf.Max(0f, swing - step / 0.2f);
         healList.Clear();
         foreach (var kv in damage) if (Time.time - kv.Value.last > DamageForget) healList.Add(kv.Key);
         foreach (var k in healList) damage.Remove(k);
@@ -148,11 +163,10 @@ public partial class PlayerTools
     }
 
     // ------------------------------------------------------------ heat tool
-    public int IgniteClicks;   // autotest
+    public int IgniteClicks, Hits;   // autotest: strikes made
 
     void Ignite(Vector2 world)
     {
-        nextHit = Time.time + IgniteInterval;
         swing = 1f;
         IgniteClicks++;
         sim.Ignite(world, IgniteRadius, Upgrades.HeatCaps[HeatLevel], Upgrades.HeatClicks[HeatLevel]);
@@ -170,18 +184,42 @@ public partial class PlayerTools
 
     readonly Dictionary<Vector2Int, Damage> damage = new Dictionary<Vector2Int, Damage>();     // by cube
     readonly List<Vector2Int> healList = new List<Vector2Int>();
-    float nextHit, swing;
+    float swing;
     bool buffered;
+    string refusal;          // why the last strike did nothing: told once while the button is held
+
+    /// The hit did nothing: says why, unless this press of the button has already been told so.
+    void Refuse(string why, int mat, float volume)
+    {
+        if (why == refusal) return;
+        refusal = why;
+        if (why != "") Flash(why);
+        audio.PlayHit(MaterialDB.Sound[mat], volume);
+    }
+
+    float darkTold = -99f;
+
+    /// The same words for rock, ore and empty space: else a blind strike would find ore.
+    void TooDark(Vector2 world)
+    {
+        Refuse("Слишком темно: поставьте лампу", 0, 0f);
+        if (Time.time - darkTold < 60f) return;
+        darkTold = Time.time;
+        Alerts.Tell(Alerts.Kind.Dark, Alerts.Level.Yellow, "Слишком темно: поставьте лампу", Alerts.Spot(world), "dark").glow = false;      // the player is looking there
+    }
+
+    /// The hook takes nothing the player cannot see. What the last look at the cursor's cube said: it may be a few frames old.
+    bool Dark(Vector2 world) => (sim.ProbeAt - world).sqrMagnitude < 1600f && sim.ProbeData[5] < FluidSim.SeenLeast;
 
     void Hit(Vector2 world)
     {
-        nextHit = Time.time + HitInterval;
+        Hits++;
         swing = 1f;
         var q = BuildUI.CubeAt(world);
         var cells = Ups.MineCells;
         int r = MineShape.Reach(cells), y0 = Mathf.Max(0, q.y - r);
         bool seen = false;       // what is hidden deep in the ground cannot be dug (nor told by its sound)
-        sim.ReadSeen(q.x, q.y, ok => seen = ok);
+        sim.ReadSeen(q.x, q.y, ok => { seen = ok; if (!ok) TooDark(world); });
         sim.ReadRows(y0, q.y + r - y0 + 1, (mats, flags) => { if (seen) OnHit(q, cells, r, world, y0, mats, flags); });
     }
 
@@ -195,8 +233,7 @@ public partial class PlayerTools
 
         if (Mat_(q) != 0 && Rich(q))      // not the rock around it either: the player means the vein
         {
-            Flash("Богатая жила: киркой не взять, ставьте над ней бур");
-            audio.PlayHit(MaterialDB.Sound[Mat_(q)]);
+            Refuse("Богатая жила: киркой не взять, ставьте над ней бур", Mat_(q), 1f);
             return;
         }
         // the material under the cursor, else what is being dug here already, else the most common one around
@@ -214,11 +251,10 @@ public partial class PlayerTools
         if (target == 0)
         {
             int cm = Mat_(q);
-            if (cm != 0 && Built(q)) Flash("Это постройка: её убирает «Разбор» (X)");
-            else if (MaterialDB.IsPowder(cm)) Flash("Сыпучее не копают — его носят захватом (G)");
-            if (cm != 0) audio.PlayHit(MaterialDB.Sound[cm], 0.4f);
+            if (cm != 0) Refuse(Built(q) ? "Это постройка: её убирает «Разбор» (X)" : MaterialDB.IsPowder(cm) ? "Сыпучее не копают — его носят захватом (G)" : "", cm, 0.4f);
             return;
         }
+        refusal = null;
         audio.PlayHit(MaterialDB.Sound[target]);
         Color col = sim.MatTable[target].color;
         Gfx.Debris(world, col, 5);
@@ -344,18 +380,39 @@ public partial class PlayerTools
     int grabBase, grabsInFlight;
     float lastPickupSfx;
 
-    void GrabStart()
+    void GrabStart(Vector2 world)
     {
         if (dropping || releasing) return;
+        refusal = null;
+        if (Held == 0 && !Dark(world)) FromStorage(world);
         grabbing = true;       // with a full hand too: letting go of the button is what unloads it
         toldLiquid = false;
         grabBase = Held;
         sim.GrabBegin(Mathf.Max(0, HandRoom - Held));
     }
 
+    /// The goods under the cursor, as many as the hand holds. With something in the hand a press unloads it there.
+    void FromStorage(Vector2 world)
+    {
+        var m = Machines?.At(world);
+        int mat = Machines?.GoodsAt(m, world) ?? 0;
+        if (mat == 0) return;
+        if (m.site != null) { Flash($"Склад перестраивается: {m.site.Progress}"); return; }
+        HeldMat = mat;
+        Held = Machines.TakeOut(m, mat, HandCapacity);
+        heldTemp = 20f;
+        audio.Play(GameAudio.Sfx.Pickup, 0.6f);
+        Gfx.Debris(world, sim.MatTable[mat].color, 3, 10f);
+    }
+
     void GrabStep(Vector2 world)
     {
         if (Held >= HandRoom || dropping || sim.Hold) return;
+        if (Dark(world))
+        {
+            if (Held == 0) TooDark(world);       // with a load a press is there to put it down
+            return;
+        }
         if (HeldMat == 0)     // the first loose material touched is the only one until the hand is empty again
         {
             int m = (int)sim.ProbeData[0];
@@ -536,7 +593,7 @@ public partial class PlayerTools
             if (mc.kind == MachineKind.Storage && mc.Total > 0)
             {
                 Refused++;
-                Flash($"Склад не пуст: внутри {mc.Total} — сначала вывезите всё через выходы");
+                Flash($"Склад не пуст: внутри {mc.Total} — сначала вывезите всё лентой или захватом (G)");
                 audio.PlayHit(MaterialDB.HitSound.Stone, 0.4f);
                 return;
             }
@@ -693,7 +750,7 @@ public partial class PlayerTools
             {
                 bool locked = hm.kind == MachineKind.Storage && hm.Total > 0;
                 foreach (var p in MachineSystem.Parts(hm.kind, hm.origin)) Gfx.Frame(MachineSystem.GuiRect(p), locked ? new Color(0.6f, 0.6f, 0.62f, 0.9f) : new Color(1f, 0.35f, 0.3f, 0.9f), 2f);
-                if (locked) Hint($"Склад не пуст: внутри {hm.Total}.\nРазобрать нельзя — сначала вывезите всё через выходы", true);
+                if (locked) Hint($"Склад не пуст: внутри {hm.Total}.\nРазобрать нельзя — сначала вывезите всё лентой или захватом (G)", true);
                 else Hint(hm.Total > 0 ? $"Разобрать: содержимое ({hm.Total}) высыплется" : $"Разобрать {MachineSystem.ObjectOf(hm.kind)}", false);
             }
             else if (dr != null)

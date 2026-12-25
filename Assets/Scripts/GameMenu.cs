@@ -129,7 +129,7 @@ public class GameMenu
         if (now != size) s.uiScale = Sizes[now];        // Ui.Fit takes it up next frame
         y += 42;
         s.autoSlow = Tick(r, ref y, s.autoSlow, "Снижать скорость, если компьютер не успевает");
-        s.softFlashes = Tick(r, ref y, s.softFlashes, "Мягкие вспышки: молния без яркого света");
+        s.softFlashes = Tick(r, ref y, s.softFlashes, "Мягкие вспышки: молния без яркого света, тревога без мигания");
         s.tips = Tick(r, ref y, s.tips, "Карточка блока под курсором");
         s.guide = Tick(r, ref y, s.guide, "Обучение: что делать дальше");
         y += 8;

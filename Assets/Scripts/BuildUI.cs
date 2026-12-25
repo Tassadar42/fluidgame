@@ -1441,7 +1441,7 @@ public partial class BuildUI
         {
             sb.Append("Плавится: ").Append(p.hotT < 1e8f ? $"<b>{p.hotT:0}°C</b> → {MaterialDB.Names[p.hotTo]}" : "<b>не плавится</b>").Append('\n');
         }
-        if (MaterialDB.Burns(p)) sb.Append($"<color=#ffb060>Загорается: <b>{p.igniteT:0}°C</b>, горит с жаром до <b>{p.flameT:0}°C</b></color>\n");
+        if (MaterialDB.Burns(p)) sb.Append($"<color=#ffb060>Загорается: <b>{p.igniteT:0}°C</b>, горит с жаром до <b>{p.flameT:0}°C</b></color>\n" + (p.ash > 0f ? MaterialDB.AshLine(p) + "\n" : ""));
         else if (solid) sb.Append("Не горит\n");
         if (!solid)
         {

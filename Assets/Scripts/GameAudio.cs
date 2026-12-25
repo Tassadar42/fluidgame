@@ -4,7 +4,7 @@
 /// pitch so repeated hits do not sound identical.
 public class GameAudio
 {
-    public enum Sfx { ChopWood, DigDirt, HitStone, Crumble, TreeFall, Pickup, DropPile, Dismantle, Place, Ignite, Launch, Coins, StepDone, Thunder, Rumble, Count }
+    public enum Sfx { ChopWood, DigDirt, HitStone, Crumble, TreeFall, Pickup, DropPile, Dismantle, Place, Ignite, Launch, Coins, StepDone, Thunder, Rumble, Alarm, Count }
 
     const int Rate = 44100;
     readonly AudioClip[] clips = new AudioClip[(int)Sfx.Count];
@@ -35,6 +35,7 @@ public class GameAudio
         clips[(int)Sfx.StepDone] = Make("step", 0.7f, (t, r) => Sin(t, 659.3f) * Mathf.Exp(-t * 9f) + (t > 0.11f ? Sin(t, 987.8f) * Mathf.Exp(-(t - 0.11f) * 7f) * 0.9f : 0f));
         clips[(int)Sfx.Thunder] = Make("thunder", 3f, (t, r) => Thunder(t, r, true));
         clips[(int)Sfx.Rumble] = Make("rumble", 3f, (t, r) => Thunder(t, r, false));
+        clips[(int)Sfx.Alarm] = Make("alarm", 0.62f, (t, r) => Tone(t, 784f, 0.2f) + Tone(t - 0.27f, 622.3f, 0.32f));
         clips[(int)Sfx.Place] = Make("place", 0.12f, (t, r) => Mathf.Sin(t * 2f * Mathf.PI * 520f) * Mathf.Exp(-t * 45f) * 0.6f + Noise(r) * Mathf.Exp(-t * 300f) * 0.3f);
     }
 
@@ -84,6 +85,10 @@ public class GameAudio
     static float LowPass(ref float s, float x, float cutoff) { float a = 1f - Mathf.Exp(-2f * Mathf.PI * cutoff / Rate); s += a * (x - s); return s; }
 
     static float Sin(float t, float f) => Mathf.Sin(2f * Mathf.PI * f * t);
+
+    /// One note of the alarm: a soft reed, it starts and ends without a click.
+    static float Tone(float t, float f, float len) =>
+        t < 0f || t > len ? 0f : (Sin(t, f) + 0.35f * Sin(t, 2f * f) + 0.2f * Sin(t, 3f * f)) * Mathf.Min(1f, t * 90f) * Mathf.Min(1f, (len - t) * 25f);
 
     /// Axe into wood: a hollow knock (wood resonances), a sharp bite at the start.
     static float ChopWood(float t, System.Random r)

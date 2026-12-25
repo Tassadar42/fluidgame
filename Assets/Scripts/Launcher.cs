@@ -53,6 +53,7 @@ public partial class MachineSystem
     struct Floater { public Vector2 at; public string text; public float age; }
     readonly List<Shot> shots = new List<Shot>();
     readonly List<Floater> floaters = new List<Floater>();
+    readonly int[] sold = new int[Mat.Count];       // on its way and not paid yet, for the log
 
     public int Fired;               // autotest: shots so far
     /// How hard the picture shakes right now, 0..1.
@@ -73,6 +74,7 @@ public partial class MachineSystem
                 int go = m.site == null ? Mathf.Min(m.stock[d.mat], room) : 0;
                 room -= go;
                 m.stock[d.mat] -= go;
+                sold[d.mat] += go;
                 d.loaded += m.stock[d.mat];
                 if (go == 0) continue;
                 coins.TryGetValue(m, out int had);
@@ -114,6 +116,7 @@ public partial class MachineSystem
         if (paid > 0)
         {
             Market.Coins += paid;
+            TellIncome(paid);
             Audio?.Play(GameAudio.Sfx.Coins, 0.8f, 0.02f);
         }
         for (int i = floaters.Count - 1; i >= 0; i--)
@@ -122,6 +125,16 @@ public partial class MachineSystem
             f.age += dt;
             if (f.age > 2.2f) floaters.RemoveAt(i); else floaters[i] = f;
         }
+    }
+
+    /// One entry a shot, however many launchers fired. The goods are not saved: right after loading there is only the sum.
+    void TellIncome(int coins)
+    {
+        var goods = new List<string>();
+        foreach (var d in Market.Demands)
+            if (sold[d.mat] > 0) goods.Add($"{MaterialDB.Names[d.mat].ToLowerInvariant()} {sold[d.mat]}");
+        Array.Clear(sold, 0, sold.Length);
+        Alerts.Tell(Alerts.Kind.Income, Alerts.Level.White, $"+{Alerts.Count(coins, "монета", "монеты", "монет")}" + (goods.Count > 0 ? ": " + string.Join(", ", goods) : ""), key: "income", instead: true);
     }
 
     // ------------------------------------------------------------ drawing
@@ -243,11 +256,11 @@ public partial class MachineSystem
     {
         const float W = 400f;
         var open = Array.FindAll(Market.Demands, d => d.open);
-        var r = PanelRect(m, W, 30 + 58 + open.Length * 26 + 26 + 40);
+        var r = PanelRect(m, W, 30 + 74 + open.Length * 26 + 26 + 40);
         GUI.Label(new Rect(r.x + 10, r.y + 6, r.width - 20, 22), $"<b>Пушка доставки</b> · {MaterialDB.Names[m.mat]}", title);
         float y = r.y + 30;
-        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 54), "Раз в минуту выстреливает груз покупателям на орбиту, после выстрела приходят монеты. Лимиты общие для всех пушек доставки; лишнее и ненужное ждёт на ленте.", small);
-        y += 52;
+        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 70), "Раз в минуту выстреливает груз покупателям на орбиту, после выстрела приходят монеты; лишнее и ненужное ждёт на ленте. Пушек можно поставить несколько, но лимит в минуту у них общий: вторая экономит дорогу, а не поднимает продажи.", small);
+        y += 68;
         foreach (var d in open)
         {
             var b = new Rect(r.x + 10, y, r.width - 20, 22);

@@ -82,6 +82,7 @@ public partial class MachineSystem
                     if (Free()) { w.rods++; rod = true; }
                     else if (TakeFromStorages(Mat.IronIngot, 1) > 0) { w.rods++; w.paid++; rod = true; }
                 }
+                if (!rod) m.lacks = "Скважина стоит: на складах нет железных слитков";
                 if (!rod) w.status = $"<color=#ffc060>Нужен железный слиток</color> на складе: один на {RodCubes} кубов";
                 else
                 {
@@ -95,7 +96,11 @@ public partial class MachineSystem
             }
         }
         Pump(m, dt);
-        if (w.busy && m.Power < PowerSystem.Dead) w.status = "<color=#ffc060>Нет тока</color>: нужен провод (Электрика)";
+        if (w.busy && m.Power < PowerSystem.Dead)
+        {
+            w.status = "<color=#ffc060>Нет тока</color>: нужен провод (Электрика)";
+            m.lacks = "Скважина стоит: нет тока";
+        }
         else if (w.busy && m.Power < 0.98f) w.status += $" · тока {m.Power * 100f:0}%";
     }
 
@@ -172,7 +177,7 @@ public partial class MachineSystem
         {
             var old = w.sources.Find(q => q.deposit == s.deposit && (s.deposit != null || (q.top >= s.bottom - 2 && q.bottom <= s.top + 2)));
             if (old != null) { s.on = old.on; s.mat = old.mat; s.seen = old.seen; s.look = old.look; }
-            else if (tell && s.deposit != null) Notify($"Скважина нашла: {MaterialDB.Names[s.deposit.rock.mat].ToLowerInvariant()}, {m.origin.y - s.top} куб. вниз");
+            else if (tell && s.deposit != null) Alerts.Tell(Alerts.Kind.Well, Alerts.Level.White, $"Скважина нашла: {MaterialDB.Names[s.deposit.rock.mat].ToLowerInvariant()}, {m.origin.y - s.top} куб. вниз", m.WorldRect);
         }
         // a cave that is dry just now stays in the list: the player's tick is not lost while water comes back
         foreach (var q in w.sources)

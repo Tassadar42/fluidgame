@@ -21,13 +21,20 @@
 | режим Tab, инфо, значки над постройками | `InfoOverlay.cs`: `Describe` — что показать, `Card` — чем |
 | карточка блока, поп-ап под курсором, что за блок | `BlockTip.cs`: `Describe` и `Action` — что написано, `Update` — когда видна, `Place` — где стоит; данные — ядро `Probe` (`sim`) |
 | чертёж | `Blueprint`, `Blueprints.cs`: `Capture`, `PrintBlocked`, `PlacePrint` |
-| бревно, доска, щебень, слиток, пепел | сыпучий куб-порошок (`Solid\|Powder`): падает, едет по ленте, лежит на складе. 1 куб = 1 штука |
+| бревно, доска, щебень, слиток, зола (пепел) | сыпучий куб-порошок (`Solid\|Powder`): падает, едет по ленте, лежит на складе. 1 куб = 1 штука |
 | дерево, камень (о постройке) | твёрдый материал; платят за него сыпучим `MaterialDB.ItemOf`: дерево — брёвнами, камень — щебнем, железо, медь, олово, бронза — слитками |
 | захват, крюк, подобрать | `PlayerTools.Tool.Grab` (G); вместимость — `Upgrades.HandCapacity`; жидкости — `GrabFluidK`/`DropFluidK`; отпускание — `PlayerTools.Release`, `LetGo` |
 | груз застрял на крюке, выгружается сам | `PlayerTools.Linger` (задержка `LingerRest`, повтор `LingerRetry`) |
 | сбор, долбёжка, копать, кирка/топор | `Tool.Mine` (Q): удары по **природному** и по застывшему расплаву; что во что рассыпается — `Mine(...)` в конце `MaterialDB.Build` |
 | разбор, снести | `Tool.Deconstruct` (X): только **построенное**, с возвратом цены |
 | нагрев, поджечь | `Tool.Ignite` (E); что зажигает уровень — `Upgrades.HeatCaps`, `HeatClicks`; цены — узел `heat` (`costs`) |
+| зажать кнопку, скорость ударов, перезарядка | `PlayerTools.HitInterval`, `IgniteInterval` — игровые секунды; `Strike`, `Cool`, часы `clock` |
+| уведомления, журнал, лог, «внизу справа» | `Alerts.Tell` (случилось) и `Alerts.Trouble` (длится) — `Alerts.cs`; важность, звук, сколько видно — таблица `Rules`; вид и клики — `AlertPanel.cs`; иконка — `ToolIcons.Alert` |
+| тревога, пожар, мигает красным, сброс скорости | `Watch.cs`; что горит — `sim.Burning` из `StatsCells` (`ZoneAdd`), звук — `Sfx.Alarm` |
+| затопило ленту, вода мешает | `Watch.cs`, `sim.Afloat`; условие — `AfloatOverBelt` (`sim`) |
+| слишком темно, копать в темноте | `PlayerTools.TooDark`, `Dark`, порог — `FluidSim.SeenLeast` |
+| склад кубиками, взять из склада крюком | `StorageView.cs` (раскладка — она же для крюка и карточки), `PlayerTools.FromStorage`, `MS.GoodsAt`, `TakeOut`; рисунок кубика — `BlockArt.cs` |
+| огонь внутри кучи, нижнее бревно горит | `AirDepth` в `BurnK` (`sim`), крутизна — `DeepSlow` (`FluidSim.cs`); `-heaptest` |
 | эффективность 50 %/75 % | `Option.speed` постройки в `BC`; у лент — `beltSpeed` материала |
 | бойлер, котёл, паровой двигатель | стартовая сцена `ScenePresets.SteamEngine` |
 | плавильня | **не здание**: постройка игрока из камня, клапанов, лент и желобов, плавит физикой. Пример — `App.SmeltTest` |
@@ -83,7 +90,7 @@
 | Что | Где |
 |---|---|
 | Любое свойство материала (плавление, горение, плотность, цвет) | строка в `MaterialDB.Build` (`Materials.cs`) |
-| Температура горения, сколько горит, жар, пепел | `Burn(ref m, воспламенение, пламя, тепло, секунды, доля пепла)`; общие `WoodFlame`, `CoalFlame`. Физика — `BurnK` (`sim`) |
+| Температура горения, сколько горит, жар, зола (пепел) | `Burn(ref m, воспламенение, пламя, тепло, секунды, доля золы)`; общие `WoodFlame`, `CoalFlame`. Физика — `BurnK` (`sim`) |
 | Сколько ударов, что высыпается | `Mine(id, hits, loose, sound)`; сколько штук — поле `yield` |
 | Новый сыпучий ресурс | id в `Mat`, строка таблицы, затем `MachineSystem.StorageItems` (склад), `ValveSystem.Loose` (фильтр), `App.Palette` (кисть) |
 | Руда → расплав → застывший металл → слиток | `hotT/hotTo`, `coldT/coldTo/coldLatent`; слитки — в конце `Build` |

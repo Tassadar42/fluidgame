@@ -12,7 +12,7 @@ public class GameSettings
     public bool guide = true;             // the list of first steps
     public bool tips = true;              // the card of the block under the cursor
     public int autosaveMinutes = 5;       // 0: off
-    public bool softFlashes;              // lightning without a bright flash
+    public bool softFlashes;              // lightning without a bright flash, the fire alarm and the log without blinking
 
     public static GameSettings Current { get; private set; } = new GameSettings();
     static bool keep;

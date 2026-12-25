@@ -40,14 +40,13 @@ public partial class LampSystem
     readonly Vector4[] upload = new Vector4[FluidSim.MaxSpots];
     readonly List<Vector4> eyes = new List<Vector4>();
     int rods;
-    public Action<string> Say = _ => { };
     public Func<bool> Free = () => false;
     public float Rate = 1f;             // tests: burns this many times faster
-    bool told;                          // that the storages ran out: once until a lamp finds fuel again
+    int tick;
 
     public LampSystem(FluidSim sim, MachineSystem machines, ConstructionSystem sites) { this.sim = sim; this.machines = machines; this.sites = sites; }
 
-    public void Clear() { List.Clear(); told = false; Changed(); }
+    public void Clear() { List.Clear(); Changed(); }
 
     public Lamp At(Vector2 world) { var q = BuildUI.CubeAt(world); return List.Find(l => l.Rect.Contains(q)); }
     public bool Overlaps(RectInt r) => List.Exists(l => l.Rect.Overlaps(r));
@@ -83,12 +82,14 @@ public partial class LampSystem
     {
         if (rods != machines.RodsDown + 10000 * machines.FlamesLit) Changed(false);
         int asks = 0;
+        bool report = ++tick % 30 == 0;
         for (int i = List.Count - 1; i >= 0; i--)
         {
             var l = List[i];
+            if (!l.Lit && report) Alerts.Trouble(Alerts.Kind.Lamp, Alerts.Level.Yellow, $"Лампа погасла: на складах нет {l.Fuel.none}", Alerts.Spot(l.Center, 6f));
             if (!l.Lit || (l.left -= dt * Rate) > 0f || asks >= AsksPerTick) continue;
             asks++;
-            if (Free() || machines.TakeFromStorages(MaterialDB.ItemOf[l.mat], 1) > 0) { l.left += l.Fuel.seconds; told = false; }
+            if (Free() || machines.TakeFromStorages(MaterialDB.ItemOf[l.mat], 1) > 0) l.left += l.Fuel.seconds;
             else GoOut(l);
         }
     }
@@ -98,13 +99,11 @@ public partial class LampSystem
         l.left = 0f;
         var s = new Site { name = "Лампа", item = MaterialDB.ItemOf[l.mat], need = 1, cubes = l.Rect, cell = (x, y) => true, behind = true, replaces = true, spill = l.Center };
         s.alive = () => l.site == s;
-        s.finish = () => { l.site = null; l.left = l.Fuel.seconds; told = false; Changed(); };
+        s.finish = () => { l.site = null; l.left = l.Fuel.seconds; Changed(); };
         s.cancel = () => { if (List.Remove(l)) Changed(); };
         l.site = s;
         sites.List.Add(s);
         Changed();
-        if (!told) Say($"Лампа погасла: на складах нет {l.Fuel.none}");
-        told = true;
     }
 
     void Changed(bool now = true)

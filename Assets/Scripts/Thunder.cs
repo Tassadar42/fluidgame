@@ -29,7 +29,6 @@ public partial class Weather
     public Vector2Int LastHit { get; private set; }         // cube
     public int Waiting => strikes.Count;
 
-    public Action<string> Say = _ => { };
     public Action<GameAudio.Sfx, float> Play = (_, __) => { };
     /// Columns of cubes where the player's buildings stand.
     public Func<List<int>> Homes = () => new List<int>();
@@ -72,7 +71,7 @@ public partial class Weather
         }
         strikes.Sort((a, b) => a.at.CompareTo(b.at));
         glimmer = 1f;
-        Say("Идёт гроза. Молния бьёт в высокое и металл");
+        Alerts.Tell(Alerts.Kind.Storm, Alerts.Level.White, "Идёт гроза. Молния бьёт в высокое и металл", key: "storm");
         marks.Add(new Mark { at = () => new Vector2(x, Cloud), until = Time.unscaledTime + 8f });
     }
 
@@ -154,14 +153,14 @@ public partial class Weather
                 px = next; py--;
                 if (step % 4 == 0) { Burn(px, py); points++; }
             }
-            Struck(new Vector2Int(c, y), burns);
+            Struck(new Vector2Int(c, y), burns, y < y0 + LookH && (flags[(y - y0) * LookW + c - x0] & 1u) != 0);
         });
     }
 
     static Vector2 Mid(int cx, int cy) => new Vector2(cx + 0.5f, cy + 0.5f) * FluidSim.Cube;
     void Burn(int cx, int cy) => sim.Ignite(Mid(cx, cy), StormCfg.radius, StormCfg.degrees, StormCfg.heat);
 
-    void Struck(Vector2Int cube, bool burns)
+    void Struck(Vector2Int cube, bool burns, bool built)
     {
         Strikes++;
         LastHit = cube;
@@ -169,8 +168,10 @@ public partial class Weather
         bolts.Add(MakeBolt(hit));
         Rumble(GameAudio.Sfx.Thunder, hit, 1f);
         marks.Add(new Mark { at = () => hit, until = Time.unscaledTime + 3f });
-        string what = burns ? BuiltAt(hit) : null;
-        if (what != null) Say($"Молния попала: {what} горит");
+        if (!burns) return;
+        string what = BuiltAt(hit) ?? (built ? "постройка" : null);
+        if (what != null) Alerts.Tell(Alerts.Kind.Lightning, Alerts.Level.Red, $"Молния попала: {what} горит", Alerts.Spot(hit), Alerts.FireKey);
+        else Alerts.Tell(Alerts.Kind.Lightning, Alerts.Level.Yellow, "Молния подожгла деревья", Alerts.Spot(hit, 16f));
     }
 
     void Rumble(GameAudio.Sfx what, Vector2 at, float loud)

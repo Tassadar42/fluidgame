@@ -2,8 +2,8 @@ using UnityEngine;
 
 /// The time of the world. It goes in ticks of 1/60 s: one tick is one FluidSim.Step together with one update of everything
 /// that lives in the world (weather, drills, machines, sites), so machines and physics can never drift apart, however
-/// slow the picture is. At a higher speed a frame has several ticks. What belongs to the player (tools, cards, panels)
-/// goes by Unity's time instead.
+/// slow the picture is. At a higher speed a frame has several ticks. What belongs to the player (cards, panels)
+/// goes by Unity's time instead; only the strikes of the pick and the torch keep the pace of the world (PlayerTools).
 public static class GameClock
 {
     public const float Dt = 1f / 60f;

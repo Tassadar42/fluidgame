@@ -250,7 +250,6 @@ public partial class LampSystem : ISaved
 
     public void Read(SaveReader r)
     {
-        told = true;
         for (int n = r.ReadInt32(); n > 0; n--)
         {
             var l = new Lamp { pos = r.ReadVector2Int(), mat = r.ReadMat(), left = r.ReadSingle() };
@@ -258,7 +257,6 @@ public partial class LampSystem : ISaved
             List.Add(l);
             if (!lit) GoOut(l);
         }
-        told = false;
         Changed();
     }
 }

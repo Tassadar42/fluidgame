@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 
 public partial class SandboxApp
@@ -165,10 +166,61 @@ public partial class SandboxApp
 
     Vector2Int caveEdge;
 
+    /// -cavetest too: pick and hook in a closed cave without light, with a lamp and after it is gone.
+    /// `rock`: cubes broken out of the wall, `hand`: gravel on the hook, `told`: entries in the log.
+    IEnumerator DarkRun()
+    {
+        const int C = FluidSim.Cube;
+        yield return Ticks(1.5f);
+        var p = caveSpot + new Vector2Int(caveSpot.x > FluidSim.CubesW / 2 ? -500 : 500, 0);
+        void Fill(int x, int y, int w, int h, int mat) => sim.FillRect(new RectInt((p.x + x) * C, (p.y + y) * C, w * C, h * C), mat, true);
+        Fill(-40, -25, 80, 50, Mat.Stone);
+        Fill(-12, -5, 24, 10, 0);
+        Fill(-6, -5, 12, 3, Mat.Gravel);
+        yield return Ticks(2f);
+        Vector2 At(int x, int y) => ((Vector2)(p + new Vector2Int(x, y)) + Vector2.one * 0.5f) * C;
+
+        IEnumerator Try(string name)
+        {
+            int left = -1, was = -1;
+            void Count(System.Action<int> done) => sim.ReadBlock(p.x - 20, p.y - 6, 10, 12, (m, f) => done(System.Linq.Enumerable.Count(m, q => q == Mat.Stone)));
+            Count(n => was = n);
+            testHover = At(-13, 0);
+            tools.Current = PlayerTools.Tool.Mine;
+            yield return Ticks(0.3f);
+            for (float till = GameClock.Now + 2.2f, first = 1f; GameClock.Now < till; first = 0f) { tools.HandleWorld(At(-13, 0), false, first > 0f, true, false); yield return null; }
+            yield return Ticks(0.3f);
+            Count(n => left = n);
+            testHover = At(0, -4);
+            tools.Current = PlayerTools.Tool.Grab;
+            yield return Ticks(0.3f);
+            for (float till = GameClock.Now + 0.8f, first = 1f; GameClock.Now < till; first = 0f) { tools.HandleWorld(At(0, -4), false, first > 0f, true, false); yield return null; }
+            int hand = tools.Held;
+            tools.HandleWorld(At(0, -4), false, false, false, true);
+            yield return Ticks(1.5f);
+            tools.Current = PlayerTools.Tool.None;
+            testHover = null;
+            darkLog += $" {name}: rock={was - left} hand={hand}";
+        }
+
+        yield return Try("dark");
+        var lamp = lamps.Add(p, Mat.Coal);
+        yield return Ticks(3f);
+        yield return Try("lamp");
+        lamps.Remove(lamp);
+        yield return Ticks(5f);
+        yield return Try("again");
+        int told = 0;
+        foreach (var e in Alerts.History) if (e.kind == Alerts.Kind.Dark) told++;
+        darkLog += $" told={told} done";
+    }
+
+    string darkLog = "";
+
     void CaveSeen(WorldGen world)
     {
         const int W = FluidSim.CubesW;
-        int rows = caveArea.height, seen = 0, far = 0;
+        int rows = caveArea.height, seen = 0, far = 0, edge = 0;
         bool floor = false;
         for (int k = 0; k < caveArea.height; k++)
         {
@@ -182,7 +234,9 @@ public partial class SandboxApp
                     if (x == caveSpot.x && y == caveSpot.y) floor = true;
                     if (Mathf.Abs(x - caveSpot.x) <= 3) continue;       // the shaft
                     seen++;
-                    if (Mathf.Abs(x - caveSpot.x) > far) { far = Mathf.Abs(x - caveSpot.x); if (lampA == null && world.mats[y * W + x + 1] == 0 && world.mats[(y + 1) * W + x] == 0) caveEdge = new Vector2Int(x, y); }
+                    if (Mathf.Abs(x - caveSpot.x) > far) far = Mathf.Abs(x - caveSpot.x);
+                    // where there is room for a lamp
+                    if (Mathf.Abs(x - caveSpot.x) > edge && lampA == null && world.mats[y * W + x + 1] == 0 && world.mats[(y + 1) * W + x] == 0) { edge = Mathf.Abs(x - caveSpot.x); caveEdge = new Vector2Int(x, y); }
                 }
                 if (--rows == 0) lampLog += $" seen={seen} far={far} floor={floor}";
             });

@@ -65,13 +65,13 @@ public static class Films
     /// One line under each film.
     public static readonly Dictionary<string, string> Captions = new Dictionary<string, string>
     {
-        ["chop"] = "Кликайте по стволу внизу: дерево падает целиком",
+        ["chop"] = "Держите кнопку на стволе внизу: дерево падает целиком",
         ["grab"] = "Зажмите над брёвнами, отпустите над складом",
         ["dig"] = "Камень — 6 ударов, земля — 3; щебень носит крюк",
         ["storage"] = "Принимает всё, отдаёт то, что отмечено на выходе",
         ["sawmill"] = "Брёвна въезжают слева, доски выезжают справа",
         ["launcher"] = "Копит груз и раз в минуту стреляет: приходят монеты",
-        ["nursery"] = "10 веток — один саженец",
+        ["nursery"] = $"{Recipes.Nursery[0].inCount[0]} веток — один саженец",
         ["planter"] = "Сажает, ждёт, рубит и поднимает брёвна в чашу",
         ["drill"] = "Бурит вниз, породу ссыпает в чашу, лента увозит",
         ["caster"] = "Расплав в чашу слева — горячие слитки справа",
@@ -205,7 +205,7 @@ public partial class SandboxApp
                 },
                 live = Both(Feed(1f, () => { Fill(x - 44, y + 1, 2, 1, Mat.Planks); Fill(x + 42, y + 1, 2, 1, Mat.Planks); }), Once(-6.9f, () => machines.Market.Left = 6.9f + 2.4f)) },
             ["nursery"] = new Scene { mid = new Vector2(x, y + 5), wide = 36, warm = 18f, step = 9,
-                build = () => { Ground(); machines.Add(MachineKind.Nursery, new Vector2Int(x - 8, y), 0, Mat.Stone).stock[Mat.Litter] = 30; LayBelt(x - 30, y, 22); LayBelt(x + 8, y, 26); },
+                build = () => { Ground(); machines.Add(MachineKind.Nursery, new Vector2Int(x - 8, y), 0, Mat.Stone).stock[Mat.Litter] = 200; LayBelt(x - 30, y, 22); LayBelt(x + 8, y, 26); },
                 live = Feed(0.6f, () => Fill(x - 28, y + 1, 1, 1, Mat.Litter)) },
             ["planter"] = new Scene { mid = new Vector2(x + 1, y + 15), wide = 56, warm = 2f, step = 16,
                 build = () =>

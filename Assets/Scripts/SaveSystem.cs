@@ -73,7 +73,7 @@ public class SaveSystem
     }
 
     static string QuickPath => Path.Combine(Folder, "quick" + SaveFile.Extension);
-    public void Quick() => Save(QuickPath, Path.Combine(Folder, "quick-before" + SaveFile.Extension), Kind.Quick, "Быстрое сохранение", ok => { if (ok) Say("Игра сохранена. F9 — вернуться сюда"); });
+    public void Quick() => Save(QuickPath, Path.Combine(Folder, "quick-before" + SaveFile.Extension), Kind.Quick, "Быстрое сохранение", ok => { if (ok) Alerts.Tell(Alerts.Kind.Save, Alerts.Level.White, "Игра сохранена. F9 — вернуться сюда", key: "save", instead: true); });
 
     const int AutoSlots = 3;
     public void Auto(Action<bool> done = null)
@@ -203,7 +203,7 @@ public class SaveSystem
         job = null;
         sim.Hold = false;
         Took = Time.realtimeSinceStartup - began;
-        if (error != null) { Debug.LogWarning("save: " + error); Say($"Сохранить не удалось: {error}"); }
+        if (error != null) { Debug.LogWarning("save: " + error); Alerts.Tell(Alerts.Kind.Save, Alerts.Level.Yellow, $"Сохранить не удалось: {error}"); }
         j.done?.Invoke(error == null);
     }
 

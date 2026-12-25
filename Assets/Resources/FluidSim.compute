@@ -109,7 +109,7 @@ StructuredBuffer<float> HeatDeltaR;     // read-only views for HeatApply (D3D11.
 StructuredBuffer<float4> HeatCellR;
 StructuredBuffer<Wheel> Wheels;
 RWStructuredBuffer<int> WheelTorque;
-RWStructuredBuffer<int> StatsBuf;       // [m] count, [MAT_COUNT+m] max temperature, [2*MAT_COUNT] active tiles
+RWStructuredBuffer<int> StatsBuf;       // [m] count, [MAT_COUNT+m] max temperature, [2*MAT_COUNT] active tiles, then the zones (ZoneAdd)
 RWStructuredBuffer<float> ProbeBuf;
 RWStructuredBuffer<int> SkyRaw;
 RWStructuredBuffer<int> HardTop;
@@ -189,6 +189,7 @@ float HeatMix;
 float AirCap, AirCond, AirAmbient;
 float AirAmbientHigh;      // 1/s: extra loss for open air high above the skyline (plumes fade out)
 float FlameAir;            // share of a fire's heat that may warm the air right at it; the rest rises with the flames
+float DeepSlow;            // how much slower loose fuel burns with every cube of it between the flame and the air
 float AirRefresh;          // 1/s: exchange with the environment for air with solids above it (rooms, caves)
 float AirK;                // pressure stiffness (sound speed^2, cubes^2/s^2)
 float AirBuoy;             // buoyancy acceleration scale (cubes/s^2 per relative temperature excess)
@@ -1673,6 +1674,34 @@ void StatsParticles(uint3 tid : SV_DispatchThreadID)
     if (id == 0) StatsBuf[2 * MAT_COUNT] = (int)Counters[2];
 }
 
+// Trouble by zones of ZONE x ZONE cubes (FluidSim.Zone): five numbers for what = 0, built cubes on fire, and five for 1,
+// goods afloat over a belt: how many, and the box around them (least x, y, greatest x, y within the zone).
+#define ZONE 64
+void ZoneAdd(int2 q, int what)
+{
+    int2 z = q / ZONE, in0 = q % ZONE;
+    int b = 2 * MAT_COUNT + 4 + (z.y * ((CubesW + ZONE - 1) / ZONE) + z.x) * 10 + what * 5;
+    InterlockedAdd(StatsBuf[b], 1);
+    InterlockedMin(StatsBuf[b + 1], in0.x);
+    InterlockedMin(StatsBuf[b + 2], in0.y);
+    InterlockedMax(StatsBuf[b + 3], in0.x);
+    InterlockedMax(StatsBuf[b + 4], in0.y);
+}
+
+// A loose cube that swims in what stands over a belt: it does not touch the belt and is not carried.
+bool AfloatOverBelt(int2 q, float mass)
+{
+    for (int k = 1; k <= 4; k++)
+    {
+        int2 b = q - int2(0, k);
+        if (!InCubes(b)) return false;
+        uint j = (uint)CubeIndex(b);
+        if (k == 1 && (CellMatR[j] != 0 || AirPartR[j].x < 0.3 || Lift(AirPartR[j]) <= 1.02 * mass)) return false;
+        if (CellMatR[j] != 0) return (CellFlagsR[j] & CELL_CONVEYOR) != 0u;
+    }
+    return false;
+}
+
 [numthreads(THREADS, 1, 1)]
 void StatsCells(uint3 tid : SV_DispatchThreadID)
 {
@@ -1681,10 +1710,16 @@ void StatsCells(uint3 tid : SV_DispatchThreadID)
     float2 av = AirVel[id];
     if (isnan(CellTemp[id]) || isinf(CellTemp[id])) InterlockedAdd(StatsBuf[2 * MAT_COUNT + 1], 1);
     if (any(isnan(av)) || isnan(AirRho[id])) InterlockedAdd(StatsBuf[2 * MAT_COUNT + 2], 1);
-    uint m = CellMat[id];
+    uint m = CellMatR[id];     // not CellMat: AfloatOverBelt reads the twin, and a buffer bound as both reads as 0
     if (m == 0) return;
     InterlockedAdd(StatsBuf[m], 1);
     InterlockedMax(StatsBuf[MAT_COUNT + m], (int)CellTemp[id]);
+    int2 q = int2(id % (uint)CubesW, id / (uint)CubesW);
+    MatProps mp = Mats[m];
+    uint f = CellFlagsR[id];
+    // a burner sets metal alight too, only for its looks: it has no igniteT
+    if ((f & (CELL_BUILT | CELL_BURNING)) == (CELL_BUILT | CELL_BURNING) && mp.igniteT > 0) ZoneAdd(q, 0);
+    if ((mp.flags & FLAG_POWDER) && AfloatOverBelt(q, mp.mass)) ZoneAdd(q, 1);
 }
 
 [numthreads(1, 1, 1)]
@@ -1783,7 +1818,7 @@ void MineK(uint3 tid : SV_DispatchThreadID)
     {
         if (!built) return;
         InterlockedAdd(OpBuf[OpSlot * OP_STRIDE + m], 1);
-        if ((CellFlags[i] & CELL_BURNING) != 0u) InterlockedAdd(OpBuf[OpSlot * OP_STRIDE + MAT_COUNT + m], 1);
+        if ((CellFlags[i] & CELL_BURNING) != 0u && Mats[m].igniteT > 0) InterlockedAdd(OpBuf[OpSlot * OP_STRIDE + MAT_COUNT + m], 1);     // not metal in the flame of a burner
         return;
     }
     else
@@ -2221,8 +2256,29 @@ void LampHeatK(uint3 tid : SV_DispatchThreadID)
 // So fuel on lava, which is hotter than the flame, still burns and heats the air above it. Progress is kept in CellFlags (8 bits), so it travels with a
 // falling cube. Once lit it keeps burning down to 80 % of the ignition point; water or no air puts it out.
 // A burnt-out cube leaves hot air or, with probability `ash`, a loose cube of ash.
+// Loose fuel breathes through itself: a third of a heap is gaps. A cube without air at its side burns by what comes
+// straight through loose fuel and ash, the slower the deeper it lies (as much heat, only later); it warms itself and the
+// cube over it and not the far air: many would write there at once. Sand, rock, walls and water still smother.
 #define FLAME_REACH 10      // cubes the flames of a burning cube reach up
+#define DRAW_DEPTH 24       // cubes of fuel the air comes through
+#define DEEP_LEAST 0.1      // share of its power a cube burns with however deep
 static const int BurnAirOrder[4] = { 2, 0, 1, 3 };
+
+// Cubes of loose fuel between q and the open air nearest to it; -1: no air comes.
+int AirDepth(int2 q)
+{
+    int best = DRAW_DEPTH + 2;
+    for (int k = 0; k < 4; k++)
+        for (int d = 1; d < best; d++)
+        {
+            int2 n = q + N4[BurnAirOrder[k]] * d;
+            if (!InCubes(n)) break;
+            uint j = (uint)CubeIndex(n), nm = CellMat[j];
+            if (nm == 0) { if (PureAir(HeatCellR[j])) best = d; break; }
+            if (!(Mats[nm].flags & FLAG_POWDER) || (Mats[nm].igniteT <= 0 && nm != MAT_ASH)) break;
+        }
+    return best > DRAW_DEPTH + 1 ? -1 : best - 1;
+}
 
 [numthreads(TILE, TILE, 1)]
 void BurnK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
@@ -2253,18 +2309,28 @@ void BurnK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
         uint j = (uint)CubeIndex(nq);
         if (CellMat[j] == 0 && PureAir(HeatCellR[j])) { airJ = (int)j; break; }
     }
+    float draw = 1.0;
     if (airJ < 0)
     {
-        if (lit) CellFlags[i] = f & ~CELL_BURNING;
-        return;
+        int deep = (mp.flags & FLAG_POWDER) ? AirDepth(q) : -1;
+        if (deep < 0)
+        {
+            if (lit) CellFlags[i] = f & ~CELL_BURNING;
+            return;
+        }
+        draw = max(1.0 / (1.0 + deep * DeepSlow), DEEP_LEAST);
     }
-    float Q = mp.burnPower * FrameTime;
+    float Q = mp.burnPower * FrameTime * draw;
     float own = min(Q, max(mp.flameT - T, 0.0) * mp.heatCap);
     T += own / mp.heatCap;
-    float Ta = CellTemp[airJ];        // the rest heats the air (its hot gases), not above the flame
-    float ca = AirCap * max(AirRho[airJ], 0.05);
-    float toAir = min((Q - own) * FlameAir, max(mp.flameT - Ta, 0.0) * ca);
-    CellTemp[airJ] = Ta + toAir / ca;
+    float toAir = 0.0;
+    if (airJ >= 0)
+    {
+        float Ta = CellTemp[airJ];        // the rest heats the air (its hot gases), not above the flame
+        float ca = AirCap * max(AirRho[airJ], 0.05);
+        toAir = min((Q - own) * FlameAir, max(mp.flameT - Ta, 0.0) * ca);
+        CellTemp[airJ] = Ta + toAir / ca;
+    }
     // what the air at it cannot take rises with the flames into the first solid cube above, no hotter than the air
     // there: a closed furnace gets its roof to the flame's heat, in the open the gases have cooled on the way
     float up = Q - own - toAir;

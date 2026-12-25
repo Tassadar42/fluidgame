@@ -101,6 +101,7 @@ public partial class FluidSim : IDisposable
     /// [2] particles in the bucket, [3] the material of one of them; [4] Probe* flags of the cube, [5] how deep it is
     /// seen, 0..1 (see SeenLeast), [6] material of the nearest particle if there is no cube, [7] temperature of the cube or particle.
     public readonly float[] ProbeData = new float[8];
+    public Vector2 ProbeAt { get; private set; }      // the point ProbeData is about
     public const int ProbeBuilt = 1, ProbeBelt = 2, ProbeBurning = 16, ProbeTrough = 32, ProbeRich = 64;
     public int AliveParticles;
     public int ActiveTileCount;
@@ -122,10 +123,17 @@ public partial class FluidSim : IDisposable
 
     static int[] BuildStatsInit()
     {
-        var a = new int[2 * Mat.Count + 4];
+        var a = new int[2 * Mat.Count + 4 + ZonesW * ZonesH * 10];
         for (int i = Mat.Count; i < 2 * Mat.Count; i++) a[i] = -100000;
+        for (int i = 2 * Mat.Count + 4; i < a.Length; i += 5) { a[i + 1] = a[i + 2] = Zone; a[i + 3] = a[i + 4] = -1; }
         return a;
     }
+
+    /// Trouble in a zone of the world, Zone x Zone cubes (ZoneAdd in FluidSim.compute).
+    public struct Spot { public int zone, count; public RectInt box; }     // cubes of the world
+    public const int Zone = 64, ZonesW = (CubesW + Zone - 1) / Zone, ZonesH = (CubesH + Zone - 1) / Zone;
+    public readonly List<Spot> Burning = new List<Spot>(), Afloat = new List<Spot>();      // built cubes on fire; goods swimming over a belt
+    public int StatsRead { get; private set; }      // how many times the world has been looked over
 
     public FluidSim(ComputeShader shader)
     {
@@ -158,7 +166,7 @@ public partial class FluidSim : IDisposable
         WheelBuf = new ComputeBuffer(WheelSystem.Max, Marshal.SizeOf<WheelSystem.WheelGpu>());
         WheelTorque = new ComputeBuffer(WheelSystem.Max, 4);
         WheelTemp = new ComputeBuffer(WheelSystem.Max * WheelSystem.Sectors, 4);
-        StatsBuf = new ComputeBuffer(2 * Mat.Count + 4, 4);
+        StatsBuf = new ComputeBuffer(StatsInit.Length, 4);
         ProbeBuf = new ComputeBuffer(8, 4);
         SkyRaw = new ComputeBuffer(GridW, 4);
         HardTop = new ComputeBuffer(CubesW, 4);
@@ -400,6 +408,7 @@ public partial class FluidSim : IDisposable
         cs.SetFloat("AirAmbient", 2f);       // open air near the ground: radiation and unresolved small eddies
         cs.SetFloat("AirAmbientHigh", 3f);   // high above the skyline warm air mixes away: plumes fade out
         cs.SetFloat("BoilerGlow", 3f);
+        cs.SetFloat("DeepSlow", 1f);       // at 0.5 heaps burn hotter and furnaces are no faster: they start on a thin layer
         cs.SetFloat("FlameAir", 0.1f);     // more, and one burning log heats a bubble of air that lights all within 15 cubes
         cs.SetFloat("AirRefresh", 0.02f);    // air under a roof / underground: warm pockets stay
         cs.SetFloat("FluidAirScale", 0.5f);
@@ -1311,6 +1320,16 @@ public partial class FluidSim : IDisposable
             ActiveTileCount = d[2 * Mat.Count];
             BadTemp = d[2 * Mat.Count + 1];
             BadAir = d[2 * Mat.Count + 2];
+            Burning.Clear(); Afloat.Clear();
+            for (int z = 0, i = 2 * Mat.Count + 4; z < ZonesW * ZonesH; z++, i += 10)
+                for (int what = 0; what < 2; what++)
+                {
+                    int b = i + 5 * what;
+                    if (d[b] <= 0) continue;
+                    int x = z % ZonesW * Zone, y = z / ZonesW * Zone;
+                    (what == 0 ? Burning : Afloat).Add(new Spot { zone = z, count = d[b], box = new RectInt(x + d[b + 1], y + d[b + 2], d[b + 3] - d[b + 1] + 1, d[b + 4] - d[b + 2] + 1) });
+                }
+            StatsRead++;
         });
     }
 
@@ -1323,6 +1342,7 @@ public partial class FluidSim : IDisposable
             if (r.hasError) return;
             var d = r.GetData<float>();
             for (int i = 0; i < ProbeData.Length; i++) ProbeData[i] = d[i];
+            ProbeAt = world;
         });
     }
 

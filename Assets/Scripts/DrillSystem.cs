@@ -42,7 +42,8 @@ public partial class DrillSystem
         public Color digColor;
         public string status = "";
         public string Status => Wants <= 0f || Power > 0.98f ? status : status + (Power < PowerSystem.Dead ? " · без тока" : $" · тока {Power * 100f:0}%");
-        public bool told;                // that it has come to a rock too hard for it
+        public int burning;              // of its cubes, at the last look
+        public string stuck;             // why it cannot go on, for the log; null: it can
         public Site site;                // being rebuilt from another material: stands still until that is done
         public BuildCatalog.Option Price => BuildCatalog.OptionOf(BuildCatalog.Kind.Drill, mat);
         public float speed = 1f;         // of its material
@@ -80,6 +81,7 @@ public partial class DrillSystem
 
     /// The rig's cubes: legs, shaft between them and the bowl.
     public static RectInt Footprint(Vector2Int pos) => new RectInt(pos.x - 1, pos.y, BowlW, Height);
+    public static Rect BodyRect(Drill d) { var r = Footprint(d.pos); return new Rect(r.x * Cube, r.y * Cube, r.width * Cube, r.height * Cube); }
     /// Its built cubes, local to the footprint.
     public static bool Body(int x, int y) => x == 0 || x == BowlW - 1 || y == Floor;
     public static RectInt Bowl(Vector2Int pos) => new RectInt(pos.x, pos.y + Floor + 1, N, BowlH);
@@ -130,15 +132,15 @@ public partial class DrillSystem
             {
                 if (d.nextCheck != asked || !List.Contains(d)) return;
                 int left = 0;
-                for (int m = 1; m < Mat.Count; m++) left += counts[m];
+                d.burning = 0;
+                for (int m = 1; m < Mat.Count; m++) { left += counts[m]; d.burning += counts[Mat.Count + m]; }
                 if (left >= BodyCubes * 3 / 4) return;
                 Remove(d);
                 Gfx.Debris(d.Apex, sim.MatTable[d.mat].color, 12);
-                Notify("Бур разрушен");
+                Alerts.Tell(Alerts.Kind.Wreck, Alerts.Level.Red, "Бур разрушен", BodyRect(d));
             })) { d.nextCheck = 0f; return; }
         }
     }
-    public Action<string> Notify = _ => { };
 
     static void ForBody(Vector2Int pos, Action<int, int, ulong> block)
     {
@@ -160,7 +162,7 @@ public partial class DrillSystem
     {
         d.mat = mat;
         d.speed = d.Price.speed;
-        d.told = false;
+        d.stuck = null;
         d.nextCheck = GameClock.Now + 3f;
         ForBody(d.pos, (cx, cy, mask) => { sim.RemoveBuilt(cx, cy, N, mask); sim.BuildShape(cx, cy, N, mask, mat, BuildCatalog.HousingFlags(Footprint(d.pos).min)); });
     }
@@ -183,6 +185,7 @@ public partial class DrillSystem
         {
             var d = List[i];
             if (d.site != null) { d.status = "Перестраивается"; continue; }
+            if (d.stuck != null && d.running) Alerts.Trouble(Alerts.Kind.Drill, Alerts.Level.Yellow, d.stuck, BodyRect(d));
             Step(d, d.state == State.Blocked ? dt : dt * d.Pace, viewWorld);
         }
     }
@@ -240,6 +243,7 @@ public partial class DrillSystem
         if (-d.deepest >= MaxDepth || d.RowY(d.deepest - 1) < N)
         {
             d.status = "Достигнута предельная глубина";
+            d.stuck = "Бур закончил: глубже не достаёт";
             d.state = State.Blocked;
             d.timer = 5f;
             return;
@@ -273,6 +277,7 @@ public partial class DrillSystem
                 if (built)
                 {
                     d.status = "Упёрся в постройку";
+                    d.stuck = "Бур встал: под ним постройка";
                     d.state = State.Blocked;
                     d.timer = 2f;
                     return;
@@ -281,12 +286,12 @@ public partial class DrillSystem
                 if (tough != 0)
                 {
                     d.status = $"<color=#ffc060>{MaterialDB.Names[tough]}</color>: нужен медный бур или лучше";
-                    if (!d.told) Notify($"Бур встал. {MaterialDB.Names[tough]}: нужен медный бур или лучше");
-                    d.told = true;
+                    d.stuck = $"Бур встал. {MaterialDB.Names[tough]}: нужен медный бур или лучше";
                     d.state = State.Blocked;
                     d.timer = 2f;
                     return;
                 }
+                d.stuck = null;
                 d.target = r;
                 d.need = hits / HitsPerSecond;
                 d.digSound = MaterialDB.Sound[hardest];

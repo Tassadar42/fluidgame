@@ -9,6 +9,7 @@ public class BlockTip
 {
     const float Delay = 0.5f;      // seconds of rest before it appears
     const float Settle = 0.2f;     // seconds a thing has to stay under the cursor: goods on a belt and drops only pass by
+    const float HookDelay = 0.1f;  // both of them with the hook: what it would take is wanted at once
     const float Linger = 0.4f;     // seconds it stays when the thing went away by itself
     const float Refresh = 0.25f;   // seconds between updates of the text: a flickering number cannot be read
     const float Slack = 3f;        // pixels: a hand is never quite still
@@ -25,9 +26,10 @@ public class BlockTip
     {
         public int mat, flags;     // flags: FluidSim.Probe*
         public object owner;       // machine, drill, valve or wheel
+        public bool goods;         // a cube drawn in a storage, the owner
         public float temp;
         const int Kind = FluidSim.ProbeBuilt | FluidSim.ProbeBelt | FluidSim.ProbeTrough | FluidSim.ProbeRich;
-        public bool Same(Target o) => mat == o.mat && owner == o.owner && (flags & Kind) == (o.flags & Kind);
+        public bool Same(Target o) => mat == o.mat && owner == o.owner && goods == o.goods && (flags & Kind) == (o.flags & Kind);
         public bool Is(int flag) => (flags & flag) != 0;
     }
 
@@ -55,10 +57,12 @@ public class BlockTip
         var t = Look(world);
         if (!t.Same(under)) underSince = now;
         under = t;
-        bool settled = t.mat != 0 && now - underSince >= Settle;
+        bool hook = tools.Current == PlayerTools.Tool.Grab;
+        // the answer about the cube comes a few frames late: until then it tells of where the mouse was
+        bool settled = t.mat != 0 && now - underSince >= (hook ? HookDelay : Settle) && (sim.ProbeAt - world).magnitude * ppc <= Slack;
         if (Text == null)
         {
-            if (settled && now - restSince >= Delay) Show(t, world);
+            if (settled && now - restSince >= (hook ? HookDelay : Delay)) Show(t, world);
         }
         else if (t.Same(shown))
         {
@@ -106,6 +110,8 @@ public class BlockTip
         var v = m == null && r == null ? tools.Valves.At(world) : null;
         t.owner = (object)m ?? (object)r ?? v;
         if (t.owner == null) return t;
+        int goods = tools.Machines.GoodsAt(m, world);
+        if (goods != 0) return new Target { mat = goods, owner = m, goods = true };
         t.mat = m != null ? m.mat : r != null ? r.mat : v.mat;
         t.flags &= FluidSim.ProbeBurning;
         return t;
@@ -143,15 +149,16 @@ public class BlockTip
         var p = sim.MatTable[t.mat];
         string mat = MaterialDB.Names[t.mat];
         bool solid = MaterialDB.IsSolid(t.mat), rich = t.Is(FluidSim.ProbeRich);
-        string made = t.owner is Machine m ? MachineSystem.NameOf(m.kind) : t.owner is DrillSystem.Drill ? "Бур"
+        string made = t.goods ? null : t.owner is Machine m ? MachineSystem.NameOf(m.kind) : t.owner is DrillSystem.Drill ? "Бур"
             : t.owner is ValveSystem.Valve v ? (v.filter ? "Клапан с фильтром" : "Клапан") : t.owner != null ? "Турбина"
             : t.Is(FluidSim.ProbeBelt) ? "Конвейер" : t.Is(FluidSim.ProbeTrough) ? "Жёлоб" : null;
         var sb = new StringBuilder();
         sb.Append("<b><size=14>").Append(made ?? mat).Append("</size></b>");
         if (made != null) sb.Append($" <color={Grey}>· {mat}</color>");
+        else if (t.goods) sb.Append($" <color={Grey}>· в складе {((Machine)t.owner).stock[t.mat]}</color>");
         else if (rich) sb.Append($" <color={Grey}>· богатая жила</color>");
         else if (t.Is(FluidSim.ProbeBuilt) && !MaterialDB.IsPowder(t.mat)) sb.Append($" <color={Grey}>· постройка</color>");
-        sb.Append($"\nТемпература: <b>{t.temp:0}°C</b>");
+        if (!t.goods) sb.Append($"\nТемпература: <b>{t.temp:0}°C</b>");
         if (t.Is(FluidSim.ProbeBurning)) sb.Append(" <color=#ff8040><b>горит</b></color>");
         sb.Append('\n').Append(Action(t));
 
@@ -174,7 +181,12 @@ public class BlockTip
         {
             if (p.hotT < 1e8f) Line($"{(solid || MaterialDB.IsGrain(t.mat) ? "Плавится" : "Кипит")}: {p.hotT:0}°C → {MaterialDB.Names[p.hotTo]}");
             if (p.coldT > -1e8f) Line($"{(MaterialDB.IsLiquid(t.mat) ? "Застывает" : "Конденсируется")}: {p.coldT:0}°C → {MaterialDB.Names[p.coldTo]}");
-            if (MaterialDB.Burns(p)) Line($"Загорается: {p.igniteT:0}°C, жар до {p.flameT:0}°C");
+            if (MaterialDB.Burns(p))
+            {
+                Line($"Загорается: {p.igniteT:0}°C, жар до {p.flameT:0}°C");
+                if (p.ash > 0f) Line(MaterialDB.AshLine(p));
+                if (solid && t.temp >= p.igniteT && !t.Is(FluidSim.ProbeBurning)) sb.Append($"\n<color={Bad}>Не горит: нет воздуха</color>");
+            }
         }
         Line($"Теплоёмкость: {p.heatCap:0.#}");
         return sb.ToString();
@@ -185,7 +197,7 @@ public class BlockTip
     {
         string Can(string s) => $"<color={Good}>{s}</color>";
         string Not(string s) => $"<color={Bad}>{s}</color>";
-        if (t.owner is Machine m && m.kind == MachineKind.Storage && m.Total > 0) return Not("Разобрать (X) можно только пустой склад");
+        if (!t.goods && t.owner is Machine m && m.kind == MachineKind.Storage && m.Total > 0) return Not("Разобрать (X) можно только пустой склад");
         if (MaterialDB.IsPowder(t.mat)) return Can("Можно захватить (G)");
         if (t.owner != null || t.Is(FluidSim.ProbeBuilt)) return Can("Можно разобрать (X)");
         if (t.Is(FluidSim.ProbeRich)) return Not("Киркой не добыть, нужен бур");

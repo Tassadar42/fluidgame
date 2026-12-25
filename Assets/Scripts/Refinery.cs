@@ -70,7 +70,7 @@ public partial class MachineSystem
         int full = -1;
         for (int k = 0; k < Fractions.Length; k++) if (m.fluids[1 + k].tank.Total + ColumnBatch > m.fluids[1 + k].cap) full = k;
         if (!hot) { c.status = $"Холодная: {c.temp:0} °C, нефть кипит с {ColumnWarm:0}. Грейте дно снизу"; return; }
-        if (full >= 0) { c.status = $"<color=#ffc060>{MaterialDB.Names[Fractions[full]]} некуда девать</color>: выход полон, колонна стоит"; return; }
+        if (full >= 0) { m.lacks = $"Колонна стоит: {MaterialDB.Names[Fractions[full]].ToLowerInvariant()} некуда девать"; c.status = $"<color=#ffc060>{MaterialDB.Names[Fractions[full]]} некуда девать</color>: выход полон, колонна стоит"; return; }
         if (oil.Total < ColumnBatch && c.budget < 1f) { c.status = "Горячая, ждёт нефти"; return; }
         if (c.settled < SettleSeconds) { c.status = $"Пары расходятся по тарелкам: {Mathf.CeilToInt(SettleSeconds - c.settled)} с"; return; }
         float rate = ColumnRate * Mathf.Lerp(0.1f, 1f, (c.temp - ColumnWarm) / (ColumnBest - ColumnWarm));
@@ -128,7 +128,7 @@ public partial class MachineSystem
             int n = m.fluids[0].tank.Take(1, out int mat, out _);
             if (n > 0) { b.fuel = mat; b.heat += FuelOf(mat).heat / FluidSim.PartPerCube; }
         }
-        if (b.heat <= 0f && want > 0f) { b.level = 0f; b.status = "Нет топлива: подведите трубу"; return; }
+        if (b.heat <= 0f && want > 0f) { b.level = 0f; b.status = "Нет топлива: подведите трубу"; m.lacks = "Горелка погасла: нет топлива"; return; }
         b.level = Mathf.MoveTowards(b.level, want, dt * 1.5f);
         b.heat -= b.level * BurnerPower * dt;
         b.used += b.level * BurnerPower * dt / FuelOf(b.fuel).heat;
