@@ -17,16 +17,23 @@ public class FluidRenderer : IDisposable
     readonly FluidSim sim;
     readonly Texture2D blockArt;
     ComputeBuffer acc, accGas;
-    RenderTexture fluidTex, extraTex, tempTex, flowTex, glowA, glowB, gasTex, lightSrc, lightA, lightB;
+    RenderTexture fluidTex, extraTex, tempTex, flowTex, glowA, glowB, lightSrc, lightA, lightB;
+    RenderTexture gasRaw, gasTex, gasOld, airTex, airOld;       // the smoothed ones go on from the frame before
+    Vector2Int gasOrigin, gasSize;                              // their window then
+    double gasAt = -1;                                          // GameClock.Exact then
+    const float AirBlend = 0.2f, GasBlend = 0.15f;              // seconds over which they are averaged
     RenderTexture sceneTex;
     public RenderTexture Output;
-    readonly int kSplat, kResolve, kResolveGas, kGlow, kBlurH, kBlurV, kLightPrep, kLightStep, kScene, kFinal;
+    readonly int kSplat, kResolve, kResolveGas, kAir, kGas, kGlow, kBlurH, kBlurV, kLightPrep, kLightStep, kScene, kFinal;
     readonly int[] allKernels;
     Vector2Int lastLightOrigin, lastLightSize;
     public Vector4 Storm;      // see Weather.Storm
     public Vector4 Thunder;    // see Weather.Look
     public float LineGrid;     // 0..1: grid of cubes on the background (laying belts)
     bool lightValid;
+    int lightToSettle;          // passes still to do at once after the world stopped
+    bool stood;
+    const int SettlePasses = 120;
 
     /// Wires, poles and pipes in view (filled anew for every picture) and how strongly they shine through what is in front.
     public readonly System.Collections.Generic.List<BackLine> Back = new System.Collections.Generic.List<BackLine>();
@@ -52,6 +59,8 @@ public class FluidRenderer : IDisposable
         kSplat = cs.FindKernel("Splat");
         kResolve = cs.FindKernel("ResolveField");
         kResolveGas = cs.FindKernel("ResolveGas");
+        kAir = cs.FindKernel("AirField");
+        kGas = cs.FindKernel("GasSmooth");
         kGlow = cs.FindKernel("GlowDown");
         kBlurH = cs.FindKernel("BlurH");
         kBlurV = cs.FindKernel("BlurV");
@@ -63,7 +72,7 @@ public class FluidRenderer : IDisposable
         blockArt = BlockArt.Atlas(sim.MatTable);
         cs.SetTexture(kScene,"BlockArt",blockArt);
         kFinal = cs.FindKernel("FinalPass");
-        allKernels = new[] { kSplat, kResolve, kResolveGas, kGlow, kBlurH, kBlurV, kLightPrep, kLightStep, kScene, kFinal };
+        allKernels = new[] { kSplat, kResolve, kResolveGas, kAir, kGas, kGlow, kBlurH, kBlurV, kLightPrep, kLightStep, kScene, kFinal };
 
         cs.SetInt("GridW", FluidSim.GridW);
         cs.SetInt("GridH", FluidSim.GridH);
@@ -88,6 +97,7 @@ public class FluidRenderer : IDisposable
             cs.SetBuffer(k, "Surface", sim.Surface);
             cs.SetBuffer(k, "WheelTemp", sim.WheelTemp);
             cs.SetBuffer(k, "AirVelR", sim.AirVel);
+            cs.SetBuffer(k, "AirPartR", sim.AirPart);
             cs.SetBuffer(k, "RevealR", sim.Reveal);
         }
     }
@@ -134,7 +144,7 @@ public class FluidRenderer : IDisposable
         changed |= Grow(ref flowTex, fieldW, fieldH, RenderTextureFormat.RGHalf);
         changed |= Grow(ref glowA, cellsW / GlowCells, cellsH / GlowCells, RenderTextureFormat.ARGBHalf);
         changed |= Grow(ref glowB, cellsW / GlowCells, cellsH / GlowCells, RenderTextureFormat.ARGBHalf);
-        changed |= Grow(ref gasTex, cellsW / 2, cellsH / 2, RenderTextureFormat.RHalf);
+        changed |= Grow(ref gasRaw, cellsW / 2, cellsH / 2, RenderTextureFormat.RGHalf);
         bool lightChanged = Grow(ref lightSrc, lightW, lightH, RenderTextureFormat.ARGBHalf);
         var lit = lightA;
         if (lightA == null || lightA.width < lightW || lightA.height < lightH)      // zoomed out: the light goes on from what there was
@@ -146,7 +156,7 @@ public class FluidRenderer : IDisposable
         lightChanged |= Grow(ref lightB, lightW, lightH, RenderTextureFormat.ARGBHalf);
         changed |= lightChanged;
         changed |= GrowBuffer(ref acc, fluidTex.width * fluidTex.height * AccStride);
-        changed |= GrowBuffer(ref accGas, gasTex.width * gasTex.height);
+        changed |= GrowBuffer(ref accGas, gasRaw.width * gasRaw.height);
         if (!changed) return;
 
         foreach (int k in allKernels)
@@ -154,7 +164,8 @@ public class FluidRenderer : IDisposable
             cs.SetBuffer(k, "Acc", acc);
             cs.SetBuffer(k, "AccGas", accGas);
         }
-        cs.SetTexture(kResolveGas, "GasTex", gasTex);
+        cs.SetTexture(kResolveGas, "GasRaw", gasRaw);
+        cs.SetTexture(kGas, "GasRawR", gasRaw);
         cs.SetTexture(kResolve, "FluidTex", fluidTex);
         cs.SetTexture(kResolve, "ExtraTex", extraTex);
         cs.SetTexture(kResolve, "TempTex", tempTex);
@@ -169,7 +180,6 @@ public class FluidRenderer : IDisposable
         cs.SetTexture(kLightPrep, "FluidTexR", fluidTex);
         cs.SetTexture(kLightPrep, "ExtraTexR", extraTex);
         cs.SetTexture(kLightPrep, "TempTexR", tempTex);
-        cs.SetTexture(kLightPrep, "GasTexR", gasTex);
         cs.SetTexture(kLightPrep, "LightSrc", lightSrc);
         cs.SetTexture(kLightStep, "LightSrcR", lightSrc);
         cs.SetTexture(kScene, "LightTexR", lightA);
@@ -177,13 +187,46 @@ public class FluidRenderer : IDisposable
         cs.SetTexture(kFinal, "ExtraTexR", extraTex);
         cs.SetTexture(kFinal, "TempTexR", tempTex);
         cs.SetTexture(kFinal, "FlowTexR", flowTex);
-        cs.SetTexture(kFinal, "GasTexR", gasTex);
         cs.SetTexture(kFinal, "GlowTexR", glowA);
         cs.SetTexture(kFinal, "LightTexR", lightA);
         cs.SetVector("FieldInv", new Vector2(1f / fluidTex.width, 1f / fluidTex.height));
-        cs.SetVector("GasInv", new Vector2(1f / gasTex.width, 1f / gasTex.height));
         cs.SetVector("GlowInv", new Vector2(1f / glowA.width, 1f / glowA.height));
         cs.SetVector("LightInv", new Vector2(1f / lightA.width, 1f / lightA.height));
+    }
+
+    /// Air and steam averaged over neighbours and a little time (AirField, GasSmooth). Without a tick since the last picture
+    /// they stay as they are; another world or a jump in time starts them anew.
+    void SmoothGas(Vector2Int origin, int w, int h)
+    {
+        (gasTex, gasOld) = (gasOld, gasTex);
+        (airTex, airOld) = (airOld, airTex);
+        Grow(ref gasTex, w, h, RenderTextureFormat.RHalf);
+        Grow(ref airTex, w, h, RenderTextureFormat.ARGBHalf);
+        double passed = GameClock.Exact - gasAt;
+        bool goesOn = gasOld != null && passed >= 0 && passed < 0.5;
+        float dt = goesOn ? (float)passed : 0f;
+        var shift = goesOn ? (origin - gasOrigin) / 2 : Vector2Int.zero;       // both snapped to whole cubes
+        cs.SetInts("GasShift", shift.x, shift.y);
+        cs.SetInts("GasOldSize", goesOn ? gasSize.x : 0, goesOn ? gasSize.y : 0);
+        cs.SetVector("GasOldInv", goesOn ? new Vector2(1f / gasOld.width, 1f / gasOld.height) : Vector2.one);
+        cs.SetVector("GasInv", new Vector2(1f / gasTex.width, 1f / gasTex.height));
+        cs.SetFloat("AirMix", 1f - Mathf.Exp(-dt / AirBlend));
+        cs.SetFloat("GasMix", 1f - Mathf.Exp(-dt / GasBlend));
+        cs.SetFloat("GasStep", dt);
+        gasOrigin = origin;
+        gasSize = new Vector2Int(w, h);
+        gasAt = GameClock.Exact;
+
+        cs.SetTexture(kAir, "AirTex", airTex);
+        cs.SetTexture(kAir, "AirOldR", goesOn ? airOld : (Texture)Texture2D.blackTexture);
+        cs.Dispatch(kAir, (w + 7) / 8, (h + 7) / 8, 1);
+        cs.SetTexture(kGas, "GasTex", gasTex);
+        cs.SetTexture(kGas, "GasOldR", goesOn ? gasOld : (Texture)Texture2D.blackTexture);
+        cs.SetTexture(kGas, "AirTexR", airTex);
+        cs.Dispatch(kGas, (w + 7) / 8, (h + 7) / 8, 1);
+        cs.SetTexture(kLightPrep, "GasTexR", gasTex);
+        cs.SetTexture(kFinal, "GasTexR", gasTex);
+        cs.SetTexture(kFinal, "AirTexR", airTex);
     }
 
     static int FloorSnap(float v) => Mathf.FloorToInt(v / Snap) * Snap;
@@ -243,7 +286,8 @@ public class FluidRenderer : IDisposable
         cs.SetFloat("SkyLight", SkyLight);
         cs.SetFloat("ShadowFloor", ShadowFloor);
         cs.SetFloat("Exposure", Exposure);
-        cs.SetFloat("Time", Time.time);
+        cs.SetFloat("Time", GameClock.Look);
+        cs.SetFloat("SkyTime", GameClock.Now);
         cs.SetVector("HoverPos", HoverPos);
         cs.SetVector("Storm", Storm);
         cs.SetVector("Thunder", Thunder);
@@ -258,6 +302,7 @@ public class FluidRenderer : IDisposable
         cs.Dispatch(kResolve, (fieldW + 7) / 8, (fieldH + 7) / 8, 1);
         GpuTimer.Mark("R:Resolve");
         cs.Dispatch(kResolveGas, (gasW + 7) / 8, (gasH + 7) / 8, 1);
+        SmoothGas(fo, gasW, gasH);
         cs.Dispatch(kGlow, (glowW + 7) / 8, (glowH + 7) / 8, 1);
         cs.Dispatch(kBlurH, (glowW + 7) / 8, (glowH + 7) / 8, 1);
         cs.Dispatch(kBlurV, (glowW + 7) / 8, (glowH + 7) / 8, 1);
@@ -275,6 +320,11 @@ public class FluidRenderer : IDisposable
         RenderTexture a = lightA, b = lightB;
         // zoomed out the grid is huge and a cell is a pixel or two: slower light is not noticed there
         int passes = Mathf.Clamp(2 * Mathf.RoundToInt(LightIterations * 0.5f * LightCells / (lightW * (float)lightH)), 4, LightIterations);
+        // shadows of what has just moved are still on their way down: in a pause they arrive at once and then stand still
+        if (GameClock.Paused && !stood) lightToSettle = lightW + lightH;
+        stood = GameClock.Paused;
+        if (!stood) lightToSettle = 0;
+        if (lightToSettle > 0) { passes = SettlePasses; lightToSettle -= passes; }
         for (int i = 0; i < passes; i++)       // even count: the result ends up in lightA
         {
             cs.SetInts("LightShift", i == 0 ? shift.x : 0, i == 0 ? shift.y : 0);
@@ -336,7 +386,7 @@ public class FluidRenderer : IDisposable
         accGas?.Release();
         backBuf?.Release();
         if (backTex != null) backTex.Release();
-        foreach (var rt in new[] { fluidTex, extraTex, tempTex, flowTex, glowA, glowB, gasTex, lightSrc, lightA, lightB, sceneTex, Output })
+        foreach (var rt in new[] { fluidTex, extraTex, tempTex, flowTex, glowA, glowB, gasRaw, gasTex, gasOld, airTex, airOld, lightSrc, lightA, lightB, sceneTex, Output })
             if (rt != null) rt.Release();
     }
 }

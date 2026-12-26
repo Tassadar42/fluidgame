@@ -24,7 +24,16 @@ public static class Mat
     public const int WaterSand = 48, OilRock = 49;   // ground with a liquid in it: only a well gets it out
     public const int Petrol = 50, Diesel = 51, Mazut = 52, OilGas = 53;   // what the column makes of oil; the gas lives in pipes only
     public const int Plastic = 54;               // reserved
-    public const int Count = 64;                 // the limit: material masks are 64 bits. Ids 55..63 are free
+    // deep rocks by hardness, and the rubble of each in the same order (IsRock, IsRubble in SimCommon.hlsl)
+    public const int MoltenGlass = 55, GlassIngot = 56;      // sand melts into glass; 58 and 63 are free
+    public const int Charcoal = 57;              // loose wood that got hot without air (MatProps.charT)
+    public const int SlateRubble = 59, GraniteRubble = 60, QuartziteRubble = 61, ObsidianRubble = 62;
+    // From 64 on: cubes that stay where they are. Material masks (filters, ports, storages) are 64 bits, so whatever a belt,
+    // a port or a pipe can carry needs an id below 64
+    public const int Slate = 64, Granite = 65, Quartzite = 66, Obsidian = 67;
+    public const int Spring = 68;                // the mouth of a spring (Springs.cs): nothing takes it out of the ground
+    public const int Glass = 69;                 // melt that has set
+    public const int Count = 72;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -45,7 +54,7 @@ public struct MatProps
     public float hotLatent;
     public float coldT; public int coldTo;  // below coldT -> coldTo
     public float coldLatent;
-    public int flags;              // 1 fluid, 2 gas, 4 grid cube, 8 granular particle, 16 powder cube
+    public int flags;              // 1 fluid, 2 gas, 4 grid cube, 8 granular particle, 16 powder cube, 32 lets light through
     public float spawnTemp;
     public float emissive;
     public float cohesion;         // share of negative pressure kept (1 liquid, 0 sand)
@@ -65,11 +74,18 @@ public struct MatProps
     public float ash;
     public float beltSpeed;        // a conveyor built from it runs at this share of the default speed
     public float evaporate;        // liquids: 1/s, how fast a lone drop dries up at 20 C; puddles and lakes go slower
+    public float wallShare;        // of a cube of it that a cube of a wall has cost (BuildCatalog.WallPaid)
+    // charring: loose fuel hotter than charT that no air comes to turns within charSeconds into charTo, with
+    // probability charShare, less what of it had burnt before, else into ash: no gap opens for air to get in
+    public float charT;            // 0 = does not
+    public float charSeconds;
+    public float charShare;
+    public int charTo;
 }
 
 public static class MaterialDB
 {
-    public const int Fluid = 1, Gas = 2, Solid = 4, Granular = 8, Powder = 16;
+    public const int Fluid = 1, Gas = 2, Solid = 4, Granular = 8, Powder = 16, Clear = 32;
 
     /// What the materials are called in files (world.json, saved games): the names in Mat.
     public static readonly string[] Ids = FindIds();
@@ -86,8 +102,9 @@ public static class MaterialDB
     /// the loose material it crumbles into and the sound of a hit.
     public enum HitSound { None, Wood, Dirt, Stone }
     public static readonly int[] MineHits = new int[Mat.Count];
-    /// What a drill has to be to take it (BuildCatalog.Option.grade): 0 any, 1 copper or better.
+    /// What a drill has to be to take it (BuildCatalog.Option.grade): 0 any, 1 copper or better, 2 bronze, 3 iron, 4 steel.
     public static readonly int[] Grade = new int[Mat.Count];
+    public const int NoDrill = 9;
     public static readonly int[] LooseOf = new int[Mat.Count];
     public static readonly HitSound[] Sound = new HitSound[Mat.Count];
     /// The loose material that pays for building from a solid one, and what taking such a building down gives back.
@@ -101,6 +118,7 @@ public static class MaterialDB
     }
 
     const float MeltGravity = 1.3f;
+    const float GlassMelts = 1050f;     // a little below copper: a furnace on logs manages it
     public const float WoodFlame = 1350f, CoalFlame = 2100f;
     /// Melting point of a cube of a rich vein, whatever its ore: out of reach for now. RICH_MELT in SimCommon.hlsl.
     public const float RichMeltT = 9999f;
@@ -111,6 +129,21 @@ public static class MaterialDB
     }
 
     public static bool Burns(MatProps m) => m.igniteT > 0;
+
+    /// Heat of a cube of charcoal and how much more of it there is than the wood had: a log gives one cube, branches of a
+    /// quarter of its heat one in four. In life it is the other way round (half of the heat goes up in smoke); here the work is worth it.
+    public const float CharcoalHeat = 60000f, CharGain = 2.5f, CharFrom = 400f;
+    static void Char(ref MatProps m, float seconds)
+    {
+        m.charT = CharFrom; m.charSeconds = seconds; m.charTo = Mat.Charcoal; m.charShare = Mathf.Min(1f, m.burnHeat * CharGain / CharcoalHeat);
+    }
+
+    /// What charring makes of it, in words.
+    public static string CharLine(MatProps m)
+    {
+        string k = m.charShare > 0.99f ? "1 : 1" : $"{1f / m.charShare:0.#} : 1";
+        return $"Без воздуха от {m.charT:0}°C обугливается: {Names[m.charTo].ToLowerInvariant()} {k}, остальное в золу";
+    }
 
     public static string AshLine(MatProps m) => $"Сгорая, оставляет золу: {m.ash * 100f:0} % кубов";
 
@@ -144,6 +177,7 @@ public static class MaterialDB
         m.heatCap = 3.5f; m.conductivity = 30f;   // iron/steel: ~1/3 of copper
         m.ambient = 0.002f; m.emissive = 1f;
         m.hotT = 1538; m.hotTo = Mat.MoltenMetal;   // iron: hotter than lava, so lava alone does not melt it
+        m.beltSpeed = 1.25f;
         t[Mat.Metal] = m;
 
         m = Base("Базальт", Mat.Basalt, new Color(0.188f, 0.204f, 0.286f), Solid, 20);
@@ -168,6 +202,7 @@ public static class MaterialDB
         m = Base("Бронза", Mat.Bronze, new Color(0.718f, 0.541f, 0.267f), Solid, 20);
         m.heatCap = 3.2f; m.conductivity = 18f; m.ambient = 0.002f; m.emissive = 1f;
         m.hotT = 950; m.hotTo = Mat.MoltenBronze;
+        m.beltSpeed = 1.25f;
         t[Mat.Bronze] = m;
 
         m = Base("Земля", Mat.Dirt, new Color(0.443f, 0.271f, 0.220f), Solid, 20);
@@ -181,17 +216,18 @@ public static class MaterialDB
         m.beltSpeed = 0.5f;
         // wood ~8 GJ/m3, about twice the heat lava holds; catches fire at ~300 C. Its flame is hot enough to melt
         // copper through a stone floor (WoodFlame): logs and planks burn alike, leaves and litter far cooler
-        Burn(ref m, 300f, WoodFlame, 14000f, 52f, 0.15f);
+        Burn(ref m, 300f, WoodFlame, 14000f, 104f, 0.15f);
         t[Mat.Wood] = m;
 
         m = Base("Листва", Mat.Leaves, new Color(0.188f, 0.345f, 0.275f), Solid, 20);
         m.heatCap = 1.5f; m.conductivity = 0.2f; m.ambient = 0.002f; m.emissive = 0.3f;
         m.yield = 3f;
-        Burn(ref m, 250f, 700f, 6000f, 15f, 0.03f);
+        Burn(ref m, 250f, 700f, 6000f, 30f, 0.03f);
         t[Mat.Leaves] = m;
 
         m = Base("Песок", Mat.Sand, new Color(0.769f, 0.647f, 0.416f), Solid | Powder, 20);
         m.mass = 1.6f; m.heatCap = 1.8f; m.conductivity = 0.6f; m.ambient = 0.0005f; m.emissive = 0.6f; m.yield = 2f;
+        m.hotT = GlassMelts; m.hotTo = Mat.MoltenGlass;     // (pure quartz sand needs 1700 C, soda glass 1000-1100 C)
         t[Mat.Sand] = m;
 
         // ---- loose materials (powder cubes: fall and pile up). Real bulk values: a heap holds 30-45 % air,
@@ -213,12 +249,14 @@ public static class MaterialDB
         m = Base("Брёвна", Mat.Logs, new Color(0.522f, 0.314f, 0.196f), Solid | Powder, 20);
         m.mass = 0.5f;                         // pine ~0.5 t/m3: floats
         m.heatCap = 0.6f; m.conductivity = 0.12f; m.ambient = 0.001f; m.emissive = 0.5f;
-        Burn(ref m, 280f, WoodFlame, 24000f, 60f, 0.1f);   // firewood: a belt of it keeps a stone furnace going
+        Burn(ref m, 280f, WoodFlame, 24000f, 120f, 0.1f);   // firewood: a belt of it keeps a stone furnace going
+        Char(ref m, 60f);
         t[Mat.Logs] = m;
 
         m = Base("Ветки и листва", Mat.Litter, new Color(0.376f, 0.388f, 0.204f), Solid | Powder, 20);
         m.mass = 0.15f; m.heatCap = 0.3f; m.conductivity = 0.06f; m.ambient = 0.002f; m.emissive = 0.3f;
-        Burn(ref m, 250f, 700f, 6000f, 15f, 0.03f);     // keeps a furnace at ~500 C: too cool for copper
+        Burn(ref m, 250f, 700f, 6000f, 30f, 0.03f);     // keeps a furnace at ~500 C: too cool for copper
+        Char(ref m, 30f);
         t[Mat.Litter] = m;
 
         m = Base("Медная руда", Mat.CopperOre, new Color(0.843f, 0.482f, 0.243f), Solid | Powder, 20);
@@ -278,6 +316,7 @@ public static class MaterialDB
         m = Base("Сталь", Mat.Steel, new Color(0.427f, 0.498f, 0.612f), Solid, 20);
         m.heatCap = 3.5f; m.conductivity = 25f; m.ambient = 0.002f; m.emissive = 1f;
         m.hotT = 1460; m.hotTo = Mat.MoltenSteel;
+        m.beltSpeed = 1.5f;
         t[Mat.Steel] = m;
 
         m = Base("Стальной лом", Mat.SteelScrap, new Color(0.447f, 0.518f, 0.631f), Solid | Powder, 20);
@@ -285,25 +324,38 @@ public static class MaterialDB
         m.hotT = 1460; m.hotTo = Mat.MoltenSteel;
         t[Mat.SteelScrap] = m;
 
+        // glass: sand that has melted and set. Passes little heat; the pick breaks it back into sand
+        m = Base("Стекло", Mat.Glass, new Color(0.553f, 0.741f, 0.706f), Solid | Clear, 20);
+        m.heatCap = 2.1f; m.conductivity = 1f; m.ambient = 0.001f; m.emissive = 1f;
+        m.hotT = GlassMelts; m.hotTo = Mat.MoltenGlass;
+        t[Mat.Glass] = m;
+
         // coal: ~3x the heat of wood per volume, burns hotter (hot enough to melt copper ore), needs ~500 C to catch
         // fire (more than the heat tool gives: it is lit with burning wood)
         m = Base("Уголь", Mat.Coal, new Color(0.125f, 0.129f, 0.173f), Solid, 20);
         m.heatCap = 2.6f; m.conductivity = 0.5f; m.ambient = 0.0005f; m.emissive = 0.9f;
         m.yield = 5f;
-        Burn(ref m, 500f, CoalFlame, 40000f, 120f, 0.1f);
+        Burn(ref m, 500f, CoalFlame, 40000f, 240f, 0.1f);
         t[Mat.Coal] = m;
 
         m = Base("Кусковой уголь", Mat.CoalLump, new Color(0.161f, 0.169f, 0.220f), Solid | Powder, 20);
         m.mass = 0.9f;                         // a loose heap floats on liquids (and on lava, where it catches fire)
         m.heatCap = 1.2f; m.conductivity = 0.4f; m.ambient = 0.0005f; m.emissive = 0.9f;
-        Burn(ref m, 500f, CoalFlame, 30000f, 75f, 0.08f);     // at 0.25 the ash choked a furnace within six minutes
+        Burn(ref m, 500f, CoalFlame, 30000f, 150f, 0.08f);     // at 0.25 the ash choked a furnace within six minutes
         t[Mat.CoalLump] = m;
 
         m = Base("Доски", Mat.Planks, new Color(0.784f, 0.529f, 0.259f), Solid | Powder, 20);
         m.mass = 0.55f;                        // a stack of boards: less air than a log heap, still floats
         m.heatCap = 0.8f; m.conductivity = 0.14f; m.ambient = 0.001f; m.emissive = 0.5f;
-        Burn(ref m, 280f, WoodFlame, 12000f, 30f, 0.1f);   // half a log each: a log gives two
+        Burn(ref m, 280f, WoodFlame, 12000f, 60f, 0.1f);   // half a log each: a log gives two
+        Char(ref m, 40f);
         t[Mat.Planks] = m;
+
+        // charcoal: lighter than coal, catches fire easier and leaves less ash
+        m = Base("Древесный уголь", Mat.Charcoal, new Color(0.212f, 0.200f, 0.216f), Solid | Powder, 20);
+        m.mass = 0.3f; m.heatCap = 0.7f; m.conductivity = 0.12f; m.ambient = 0.0005f; m.emissive = 0.9f;
+        Burn(ref m, CharFrom, 2000f, CharcoalHeat, 250f, 0.04f);
+        t[Mat.Charcoal] = m;
 
         Ingot("Железные слитки", Mat.IronIngot, Mat.Metal, 4.5f);
         Ingot("Медные слитки", Mat.CopperIngot, Mat.Copper, 5f);
@@ -311,6 +363,7 @@ public static class MaterialDB
         Ingot("Бронзовые слитки", Mat.BronzeIngot, Mat.Bronze, 4.8f);
         Ingot("Стальные слитки", Mat.SteelIngot, Mat.Steel, 4.5f);
         Ingot("Золотые слитки", Mat.GoldIngot, Mat.Gold, 9f);
+        Ingot("Стеклянные слитки", Mat.GlassIngot, Mat.Glass, 2f);
 
         // a stack of ingots: the metal's own values with a third of the volume air; melts like the metal
         void Ingot(string name, int id, int metal, float mass)
@@ -325,6 +378,32 @@ public static class MaterialDB
             Sound[id] = HitSound.Stone;
         }
 
+        // Rocks of the deep, each harder than the one above it (Mine, WorldConfig.strata). None of them melts; what sets them
+        // apart is how they pass heat: slate and obsidian keep it in (walls of furnaces), granite and most of all quartzite
+        // let it through (their floors). By nature quartz conducts best of all rock, volcanic glass worst.
+        Rock("Сланец", Mat.Slate, Mat.SlateRubble, "Сланцевый щебень", new Color(0.275f, 0.345f, 0.345f), 2.1f, 0.45f, 1.5f, 7, 1);
+        Rock("Гранит", Mat.Granite, Mat.GraniteRubble, "Гранитный щебень", new Color(0.486f, 0.384f, 0.392f), 2.3f, 4f, 1.7f, 11, 2);
+        Rock("Кварцит", Mat.Quartzite, Mat.QuartziteRubble, "Кварцитовый щебень", new Color(0.655f, 0.627f, 0.580f), 2.4f, 12f, 1.7f, 15, 3);
+        Rock("Обсидиан", Mat.Obsidian, Mat.ObsidianRubble, "Обсидиановый щебень", new Color(0.129f, 0.102f, 0.169f), 1.9f, 0.1f, 1.5f, 20, 4);
+
+        m = t[Mat.Stone];
+        m.color = new Color(0.36f, 0.43f, 0.51f); m.yield = 1f; m.beltSpeed = 1f;
+        t[Mat.Spring] = m;
+        Names[Mat.Spring] = "Родник";
+        Grade[Mat.Spring] = NoDrill;
+
+        void Rock(string name, int id, int rubble, string loose, Color c, float heatCap, float conductivity, float bulk, int hits, int grade)
+        {
+            var s = Base(name, id, c, Solid, 20);
+            s.heatCap = heatCap; s.conductivity = conductivity; s.ambient = 0.0005f; s.emissive = 0.6f; s.yield = 2f;
+            t[id] = s;
+            var r = Base(loose, rubble, Color.Lerp(c, Color.white, 0.08f), Solid | Powder, 20);        // as gravel to stone: a third of the volume is air
+            r.mass = bulk; r.heatCap = heatCap * 0.75f; r.conductivity = conductivity * 0.35f; r.ambient = 0.0005f; r.emissive = 0.6f;
+            t[rubble] = r;
+            Mine(id, hits, rubble, HitSound.Stone, grade);
+            Sound[rubble] = HitSound.Dirt;
+        }
+
         // wood ash: light and a good heat insulator, does not melt or burn. Smothers a fire if it is not cleared away
         m = Base("Зола", Mat.Ash, new Color(0.565f, 0.557f, 0.573f), Solid | Powder, 20);
         m.mass = 0.8f; m.heatCap = 0.8f; m.conductivity = 0.15f; m.ambient = 0.001f; m.emissive = 0.5f;
@@ -334,7 +413,7 @@ public static class MaterialDB
         // young trees with a ball of soil at the root
         m = Base("Саженцы", Mat.Sapling, new Color(0.396f, 0.514f, 0.278f), Solid | Powder, 20);
         m.mass = 0.4f; m.heatCap = 0.6f; m.conductivity = 0.1f; m.ambient = 0.002f; m.emissive = 0.3f;
-        Burn(ref m, 250f, 700f, 6000f, 15f, 0.03f);
+        Burn(ref m, 250f, 700f, 6000f, 30f, 0.03f);
         t[Mat.Sapling] = m;
         Sound[Mat.Sapling] = HitSound.Wood;
 
@@ -343,7 +422,7 @@ public static class MaterialDB
         Mine(Mat.Leaves, 3, Mat.Litter, HitSound.Wood);
         Mine(Mat.Dirt, 3, Mat.LooseDirt, HitSound.Dirt);
         Mine(Mat.Stone, 6, Mat.Gravel, HitSound.Stone);
-        Mine(Mat.Basalt, 8, Mat.BasaltGravel, HitSound.Stone);
+        Mine(Mat.Basalt, 8, Mat.BasaltGravel, HitSound.Stone, 1);
         Mine(Mat.Copper, 10, Mat.CopperOre, HitSound.Stone);
         Mine(Mat.Tin, 10, Mat.TinOre, HitSound.Stone);
         Mine(Mat.IronVein, 12, Mat.IronOre, HitSound.Stone, 1);
@@ -356,9 +435,10 @@ public static class MaterialDB
         Mine(Mat.Bronze, 10, Mat.BronzeScrap, HitSound.Stone);
         Mine(Mat.Steel, 14, Mat.SteelScrap, HitSound.Stone, 1);
         Mine(Mat.Gold, 10, Mat.GoldOre, HitSound.Stone);
+        Mine(Mat.Glass, 6, Mat.Sand, HitSound.Stone);
         Sound[Mat.Sand] = HitSound.Dirt;
         for (int i = Mat.LooseDirt; i <= Mat.TinOre; i++) Sound[i] = HitSound.Dirt;
-        Sound[Mat.CoalLump] = Sound[Mat.IronOre] = Sound[Mat.GoldOre] = Sound[Mat.BronzeScrap] = Sound[Mat.SteelScrap] = HitSound.Dirt;
+        Sound[Mat.CoalLump] = Sound[Mat.Charcoal] = Sound[Mat.IronOre] = Sound[Mat.GoldOre] = Sound[Mat.BronzeScrap] = Sound[Mat.SteelScrap] = HitSound.Dirt;
         Sound[Mat.Planks] = HitSound.Wood;
 
         // ---- liquids & gases (particles)
@@ -451,6 +531,12 @@ public static class MaterialDB
         m.coldT = 1040; m.coldTo = Mat.Gold; m.coldLatent = 2500; m.airContact = 0.1f;
         t[Mat.MoltenGold] = m;
 
+        // thicker than metals and much lighter: it floats on them
+        m = Base("Стекло (расплав)", Mat.MoltenGlass, new Color(0.60f, 0.78f, 0.72f, 1f), Fluid, 1400);
+        m.mass = 2.4f; m.viscosity = 11f; m.gravity = MeltGravity; m.heatCap = 2.4f; m.conductivity = 10f; m.ambient = 0.004f; m.emissive = 1f;
+        m.coldT = GlassMelts - 50f; m.coldTo = Mat.Glass; m.coldLatent = 2500; m.airContact = 0.1f;
+        t[Mat.MoltenGlass] = m;
+
         for (int i = 0; i < Mat.Count; i++)
         {
             solid[i] = (t[i].flags & Solid) != 0;
@@ -459,6 +545,7 @@ public static class MaterialDB
             grain[i] = (t[i].flags & Granular) != 0;
             if (powder[i]) ItemOf[i] = i;
         }
+        for (int i = 0; i < Mat.Count; i++) t[i].wallShare = BuildCatalog.WallPaid(t, i, ItemOf[i]);
         return t;
     }
 
@@ -488,6 +575,7 @@ public static class MaterialDB
         Alloy(Mat.MoltenCopper, Mat.MoltenTin, Mat.MoltenBronze, 3f, 0.005f);
         // carburizing. Coal floats: from below the iron takes it, on top it meets the air and burns, so more than 1 : 4 is needed
         Dissolve(Mat.MoltenMetal, Mat.CoalLump, Mat.MoltenSteel, 4f, 0.5f);
+        Dissolve(Mat.MoltenMetal, Mat.Charcoal, Mat.MoltenSteel, 4f, 0.5f);
         return r;
     }
 

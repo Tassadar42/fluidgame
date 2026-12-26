@@ -98,10 +98,10 @@ public partial class SandboxApp
         ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, "storm_lake.png"));
         yield return Ticks(1f);
         stormLog += $" lake={weather.LastHit.y - y}h steam={sim.MatCount[Mat.Steam]}";
-        yield return Ticks(20f);
+        yield return Ticks(75f);        // wood burns for 104 s
         int trunk = -1;
         yield return Built(new RectInt(x - 110, y, 22, 24), Mat.Wood, n => trunk = n);
-        stormLog += $" tree={trunk} mill={(machines.List.Count == 0 ? "burnt" : "stands")}";
+        stormLog += $" tree={trunk} mill={(machines.List.Count == 0 ? "burnt" : machines.List[0].body.burning > 0 ? "burns" : "stands")}";
         Debug.Log("storm " + stormLog);
 
         // 3. ten trees in a row: one strike must not burn the forest down
@@ -115,7 +115,7 @@ public partial class SandboxApp
         weather.Hit(x - 90 + 20 * 5 + 1, y + 16);
         yield return Ticks(8f);
         ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, "storm_forest.png"));
-        yield return Ticks(50f);
+        yield return Ticks(110f);
         int left = 0;
         for (int i = 0; i < 10; i++) yield return Built(new RectInt(x - 100 + 20 * i, y, 20, 24), Mat.Wood, n => { if (n > 10) left++; });
         stormLog += $" forest={left}/10";

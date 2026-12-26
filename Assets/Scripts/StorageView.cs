@@ -52,7 +52,7 @@ public partial class MachineSystem
     /// The hook takes up to n pieces out of one storage.
     public int TakeOut(Machine m, int mat, int n)
     {
-        int take = Mathf.Min(n, m.stock[mat]);
+        int take = Mathf.Min(n, m.Ready(mat));
         m.stock[mat] -= take;
         return take;
     }

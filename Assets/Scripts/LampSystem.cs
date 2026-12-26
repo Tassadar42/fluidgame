@@ -22,7 +22,8 @@ public partial class LampSystem
         public int mat;
         public float left;              // seconds of the piece that burns
         public Site site;               // out: waits for fuel
-        public bool Lit => site == null;
+        public bool off;                // switched off by a signal: keeps its fuel
+        public bool Lit => site == null && !off;
         public Fuel Fuel => FuelOf(mat);
         public RectInt Rect => new RectInt(pos, new Vector2Int(Side, Side));
         public Vector2 Center => ((Vector2)pos + Vector2.one * (Side * 0.5f)) * FluidSim.Cube;
@@ -86,7 +87,7 @@ public partial class LampSystem
         for (int i = List.Count - 1; i >= 0; i--)
         {
             var l = List[i];
-            if (!l.Lit && report) Alerts.Trouble(Alerts.Kind.Lamp, Alerts.Level.Yellow, $"Лампа погасла: на складах нет {l.Fuel.none}", Alerts.Spot(l.Center, 6f));
+            if (l.site != null && report) Alerts.Trouble(Alerts.Kind.Lamp, Alerts.Level.Yellow, $"Лампа погасла: на складах нет {l.Fuel.none}", Alerts.Spot(l.Center, 6f));
             if (!l.Lit || (l.left -= dt * Rate) > 0f || asks >= AsksPerTick) continue;
             asks++;
             if (Free() || machines.TakeFromStorages(MaterialDB.ItemOf[l.mat], 1) > 0) l.left += l.Fuel.seconds;
@@ -105,6 +106,9 @@ public partial class LampSystem
         sites.List.Add(s);
         Changed();
     }
+
+    /// By a signal.
+    public void Switch(Lamp l, bool on) { if (l.off == !on) return; l.off = !on; Changed(); }
 
     void Changed(bool now = true)
     {
@@ -133,7 +137,7 @@ public partial class LampSystem
         if (lit)
         {
             // the flame: two noises, so no two lamps flicker together
-            float seed = pos.x * 0.37f + pos.y * 0.71f, a = Mathf.PerlinNoise(Time.time * 5f, seed), b = Mathf.PerlinNoise(seed, Time.time * 9f);
+            float seed = pos.x * 0.37f + pos.y * 0.71f, a = Mathf.PerlinNoise(GameClock.Look * 5f, seed), b = Mathf.PerlinNoise(seed, GameClock.Look * 9f);
             var glow = FuelOf(mat).reach > 18f ? new Color(1f, 0.86f, 0.45f) : new Color(1f, 0.66f, 0.26f);
             float w = r.width * (0.30f + 0.08f * a), h = r.height * (0.40f + 0.16f * b);
             GUI.color = new Color(1f, 1f, 1f, alpha);

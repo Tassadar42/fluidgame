@@ -59,7 +59,7 @@ public class SaveReader : BinaryReader
     {
         bool whole = ReadBoolean();
         ulong was = ReadUInt64(), now = 0;
-        for (int m = 1; m < mats.Length; m++) if (((was >> m) & 1ul) != 0 && mats[m] != 0) now |= 1ul << mats[m];
+        for (int m = 1; m < mats.Length && m < 64; m++) if (((was >> m) & 1ul) != 0 && mats[m] > 0 && mats[m] < 64) now |= 1ul << mats[m];
         return whole ? all : now;
     }
 }

@@ -82,12 +82,13 @@ public partial class SandboxApp
             half++;
             if (lightFirst != null && lightFirst.Length == settled.Length && Mathf.Abs(lightFirst[i] - settled[i]) > 0.05f)
             {
-                wrong++;
+                // the margin around the picture is not seen: light from beyond it arrives there last
                 int x = i % size.x, y = i / size.x;
                 if (Mathf.Min(Mathf.Min(x, y), Mathf.Min(size.x - x, size.y - y)) < 60) edge++;
+                else wrong++;
             }
         }
-        lightLog += $" {name}={100f * wrong / Mathf.Max(1, half):0.0}%/{half} edge={edge}/{wrong}";
+        lightLog += $" {name}={100f * wrong / Mathf.Max(1, half):0.0}%/{half} edge={edge}";
     }
 
     void RoofLight()

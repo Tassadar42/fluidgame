@@ -6,9 +6,9 @@ using UnityEngine;
 /// same, a queue for each of its two streams.
 public class Splitter
 {
-    public class Piece { public int mat; public float t; }       // t: 0 just in .. 1 at the outlet
+    public class Piece { public int mat; public float t; public bool away; }       // t: 0 just in .. 1 at the outlet; away: handed to the port
 
-    public int room = 3;                                         // pieces on the way to one outlet
+    public int room = 4;                                         // pieces on the way to one outlet
     public readonly List<Piece>[] lanes = { new List<Piece>(), new List<Piece>() };
     public readonly bool[] open = new bool[2];                   // something can leave there: no wall in front of it (told by PortK)
     public readonly int[] turn = new int[Mat.Count];             // the outlet the next piece of a material goes to
@@ -27,50 +27,35 @@ public partial class MachineSystem
 
     static ulong LaneMask(Machine m, int lane) => m.ports[1 + lane].mask;
 
-    /// Whether an outlet takes one more piece of any kind.
-    static bool LaneFree(Splitter s, int lane) => s.open[lane] && s.lanes[lane].Count < s.room;
+    /// Whether an outlet takes one more piece of any kind; `coming`: pieces that may be on their way in already.
+    static bool LaneFree(Machine m, int lane, int coming = 0) => m.splitter.open[lane] && m.splitter.lanes[lane].Count + coming < m.splitter.room;
 
-    static ulong SplitterIntake(Machine m)
+    ulong SplitterIntake(Machine m)
     {
         ulong mask = 0;
-        for (int l = 0; l < 2; l++) if (LaneFree(m.splitter, l)) mask |= LaneMask(m, l) & ItemsMask;
+        for (int l = 0; l < 2; l++) if (LaneFree(m, l, m.asking)) mask |= LaneTakes(m, l) & ItemsMask;
         return mask;
     }
 
-    static void SplitterTake(Machine m, int mat)
+    void SplitterTake(Machine m, int mat)
     {
         var s = m.splitter;
         int l = s.turn[mat];
-        if (!LaneFree(s, l) || !Has(LaneMask(m, l), mat)) l = 1 - l;
+        if (!LaneFree(m, l) || !Has(LaneTakes(m, l), mat)) l = 1 - l;
         // both may have closed since the port was asked: the piece waits inside then
-        if (!Has(LaneMask(m, l), mat) && Has(LaneMask(m, 1 - l), mat)) l = 1 - l;
+        if (!Has(LaneTakes(m, l), mat) && Has(LaneTakes(m, 1 - l), mat)) l = 1 - l;
         s.turn[mat] = 1 - l;
         s.lanes[l].Add(new Splitter.Piece { mat = mat });
     }
 
-    /// The piece waiting at an outlet, 0 if there is none (the port then only asks for room).
-    static int SplitterGive(Machine m, int lane)
-    {
-        var q = m.splitter.lanes[lane];
-        if (q.Count == 0 || q[0].t < 1f) return 0;
-        int mat = q[0].mat;
-        q.RemoveAt(0);
-        return mat;
-    }
-
-    /// Result of an outlet's port: 1 put out, 0 no room, 2 shut by a wall.
-    static void SplitterResult(Machine m, int lane, int mat, uint res)
+    /// What cannot leave by its outlet (walled up, or the neighbour there does not take it) turns to the other one.
+    void Reroute(Machine m, int lane)
     {
         var s = m.splitter;
-        s.open[lane] = res != 2;
-        if (mat != 0 && res == 1) s.sent[lane]++;
-        else if (mat != 0) s.lanes[lane].Insert(0, new Splitter.Piece { mat = mat, t = 1f });
-        if (res != 2 || m.kind == MachineKind.Crossing) return;       // the streams of a crossing never mix
-        // walled up: what waited there turns to the other outlet
         for (int k = s.lanes[lane].Count - 1; k >= 0; k--)
         {
             var p = s.lanes[lane][k];
-            if (!LaneFree(s, 1 - lane) || !Has(LaneMask(m, 1 - lane), p.mat)) continue;
+            if (p.away || (s.open[lane] && Has(LaneTakes(m, lane), p.mat)) || !LaneFree(m, 1 - lane) || !Has(LaneTakes(m, 1 - lane), p.mat)) continue;
             s.lanes[lane].RemoveAt(k);
             s.lanes[1 - lane].Add(p);
         }
@@ -86,7 +71,7 @@ public partial class MachineSystem
     static void EmptySplitter(Machine m)
     {
         if (m.splitter == null) return;
-        foreach (var q in m.splitter.lanes) { foreach (var p in q) m.stock[p.mat]++; q.Clear(); }
+        foreach (var q in m.splitter.lanes) { foreach (var p in q) if (!p.away) m.stock[p.mat]++; q.Clear(); }
     }
 
     // ------------------------------------------------------------ drawing
@@ -151,7 +136,7 @@ public partial class MachineSystem
 
     /// For the panels: what becomes of the things that leave an outlet.
     static string OutletText(Splitter s, int lane, Port p) =>
-        !s.open[lane] ? "<color=#ffb060>закрыт стеной</color>" : p.belt ? "<color=#8fe08f>на ленту</color>" : "<color=#8fe08f>сыплет вниз</color>";
+        !s.open[lane] ? "<color=#ffb060>закрыт стеной</color>" : DockText(p) ?? (p.belt ? "<color=#8fe08f>на ленту</color>" : "<color=#8fe08f>сыплет вниз</color>");
 
     void SplitterPanel(Machine m, GUIStyle title, GUIStyle small, Color[] matColors)
     {

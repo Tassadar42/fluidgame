@@ -47,11 +47,12 @@ public class InfoOverlay
     readonly ValveSystem valves;
     readonly DrillSystem drills;
     readonly LampSystem lamps;
+    readonly SignalSystem signals;
     GUIStyle style;
 
-    public InfoOverlay(FluidSim sim, MachineSystem machines, ValveSystem valves, DrillSystem drills, LampSystem lamps)
+    public InfoOverlay(FluidSim sim, MachineSystem machines, ValveSystem valves, DrillSystem drills, LampSystem lamps, SignalSystem signals)
     {
-        this.sim = sim; this.machines = machines; this.valves = valves; this.drills = drills; this.lamps = lamps;
+        this.sim = sim; this.machines = machines; this.valves = valves; this.drills = drills; this.lamps = lamps; this.signals = signals;
     }
 
     // ------------------------------------------------------------ what there is to tell
@@ -68,9 +69,10 @@ public class InfoOverlay
             if (d.LoadTotal == 0) continue;
             var c = new Card();
             for (int i = 1; i < Mat.Count; i++) if (d.load[i] > 0) c.Icon(i, Short(d.load[i]));
-            Put(c, MachineSystem.GuiRect(DrillSystem.Footprint(d.pos)), 0, 0);
+            Put(c, MachineSystem.GuiRect(d.Foot), 0, 0);
         }
         if (Gfx.Ppc >= 2f) foreach (var l in lamps.List) if (l.Lit) Put(new Card().Text(LampSystem.Span(l.left)), Gfx.CubeRect(l.pos.x, l.pos.y, LampSystem.Side), 0, 1);
+        if (Gfx.Ppc >= 2f) foreach (var d in signals.List) if (d.Gives && d.kind != DeviceKind.Lever) Put(new Card().Text(SignalSystem.Shows(d)), Gfx.CubeRect(d.pos.x, d.pos.y, SignalSystem.Side), 0, 1);
         foreach (var w in sim.Wheels.List)
             Put(w.dynamo != 0 ? new Card().Text($"{w.Rpm:0.0} об/мин").Row().Text($"<color=#ffd070>{PowerSystem.Watts(w.watts)}</color>") : new Card().Text($"{w.Rpm:0.0} об/мин"), Gfx.WorldRect(w.center.x, w.center.y, w.center.x, w.center.y), 0, 0);
     }
@@ -107,7 +109,16 @@ public class InfoOverlay
             foreach (int want in m.doser.want) if (want != 0) c.Icon(want, ""); else c.Text("?");
             Put(c, whole, 0, 1);
         }
+        else if (m.crusher != null)
+        {
+            // what it is at now, or what lies ready
+            int now = m.crusher.now;
+            var r = System.Array.Find(Recipes.Crusher, x => x.inMat[0] == now);
+            if (now != 0) Put(r != null ? new Card().Icon(now, "").Text("→").Icon(r.outMat[0], "", 1.6f) : new Card().Icon(now, ""), whole, 0, 1);
+        }
         else if (m.kind == MachineKind.Accumulator) Put(new Card().Text($"<color=#ffd070>{PowerSystem.Joules(m.charge)}</color>"), whole, 0, 0);
+        else if (m.mirrors != null) { if (m.mirrors.mat != 0 && m.mirrors.Lit > 0) Put(new Card().Icon(m.mirrors.mat, $"{m.mirrors.temp:0} °C"), whole, 0, 1); }
+        else if (m.cooler != null) Put(new Card().Text($"<color=#8cc8ff>{m.cooler.cold:0}</color> → <color=#ff9a70>{m.cooler.hot:0} °C</color>"), whole, 0, 0);
         else if (m.well != null) Put(m.fluids[0].tank.First != 0 ? new Card().Icon(m.fluids[0].tank.First, $"{Fluid.Cubes(m.well.flow)}/с") : new Card().Text($"{m.well.depth:0} куб."), whole, 0, 0);
         else if (m.column != null) Put(new Card().Text($"{(m.column.over ? "<color=#ff8060>" : m.column.temp >= MachineSystem.ColumnWarm ? "<color=#8f8>" : "<color=#aaa>")}{m.column.temp:0} °C</color>").Icon(Mat.Oil, $"{m.column.rate:0.0}/с"), whole, 0, 0);
         else if (m.burner != null) Put(m.burner.heat > 0f || m.fluids[0].tank.First != 0 ? new Card().Icon(m.fluids[0].tank.First != 0 ? m.fluids[0].tank.First : m.burner.fuel, $"{m.burner.level * 100f:0}%") : new Card().Text("<color=#ffc060>нет топлива</color>"), whole, 0, 1);
@@ -118,7 +129,7 @@ public class InfoOverlay
             c.Row().Text($"выстрел: {machines.Market.Timer}");
             Put(c, whole, 0, 0);
         }
-        else if (m.kind == MachineKind.Planter) Put(new Card().Icon(Mat.Sapling, $"{m.stock[Mat.Sapling]}/{MachineSystem.SaplingRoom}"), whole, 0, 1);
+        else if (m.kind == MachineKind.Planter) { var c = new Card().Icon(Mat.Sapling, $"{m.stock[Mat.Sapling]}/{MachineSystem.SaplingRoom}"); if (m.Price.feed > 1f) c.Icon(Mat.Ash, $"{m.stock[Mat.Ash]}/{MachineSystem.SaplingRoom}"); Put(c, whole, 0, 1); }
     }
 
     /// Everything a storage holds, the most first, in a grid about as wide as the storage.

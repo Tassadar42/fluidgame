@@ -1,9 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
 
-/// The generated world, one entry per cube: hills with lakes in their lowest places, dirt over stone over basalt, caves,
+/// The generated world, one entry per cube: hills with lakes in their lowest places, dirt over stone over the strata, caves,
 /// and ore veins by depth (WorldConfig). The same seed and settings give the same world.
 public class WorldGen
 {
@@ -17,6 +18,8 @@ public class WorldGen
     public readonly int[] top = new int[W];                      // cubes: the lowest open cube of a column
     public readonly List<Vein> Veins = new List<Vein>();
     public readonly List<Lake> LakeList = new List<Lake>();
+    /// Springs, the bottom left cube of each (Springs.cs).
+    public readonly List<Vector2Int> SpringList = new List<Vector2Int>();
     /// Rock with a liquid in it: the list of its cubes never changes, what is left of the liquid the Deposits know.
     public class Deposit { public int mat, liquid, depth; public int[] cubes; public float perCube, refill; public Vector2Int at; }    // cubes: sorted indices in the world
     public readonly List<Deposit> DepositList = new List<Deposit>();
@@ -34,6 +37,8 @@ public class WorldGen
     {
         this.mats = mats; this.flags = flags; this.surface = surface;
         Tops();
+        for (int i = 0; i < mats.Length; i++)
+            if (mats[i] == Mat.Spring && (i % W == 0 || mats[i - 1] != Mat.Spring) && mats[i - W] != Mat.Spring) SpringList.Add(new Vector2Int(i % W, i / W));
     }
 
     void Tops() { for (int x = 0; x < W; x++) top[x] = Mathf.Clamp((surface[x * 2] + surface[x * 2 + 1] + 2) / 4, 1, H - 1); }
@@ -46,9 +51,12 @@ public class WorldGen
         rng = new System.Random(cfg.seed);
         Hills();
         for (int k = 0; k < cfg.lakes.count; k++) Dig(k);
+        foreach (var b in bowls) Level(b);
         Tops();
+        rock[Mat.Stone] = rock[Mat.Dirt] = rock[Mat.Basalt] = true;
+        foreach (var s in cfg.strata) rock[s.mat] = true;
         Parallel.For(0, W, Column);
-        foreach (var l in LakeList) Bed(l);
+        foreach (var l in LakeList) { Bed(l); Spout(l); }
         foreach (var o in cfg.ores) Place(o);
         for (int x = 15; x < W - 15; x += rng.Next(13, 36))      // trees on the hills, not in the engine area nor in water
         {
@@ -63,6 +71,7 @@ public class WorldGen
             foreach (int x in new[] { mid - 122, mid - 101, mid - 84, mid - 66, mid + 68, mid + 89, mid + 104, mid + 125 }) Tree(x);
         }
         foreach (var d in cfg.deposits) Fill(d);
+        foreach (var p in cfg.pockets) Fill(p);
     }
 
     // ------------------------------------------------------------ surface
@@ -79,14 +88,20 @@ public class WorldGen
         }
     }
 
-    /// Lake k of its count-th part of the world: a bowl in the lowest place, with the ground around sloping towards it, so
-    /// what rain falls there runs into it.
+    const int Funnel = 300;                              // units on each side that are made to slope to a lake
+    const int Apart = 120;                               // units between two lakes, at least
+    class Bowl { public int x, half, deep, rim; }        // units
+    readonly List<Bowl> bowls = new List<Bowl>();
+
+    /// Lake k of its count-th part of the world without the flat ground of the start: a bowl in the lowest place, with the
+    /// ground around sloping towards it, so what rain falls there runs into it.
     void Dig(int k)
     {
-        const int Funnel = 300;                          // units on each side that are made to slope to the lake
         int count = cfg.lakes.count, W1 = FluidSim.GridW;
         int half = rng.Next(cfg.lakes.minWidth, cfg.lakes.maxWidth + 1) * Cube / 2, deep = rng.Next(cfg.lakes.minDepth, cfg.lakes.maxDepth + 1) * Cube;
-        int from = Mathf.Max(half + 40, W1 / count * k + half), to = Mathf.Min(W1 - half - 40, W1 / count * (k + 1) - half);
+        int most = Funnel + cfg.lakes.maxWidth * Cube / 2, gapFrom = ScenePresets.Origin.x - most, gap = ScenePresets.SceneW + 2 * most, room = (W1 - gap) / count;
+        int Real(int x) => x <= gapFrom ? x : x + gap;
+        int from = Mathf.Max(half + 40, Real(room * k) + half + Apart / 2), to = Mathf.Min(W1 - half - 40, Real(room * (k + 1)) - half - Apart / 2);
         int keep = Funnel + half;                        // the flat ground of the engine stays as it is
         int best = -1;
         float low = float.MaxValue;
@@ -106,32 +121,80 @@ public class WorldGen
             float y = o <= 0 ? rim - deep * (1f - d * d / ((float)half * half)) : rim + o * 0.1f + o * o / 900f;
             surface[x] = o <= 0 ? Mathf.RoundToInt(y) : Mathf.Min(surface[x], Mathf.RoundToInt(y));
         }
-        // it holds water up to the lower of the two banks
+        bowls.Add(new Bowl { x = best, half = half, deep = deep, rim = rim });
+    }
+
+    /// Fills a bowl up to the lower of its two banks, once all of them are dug: a neighbour may have cut into one.
+    void Level(Bowl b)
+    {
         int Bank(int dir)
         {
             int m = 0;
-            for (int x = best; x >= 0 && x < W1 && Mathf.Abs(x - best) < half + 2 * Funnel; x += dir) m = Mathf.Max(m, surface[x]);
+            for (int x = b.x; x >= 0 && x < surface.Length && Mathf.Abs(x - b.x) < b.half + 2 * Funnel; x += dir)
+            {
+                if (bowls.Exists(o => o != b && Mathf.Abs(o.x - x) < o.half)) break;
+                m = Mathf.Max(m, surface[x]);
+            }
             return m;
         }
-        int level = (Mathf.Min(rim, Mathf.Min(Bank(-1), Bank(1))) - 2) / Cube;
-        int x0 = best / Cube, x1 = x0;
+        int level = (Mathf.Min(b.rim, Mathf.Min(Bank(-1), Bank(1))) - 2) / Cube;
+        int x0 = b.x / Cube, x1 = x0;
         while (x0 > 0 && surface[(x0 - 1) * Cube] < level * Cube) x0--;
         while (x1 < W - 1 && surface[(x1 + 1) * Cube] < level * Cube) x1++;
-        LakeList.Add(new Lake { x0 = x0, x1 = x1, bed = (rim - deep) / Cube, level = level });
+        LakeList.Add(new Lake { x0 = x0, x1 = x1, bed = (b.rim - b.deep) / Cube, level = level });
     }
 
-    /// Sand on the bottom.
+    /// The spring: a boulder in the middle of the bed with the mouth on top of it. It stands on the ground under the sand:
+    /// it has to hang on to that when the sand is dug away.
+    void Spout(Lake l)
+    {
+        int x = (l.x0 + l.x1) / 4 * 2, y = 0;
+        for (int dx = -3; dx <= 4; dx++) y = Mathf.Max(y, top[x + dx]);
+        y = (y + 2) / 2 * 2;                             // even: the renderer draws it over 2 x 2 cubes
+        if (y + 4 > l.level) return;
+        for (int dx = -4; dx <= 5; dx++)
+            for (int cy = top[x + dx] - SandAt(l, x + dx) - 1; cy < y + (dx < -2 || dx > 3 ? -1 : dx < 0 || dx > 1 ? 1 : 0); cy++) mats[cy * W + x + dx] = Mat.Stone;
+        for (int k = 0; k < 4; k++) mats[(y + k / 2) * W + x + k % 2] = Mat.Spring;
+        SpringList.Add(new Vector2Int(x, y));
+    }
+
+    const int Beach = 4;                                 // cubes of sand on each bank
+    /// How thick the sand lies in a column of a lake: a lens, thin at the banks, with a wavy lower side.
+    int SandAt(Lake l, int x)
+    {
+        float u = (x - (l.x0 + l.x1) * 0.5f) / ((l.x1 - l.x0) * 0.5f + 1f);
+        return x < l.x0 || x > l.x1 ? 1 : 2 + Mathf.RoundToInt((cfg.lakes.sand - 2) * (1f - u * u) * (0.65f + 0.7f * N(x * 0.06f, 210f)));
+    }
+
+    /// Sand on the bottom and a little of it on the banks.
     void Bed(Lake l)
     {
-        for (int x = l.x0; x <= l.x1; x++)
-            for (int y = top[x] - 2; y < top[x]; y++) if (y >= 0) mats[y * W + x] = Mat.Sand;
+        for (int x = Mathf.Max(0, l.x0 - Beach); x <= Mathf.Min(W - 1, l.x1 + Beach); x++)
+            for (int y = Mathf.Max(0, top[x] - SandAt(l, x)); y < top[x]; y++) mats[y * W + x] = Mat.Sand;
     }
 
     // ------------------------------------------------------------ rock and caves
+    /// How deep the top of stratum k lies in a column, units: long waves with a ragged edge.
+    float StratumTop(int k, float x)
+    {
+        var s = cfg.strata[k];
+        return (s.depth + s.wave * 2f * (N(x * 0.0045f + 30f, k * 17.3f + 60f) - 0.5f) + 5f * (N(x * 0.05f + 30f, k * 17.3f + 90f) - 0.5f)) * Cube;
+    }
+
+    /// The crust of a stratum: a cave goes through it only in the few places left open.
+    bool Sealed(int k, float x)
+    {
+        // Mathf.PerlinNoise is above 0.65 on a tenth of a line, above 0.75 on a thirtieth
+        float open = cfg.caves.gaps <= 0f ? 2f : 0.65f - Mathf.Log(cfg.caves.gaps / 0.1f) * 0.09f;
+        return N(x * 0.011f + 40f, k * 23.7f + 120f) < open;
+    }
+
     void Column(int cx)
     {
         float x = cx * 2 + 0.5f - NoiseShift;
         float dirtDepth = 14f + N(x * 0.02f, 5.5f) * 16f;
+        var tops = new float[cfg.strata.Length];
+        for (int k = 0; k < tops.Length; k++) tops[k] = Mathf.Max(StratumTop(k, x), k > 0 ? tops[k - 1] + 20f : dirtDepth);
         for (int cy = 0; cy < top[cx]; cy++)
         {
             float y = cy * 2 + 0.5f, d = top[cx] * 2 - y;         // units
@@ -146,11 +209,11 @@ public class WorldGen
                 // dirt thins out with depth: stone and dirt interleave, then stone with dirt pockets
                 float dirtT = Mathf.Lerp(0.42f, 0.74f, Mathf.Clamp01((d - dirtDepth) / 60f));
                 m = N(x * 0.035f + 200f, y * 0.035f + 200f) > dirtT ? (uint)Mat.Dirt : (uint)Mat.Stone;
-                // basalt grows common with depth
-                float basaltT = Mathf.Lerp(0.72f, 0.42f, Mathf.Clamp01((d - 150f) / 700f));
-                if (d > 80 && N(x * 0.008f + 100f, y * 0.011f + 100f) > basaltT) m = Mat.Basalt;
+                int k = tops.Length - 1;
+                while (k >= 0 && d < tops[k]) k--;
+                if (k >= 0) m = (uint)cfg.strata[k].mat;
                 // caves: winding tunnels and a few caverns, never right under the surface
-                if (d > 90)
+                if (d > 90 && !(k >= 0 && d < tops[k] + cfg.caves.crust * Cube && Sealed(k, x)))
                 {
                     float tunnel = Mathf.Abs(N(x * 0.006f + 600f, y * 0.012f + 600f) - 0.5f);
                     float cavern = N(x * 0.012f + 700f, y * 0.016f + 700f);
@@ -184,7 +247,7 @@ public class WorldGen
     }
 
     /// Evenly over the width of the world, one somewhere in each of `count` equal parts.
-    void Fill(WorldConfig.DepositKind o)
+    void Fill(WorldConfig.Pocket o)
     {
         for (int i = 0; i < o.count; i++)
         {
@@ -195,7 +258,7 @@ public class WorldGen
                 int lowest = Mathf.Min(o.maxDepth > 0 ? o.maxDepth : int.MaxValue, top[x]);
                 int depth = o.minDepth + 4 + (int)((lowest - o.minDepth - 8) * Math.Pow(rng.NextDouble(), o.topBias));
                 if (!Grow(o, x, top[x] - depth, size, false)) continue;
-                DepositList.Add(new Deposit { mat = o.mat, liquid = o.fluid, depth = grownDepth, cubes = grown, perCube = o.perCube, refill = o.refill, at = new Vector2Int(x, top[x] - depth) });
+                if (o is WorldConfig.DepositKind d) DepositList.Add(new Deposit { mat = d.mat, liquid = d.fluid, depth = grownDepth, cubes = grown, perCube = d.perCube, refill = d.refill, at = new Vector2Int(x, top[x] - depth) });
                 break;
             }
         }
@@ -203,7 +266,9 @@ public class WorldGen
     int[] grown;            // cubes of the last vein, sorted
     int grownDepth;
 
-    static bool Rock(uint m) => m == Mat.Stone || m == Mat.Dirt || m == Mat.Basalt;
+    /// What veins grow in.
+    readonly bool[] rock = new bool[Mat.Count];
+    bool Rock(uint m) => rock[m];
 
     /// Grows one vein cube by cube from its middle, always the cheapest cube next to it (nearest to the middle, with noise
     /// for a ragged edge), so it is one piece of exactly `size` cubes. False if there is no room for all of it.
@@ -211,7 +276,9 @@ public class WorldGen
     {
         float stretch = Mathf.Sqrt(Mathf.Max(0.1f, o.flatness)), tilt = ((float)rng.NextDouble() - 0.5f) * 0.7f, salt = rng.Next(200);
         float cos = Mathf.Cos(tilt), sin = Mathf.Sin(tilt);
-        bool OreAt(uint m) => Array.Exists(cfg.ores, r => r.mat == m) || Array.Exists(cfg.deposits, r => r.mat == m);
+        bool loose = MaterialDB.IsPowder(o.mat);         // it would run out into a cave next to it
+        bool OreAt(uint m) => Array.Exists(cfg.ores, r => r.mat == m) || Array.Exists(cfg.deposits, r => r.mat == m) || (loose && m == o.mat);
+        bool Open(int x, int y) => x >= 0 && y >= 0 && x < W && mats[y * W + x] == 0;
         var body = new List<Vector2Int>();
         var edge = new List<(float cost, Vector2Int q)>();
         var met = new HashSet<Vector2Int>();
@@ -221,6 +288,7 @@ public class WorldGen
             if (q.x < 0 || q.y < 1 || q.x >= W || q.y >= H || !met.Add(q)) return;
             int d = top[q.x] - q.y;
             if (d < o.minDepth || (o.maxDepth > 0 && d > o.maxDepth) || !Rock(mats[q.y * W + q.x])) return;
+            if (loose && (Open(q.x - 1, q.y) || Open(q.x + 1, q.y) || Open(q.x, q.y - 1))) return;
             if (Ore(q.x - 2, q.y) || Ore(q.x + 2, q.y) || Ore(q.x, q.y - 2) || Ore(q.x, q.y + 2)) return;    // veins do not merge
             float dx = q.x - cx, dy = q.y - cy, a = (dx * cos + dy * sin) / stretch, b = (dy * cos - dx * sin) * stretch;
             edge.Add(((a * a + b * b) * (0.5f + N(q.x * 0.23f + salt, q.y * 0.23f)), q));
@@ -259,7 +327,7 @@ public class WorldGen
     public string Summary()
     {
         var s = new System.Text.StringBuilder();
-        foreach (var o in cfg.ores)
+        foreach (var o in cfg.ores.Concat(cfg.pockets))
         {
             var v = Veins.FindAll(x => x.mat == o.mat);
             if (v.Count == 0) { s.Append($"{o.material}: none\n"); continue; }
@@ -274,7 +342,28 @@ public class WorldGen
             foreach (var x in v) s.Append($" {x.at.x}:{x.depth}m{x.cubes.Length}");
             s.Append("\n");
         }
-        foreach (var l in LakeList) s.Append($"lake: x={l.x0}..{l.x1} depth={l.level - l.bed}\n");
+        for (int k = 0; k < cfg.strata.Length; k++)
+        {
+            int m = cfg.strata[k].mat, cubes = 0, lo = int.MaxValue, hi = 0, open = 0;
+            foreach (uint c in mats) if (c == m) cubes++;
+            for (int x = 0; x < W; x++)
+            {
+                int d = Mathf.RoundToInt(StratumTop(k, x * 2 + 0.5f - NoiseShift) / Cube), y = top[x] - d, hole = 0;
+                lo = Mathf.Min(lo, d); hi = Mathf.Max(hi, d);
+                for (int i = 2; i < cfg.caves.crust && y - i >= 0; i++) if (mats[(y - i) * W + x] == 0) hole++;
+                if (hole > cfg.caves.crust / 2) open++;
+            }
+            s.Append($"{cfg.strata[k].material}: top={lo}..{hi} share={100f * cubes / mats.Length:0}% open={100f * open / W:0.0}%\n");
+        }
+        int water = 0;
+        foreach (var l in LakeList)
+        {
+            int n = 0;
+            for (int x = l.x0; x <= l.x1; x++) for (int y = Mathf.Max(l.bed, top[x]); y < l.level; y++) if (mats[y * W + x] == 0) n++;
+            water += n;
+            s.Append($"lake: x={l.x0}..{l.x1} depth={l.level - l.bed} cubes={n}\n");
+        }
+        s.Append($"water: cubes={water} springs={SpringList.Count}\n");
         return s.ToString();
     }
 

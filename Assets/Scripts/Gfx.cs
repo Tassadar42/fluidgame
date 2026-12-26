@@ -69,6 +69,13 @@ public static class Gfx
     public static void WorldLine(Vector2 a, Vector2 b, float widthUnits, Color c) =>
         Line(ToGui(a), ToGui(b), Mathf.Max(1f, widthUnits * Ppc), c);
 
+    public static void Ring(Vector2 center, float radius, float widthUnits, Color c)
+    {
+        const int Sides = 40;
+        for (int k = 0; k < Sides; k++) WorldLine(center + Turn(k) * radius, center + Turn(k + 1) * radius, widthUnits, c);
+        static Vector2 Turn(int k) => new Vector2(Mathf.Cos(k * Mathf.PI * 2f / Sides), Mathf.Sin(k * Mathf.PI * 2f / Sides));
+    }
+
     public static void Rotor(Vector2 world, float diameter, float degrees, Texture2D sprite)
     {
         var pivot = ToGui(world);
@@ -82,7 +89,7 @@ public static class Gfx
     public static Color Shade(Color c, float k) => new Color(c.r * k, c.g * k, c.b * k, c.a);
 
     // ------------------------------------------------------------ debris
-    struct Bit { public Vector2 p, v; public Color c; public float life, size; }
+    struct Bit { public Vector2 p, v; public Color c; public float life, size; public bool free; }
     static readonly List<Bit> bits = new List<Bit>();
 
     /// Chips flying off a hit point (world units).
@@ -94,15 +101,17 @@ public static class Gfx
             float s = speed * Random.Range(0.4f, 1.1f);
             var col = Color.Lerp(c, Color.black, Random.Range(0f, 0.35f));
             col.a = 1f;
-            bits.Add(new Bit { p = world, v = new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * s, c = col, life = Random.Range(0.35f, 0.7f), size = Random.Range(0.4f, 0.9f) });
+            bits.Add(new Bit { p = world, v = new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * s, c = col, life = Random.Range(0.35f, 0.7f), size = Random.Range(0.4f, 0.9f), free = GameClock.Paused });
         }
     }
 
+    /// In a pause chips hang in the air, except those the player knocks off meanwhile.
     public static void UpdateDebris(float dt)
     {
         for (int i = bits.Count - 1; i >= 0; i--)
         {
             var b = bits[i];
+            if (GameClock.Paused && !b.free) continue;
             b.life -= dt;
             if (b.life <= 0) { bits.RemoveAt(i); continue; }
             b.v.y -= 70f * dt;
@@ -193,17 +202,19 @@ public static class WorkshopArt
         }
     }
 
-    static readonly Dictionary<int,Texture2D> frames = new Dictionary<int,Texture2D>();
+    static readonly Dictionary<(int,int),Texture2D> frames = new Dictionary<(int,int),Texture2D>();
     static readonly Texture2D[] bits = new Texture2D[6];
 
-    public static Texture2D DrillFrame(int mat,Color material)
+    /// `shaft`: its width, cubes.
+    public static Texture2D DrillFrame(int mat,Color material,int shaft)
     {
-        if (frames.TryGetValue(mat,out var t)) return t;
-        var p = new Plate(12,20);
+        if (frames.TryGetValue((mat,shaft),out var t)) return t;
+        int w = 2*shaft+4; float c = w*.5f;
+        var p = new Plate(w,20);
         Color trim = mat==Mat.Wood ? new Color32(161,94,49,255) : Color.Lerp(material,Edge,.26f);
         for (int i=0;i<2;i++)
         {
-            float x = i*10, sign = 1-i*2;
+            float x = i*(w-2), sign = 1-i*2;
             p.Beam(x+1,4,x+1+sign*3,8,.57f,Ink);
             p.Beam(x+1,4,x+1+sign*3,8,.33f,Rust);
             p.Panel(x,0,x+2,20,trim);
@@ -214,14 +225,20 @@ public static class WorkshopArt
             p.Bolt(x+1,1);
             for(int k=0;k<3;k++) p.Rect(x+.2f,11+2*k,x+1.8f,11.55f+2*k,Iron);
         }
-        p.Panel(0,8,12,10,trim);
-        p.Panel(2,7,10,8.6f,Iron);
-        p.Panel(4,6.2f,8,9.6f,Ink);
-        for(int k=0;k<5;k++) p.Rect(4.6f+k*.6f,6.8f,5+k*.6f,9,Edge);
-        p.Panel(3.6f,6,4.6f,9.7f,Rust);
-        p.Panel(7.4f,6,8.4f,9.7f,Rust);
-        p.Bolt(1,9); p.Bolt(11,9);
-        return frames[mat]=p.Finish();
+        p.Panel(0,8,w,10,trim);
+        p.Panel(2,7,w-2,8.6f,Iron);
+        p.Panel(c-2,6.2f,c+2,9.6f,Ink);
+        for(int k=0;k<5;k++) p.Rect(c-1.4f+k*.6f,6.8f,c-1+k*.6f,9,Edge);
+        p.Panel(c-2.4f,6,c-1.4f,9.7f,Rust);
+        p.Panel(c+1.4f,6,c+2.4f,9.7f,Rust);
+        p.Bolt(1,9); p.Bolt(w-1,9);
+        for(int i=-1;i<=1 && shaft>4;i+=2)      // two motors help the winch of the big one
+        {
+            p.Panel(c+i*7-2.4f,6.4f,c+i*7+2.4f,9.4f,Rust);
+            p.Panel(c+i*7-1.7f,7,c+i*7+1.7f,8.8f,Ink);
+            for(int k=0;k<4;k++) p.Rect(c+i*7-1.35f+k*.75f,7.2f,c+i*7-1f+k*.75f,8.6f,Edge);
+        }
+        return frames[(mat,shaft)]=p.Finish();
     }
 
     public static Texture2D DrillBit(int phase)
@@ -408,6 +425,24 @@ public static class WorkshopArt
             for (int k=0;k<3;k++) p.Panel(0.7f+k*2.2f,2.7f,2.9f+k*2.2f,h,Iron);
             p.Panel(0,1f,1.6f,2.9f,Rust);
             p.Bolt(w-1f,1.2f);
+        }
+        else if (kind == MachineKind.Crusher)
+        {
+            // a heavy case with a window onto the rotors, over it the plates of the hopper; the hopper itself stays open
+            p.Panel(0,0,w,8,trim);
+            p.Rect(2,2,w-2,8,Ink);
+            p.Rect(2.4f,2.4f,w-2.4f,7.8f,Color.Lerp(Ink,Iron,0.22f));
+            p.Panel(0,0,w,2,Iron);
+            for (int k=0;k<5;k++) p.Beam(2.2f+k*2.6f,0.45f,3.4f+k*2.6f,1.55f,0.32f,Rust);
+            for (int side=0;side<2;side++)
+            {
+                float x=side*(w-2);
+                p.Panel(x,8,x+2,h,trim);
+                p.Panel(x,h-1.6f,x+2,h,Rust);
+                p.Rect(x+0.7f,9.4f,x+1.3f,h-2.4f,low);
+                p.Rect(side==0 ? 0 : w-1.8f,2,side==0 ? 1.8f : w,4,Ink);        // the outlet
+                p.Bolt(x+1,8.7f);
+            }
         }
         else if (kind == MachineKind.Well)
         {

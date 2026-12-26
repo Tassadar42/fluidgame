@@ -54,7 +54,7 @@ public partial class SandboxApp
         bool below = false;
         int inside = 0, faces = 0;
         bool shot = false;
-        while (GameClock.Now - t0 < 500f && (gone[0] < 0f || gone[1] < 0f || gone[2] < 0f))
+        while (GameClock.Now - t0 < 900f && (gone[0] < 0f || gone[1] < 0f || gone[2] < 0f))
         {
             int wait = n;
             for (int i = 0; i < n; i++)

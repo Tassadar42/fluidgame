@@ -55,7 +55,9 @@ public partial class MachineSystem
     /// The streams go another way: the ports move, what is inside rides on to the new outlets.
     public void Turn(Machine m, int turn)
     {
+        if (m.gate != null) DropBolt(m);
         m.turn = turn;
+        if (m.splitter == null) return;       // a gate, a cooler
         m.ports.Clear();
         m.ports.AddRange(LayoutPorts(m.kind, m.origin, turn));
         m.splitter.open[0] = m.splitter.open[1] = false;       // the ports will tell

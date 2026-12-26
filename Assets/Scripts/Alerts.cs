@@ -12,7 +12,7 @@ public static class Alerts
 {
     public enum Level { Red, Yellow, White }        // run and fix it; sort it out some time; good to know
     /// What it is about: picks the icon (ToolIcons.Alert).
-    public enum Kind { Fire, Wreck, Lightning, Drill, Flood, Dark, Lamp, Battery, Well, Column, Burner, Storm, Income, Milestone, Slow, Save }
+    public enum Kind { Fire, Wreck, Lightning, Drill, Flood, Dark, Lamp, Battery, Well, Column, Burner, Storm, Income, Milestone, Slow, Save, Signal }
 
     public class Rule { public Color back; public bool sound, glow; public float once, lasting; }     // seconds on the screen
     static readonly Rule[] Rules =

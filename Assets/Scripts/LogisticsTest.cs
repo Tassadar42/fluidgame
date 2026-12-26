@@ -162,6 +162,17 @@ public partial class SandboxApp
             {
                 yield return CountIn(new RectInt(x + (Up(k) ? 24 : -14), y + (Up(k) ? 18 : -6), 15, 5), (m, f) => m == Mat.Gravel, n => a = n);
                 yield return CountIn(new RectInt(x + (Down(k) ? 24 : -14), y + (Down(k) ? -6 : 18), 15, 5), (m, f) => m == Mat.Sand, n => b = n);
+                if (a + b < 16)         // where the rest got to
+                {
+                    string stray = null;
+                    sim.ReadBlock(LogiAt.x + x - 30, LogiAt.y + y - 14, 84, 48, (m, f) =>
+                    {
+                        stray = "";
+                        for (int i = 0; i < m.Length; i++) if (m[i] == Mat.Sand || m[i] == Mat.Gravel) stray += $" {MaterialDB.Names[(int)m[i]]}@{i % 84 - 30},{i / 84 - 14}";
+                    });
+                    while (stray == null) yield return null;
+                    Debug.Log($"logi {rows[k / 4]}{k % 4}: held {cross[k]?.Total}, loose:{stray}");
+                }
             }
             string at = cross[k] == null ? "/none" : k % 4 == 0 ? $"@{cross[k].origin.x - LogiAt.x - x},{cross[k].origin.y - LogiAt.y - y}" : "";
             Note($"{rows[k / 4]}{k % 4}={a}/{b}{at}");

@@ -8,26 +8,46 @@
 
   "seed": 1234,
 
+  "_strata": "пласты под камнем, сверху вниз: каждый идёт от своей глубины depth до следующего, граница гуляет на wave кубов вверх и вниз. Чем глубже, тем твёрже: какой бур берёт породу, записано в MaterialDB (Mine, grade): Slate и Basalt - медный, Granite - бронзовый, Quartzite - железный, Obsidian - стальной",
+  "strata": [
+    { "material": "Slate",     "depth": 60,  "wave": 14 },
+    { "material": "Basalt",    "depth": 110, "wave": 16 },
+    { "material": "Granite",   "depth": 170, "wave": 22 },
+    { "material": "Quartzite", "depth": 260, "wave": 26 },
+    { "material": "Obsidian",  "depth": 380, "wave": 30 }
+  ],
+
+  "_caves": "crust - верхние столько кубов каждого пласта пещеры не пробивают, чтобы твёрдую породу нельзя было легко обойти; gaps - на какой доле ширины мира проход всё же остаётся (0 - нигде)",
+  "caves": { "crust": 16, "gaps": 0.08 },
+
   "_ores": "minDepth - выше не бывает; maxDepth - ниже не бывает (0 - до дна); minSize..maxSize - кубов в жиле; perArea - жил на участок земли 100x100 кубов; topBias - 1: поровну по глубине, больше: чаще у верхней границы; flatness - 1: круглая, больше: вытянута вбок",
   "ores": [
     { "material": "Copper",   "minDepth": 8,  "maxDepth": 0, "minSize": 60, "maxSize": 200, "perArea": 0.7, "topBias": 2.0, "flatness": 1.3 },
     { "material": "Coal",     "minDepth": 15, "maxDepth": 0, "minSize": 80, "maxSize": 200, "perArea": 0.7, "topBias": 2.0, "flatness": 2.6 },
     { "material": "Tin",      "minDepth": 25, "maxDepth": 0, "minSize": 60, "maxSize": 180, "perArea": 0.5, "topBias": 1.8, "flatness": 1.2 },
     { "material": "IronVein", "minDepth": 40, "maxDepth": 0, "minSize": 80, "maxSize": 200, "perArea": 0.6, "topBias": 1.6, "flatness": 1.6 },
-    { "material": "GoldVein", "minDepth": 90, "maxDepth": 0, "minSize": 30, "maxSize": 70,  "perArea": 0.15, "topBias": 1.3, "flatness": 1.2 }
+    { "material": "GoldVein", "minDepth": 90, "maxDepth": 0, "minSize": 30, "maxSize": 70,  "perArea": 0.2, "topBias": 1.3, "flatness": 1.2 }
   ],
 
   "_deposits": "порода с жидкостью в порах: достаёт её только скважина. count - сколько на весь мир; perCube - кубов жидкости в одном кубе породы; refill - сколько кубов в секунду набегает снова (родник), остальное - как у руды",
   "deposits": [
-    { "material": "WaterSand", "liquid": "Water", "count": 12, "minDepth": 30,  "maxDepth": 150, "minSize": 200,  "maxSize": 500,  "topBias": 1.3, "flatness": 4.0, "perCube": 1.7, "refill": 2 },
+    { "material": "WaterSand", "liquid": "Water", "count": 36, "minDepth": 30,  "maxDepth": 150, "minSize": 200,  "maxSize": 500,  "topBias": 1.3, "flatness": 4.0, "perCube": 1.7, "refill": 2 },
     { "material": "OilRock",   "liquid": "Oil",   "count": 5,  "minDepth": 300, "maxDepth": 550, "minSize": 1500, "maxSize": 4000, "topBias": 1.0, "flatness": 2.5, "perCube": 20,  "refill": 0 }
+  ],
+
+  "_pockets": "линзы сыпучего в земле: count - сколько на весь мир, остальное - как у руды. Рядом с пещерами их не бывает (песок бы высыпался), богатых нет",
+  "pockets": [
+    { "material": "Sand", "count": 48, "minDepth": 10, "maxDepth": 160, "minSize": 150, "maxSize": 500, "topBias": 1.4, "flatness": 3.0 }
   ],
 
   "_rich": "every - каждая N-я жила каждого ресурса богатая (0 - таких нет); yield - сколько руды даёт один её куб (обычный даёт 1)",
   "rich": { "every": 10, "yield": 500 },
 
-  "_lakes": "count - сколько озёр на весь мир; ширина и глубина - в кубах. Место каждого - самая низкая точка своей части мира",
-  "lakes": { "count": 4, "minWidth": 90, "maxWidth": 150, "minDepth": 10, "maxDepth": 15 },
+  "_lakes": "count - сколько озёр на весь мир; ширина и глубина - в кубах. Место каждого - самая низкая точка своей части мира. Вода не бесплатна: в мире может быть 262 тысячи частиц, куб воды - почти 6. sand - толщина песка на дне посередине озера (к берегам он тоньше)",
+  "lakes": { "count": 7, "minWidth": 160, "maxWidth": 225, "minDepth": 19, "maxDepth": 27, "sand": 10 },
+
+  "_springs": "источник на дне каждого озера: rate - сколько кубов воды в секунду даёт, пока озеро не полно; aura - на сколько кубов вокруг вода сохнет медленнее, drying - во сколько раз (0.1 - в десять); ground - сколько кубов земли должно держаться с ним одним куском, иначе он сохнет",
+  "springs": { "rate": 0.5, "aura": 60, "drying": 0.1, "ground": 400 },
 
   "_rain": "everyMinutes - от начала одного дождя до начала следующего; minSeconds..maxSeconds - сколько он идёт над одним местом; width - ширина стены дождя (450 кубов - полтора экрана); depth - слой воды, который он оставляет за проход. storm - гроза: chance - какая доля дождей, skipFirst - сколько первых дождей в мире всегда обычные, strikesMin..strikesMax - молний за грозу; heat - тепла на куб, degrees - до скольких градусов греет, radius - в каком радиусе (в единицах, куб = 2); reach - с какого расстояния молнию притягивает высокое (кубов), metal - на сколько кубов металл для неё выше",
   "rain": { "everyMinutes": 15, "minSeconds": 20, "maxSeconds": 40, "width": 450, "depth": 1.5,

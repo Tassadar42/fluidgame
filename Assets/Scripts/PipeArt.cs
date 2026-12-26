@@ -113,7 +113,7 @@ public partial class PipeSystem : ISaved
     {
         for (int k = 0; k < 7; k++)
         {
-            float a = Mathf.PerlinNoise(Time.time * 7f, k * 3.1f), s = (2.6f - k * 0.28f) * (0.7f + 0.5f * a), y = 1f + k * 1.15f;
+            float a = Mathf.PerlinNoise(GameClock.Look * 7f, k * 3.1f), s = (2.6f - k * 0.28f) * (0.7f + 0.5f * a), y = 1f + k * 1.15f;
             float x = (a - 0.5f) * k * 0.7f;
             Gfx.Fill(Gfx.WorldRect(at.x + x - s * 0.5f, at.y + y - s * 0.5f, at.x + x + s * 0.5f, at.y + y + s * 0.5f), Color.Lerp(new Color(1f, 0.93f, 0.55f, 0.95f), new Color(1f, 0.35f, 0.08f, 0.6f), k / 6f));
         }

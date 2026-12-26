@@ -12,6 +12,8 @@
 #pragma kernel Splat
 #pragma kernel ResolveField
 #pragma kernel ResolveGas
+#pragma kernel AirField
+#pragma kernel GasSmooth
 #pragma kernel GlowDown
 #pragma kernel BlurH
 #pragma kernel BlurV
@@ -42,10 +44,17 @@ StructuredBuffer<int> SkyRaw;       // highest solid unit of every column
 StructuredBuffer<int> Surface;  // terrain surface height per column at generation (sky vs underground)
 StructuredBuffer<float> WheelTemp;  // per wheel sector
 StructuredBuffer<float2> AirVelR;   // air velocity on cube faces (cubes/s)
+StructuredBuffer<float4> AirPartR;  // particles of a cube: how full, their velocity (units/s), count + mean mass / 32 (gas: 0)
 RWStructuredBuffer<int> Acc;
 RWStructuredBuffer<int> AccGas;
 
 RWTexture2D<float> GasTex;
+RWTexture2D<float2> GasRaw;     // gas of this frame alone, 1 where the cube is open
+Texture2D<float2> GasRawR;
+Texture2D<float> GasOldR;       // GasTex and AirTex of the frame before
+RWTexture2D<float4> AirTex;     // smoothed air: velocity (cubes/s), temperature, weight; the first three times the weight
+Texture2D<float4> AirTexR;
+Texture2D<float4> AirOldR;
 RWTexture2D<float4> FluidTex;   // rgb liquid colour, a = liquid weight
 RWTexture2D<float4> ExtraTex;   // rgb emission
 RWTexture2D<float4> TempTex;    // x temperature, y total weight, z opacity, w granular fraction
@@ -74,6 +83,11 @@ int FieldScale;          // field texels per cell (2 close up, 1 zoomed out)
 int2 FieldOrigin;        // world cell of field texel (0,0); gas and glow windows share it
 int FieldW, FieldH;      // texels in use this frame
 int GasW, GasH;
+int2 GasShift;           // GasTex and AirTex are kept across frames: how far the window moved since, in texels
+int2 GasOldSize;         // texels of the old window, 0: there is none
+float2 GasOldInv;
+float AirMix, GasMix;    // share of the new frame; 0 in a pause: the picture stands still
+float GasStep;           // seconds of the world since the last picture
 int GlowW, GlowH;
 float2 FieldInv, GasInv, GlowInv, LightInv;   // 1 / allocated texture size
 int2 LightOrigin;        // world cell of light texel (0,0)
@@ -91,7 +105,8 @@ float2 CamCenter;
 float PixelsPerCell;
 float LiqLo, LiqHi;
 float GasDensity;
-float Time;
+float Time;              // GameClock.Look: stands still in a pause
+float SkyTime;           // the same, but does not start over every hour (the clouds would jump)
 float Ambient;
 float SkyLight;
 float LightGain;
@@ -388,8 +403,129 @@ void ResolveGas(uint3 tid : SV_DispatchThreadID)
 {
     if (tid.x >= (uint)GasW || tid.y >= (uint)GasH) return;
     uint i = tid.y * (uint)GasW + tid.x;
-    GasTex[tid.xy] = AccGas[i] / FPW;
+    int2 c = FieldOrigin + int2(tid.xy) * 2;
+    float open = InGrid(c) && CellMat[CellIndex(c)] == 0 ? 1.0 : 0.0;
+    GasRaw[tid.xy] = float2(AccGas[i] / FPW * open, open);
     AccGas[i] = 0;
+}
+
+// ---------------------------------------------------------------- air and steam, smoothed for the eye
+// The physics keeps one velocity per cube and steam pushes it about at random, so a cube shows nothing but noise. What
+// can be read is the mean over neighbours and over a fraction of a second. Both fields go on from the frame before.
+
+// The old texel that is now at t; false: it was not in the window.
+bool WasThere(int2 t, out int2 o)
+{
+    o = t + GasShift;
+    return all(o >= 0) && all(o < GasOldSize);
+}
+float2 OldUV(float2 texel) { return clamp(texel, 0.5, float2(GasOldSize) - 0.5) * GasOldInv; }
+
+// Air of one cube times its weight: none in solids and in liquid, in steam it is the steam that moves.
+float4 AirRaw(int2 q)
+{
+    if (!InCubes(q)) return 0;
+    uint i = (uint)CubeIndex(q);
+    if (CellMat[i] != 0) return 0;
+    float2 a = AirVelR[i];
+    float2 v = float2(a.x + (q.x > 0 ? AirVelR[i - 1].x : 0.0), a.y + (q.y > 0 ? AirVelR[i - (uint)CubesW].y : 0.0)) * 0.5;
+    float4 p = AirPartR[i];
+    float liquid = saturate(frac(p.w) * 32.0);
+    v = lerp(v, p.yz * 0.5, p.x * (1.0 - liquid));
+    float4 r = float4(v, CellTemp[i], 1) * (1.0 - p.x * liquid);
+    return dot(r, r) < 1e12 ? r : 0;        // a NaN would stay in the field for good
+}
+
+[numthreads(8, 8, 1)]
+void AirField(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= (uint)GasW || tid.y >= (uint)GasH) return;
+    int2 q = (FieldOrigin >> 1) + int2(tid.xy), o;
+    if (!InCubes(q) || CellMat[CubeIndex(q)] != 0) { AirTex[tid.xy] = 0; return; }
+    if (WasThere(int2(tid.xy), o))
+    {
+        if (AirMix <= 0.0) { AirTex[tid.xy] = AirOldR[o]; return; }
+        // four taps between the texels blur the old field a little every frame: in the end about 3 cubes wide, and a
+        // wall (weight 0) is never crossed
+        float4 h = 0;
+        for (int k = 0; k < 4; k++) h += AirOldR.SampleLevel(sampler_linear_clamp, OldUV(float2(o) + 0.5 + float2(D4[k]) * 0.5), 0);
+        AirTex[tid.xy] = lerp(h * 0.25, AirRaw(q), AirMix);
+        return;
+    }
+    float4 s = 0;
+    for (int y = -2; y <= 2; y++)
+    for (int x = -2; x <= 2; x++) s += AirRaw(q + int2(x, y)) / 25.0;
+    AirTex[tid.xy] = s;
+}
+
+[numthreads(8, 8, 1)]
+void GasSmooth(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= (uint)GasW || tid.y >= (uint)GasH) return;
+    int2 t = int2(tid.xy), o;
+    bool was = WasThere(t, o);
+    if (was && GasMix <= 0.0) { GasTex[t] = GasOldR[o]; return; }
+    float2 s = 0;
+    for (int y = -2; y <= 2; y++)
+    for (int x = -2; x <= 2; x++)
+    {
+        int2 n = clamp(t + int2(x, y), int2(0, 0), int2(GasW - 1, GasH - 1));
+        s += GasRawR[n] * exp(-(x * x + y * y) / 2.5);
+    }
+    float d = s.y > 0.0 ? s.x / s.y : 0.0;      // the mean over open cubes: steam does not fade along walls
+    if (was)
+    {
+        // the old steam is looked up where it came from, so a fast plume stays sharp
+        float4 air = AirTexR[t];
+        float2 from = float2(o) + 0.5 - (air.w > 0.05 ? air.xy / air.w : 0.0) * GasStep;
+        d = lerp(GasOldR.SampleLevel(sampler_linear_clamp, OldUV(from), 0), d, GasMix);
+    }
+    GasTex[t] = d < 0.01 ? 0.0 : d;
+}
+
+// The smoothed air at a point: velocity (cubes/s), temperature, weight 0..1. Cubic B-spline, cubes do not show.
+float4 AirAt(float2 w)
+{
+    float2 p = (w - float2(FieldOrigin)) * 0.5 - 0.5;
+    float2 b = floor(p), f = p - b, g = 1.0 - f;
+    float2 w0 = g * g * g / 6.0, w3 = f * f * f / 6.0;
+    float2 w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f);
+    float2 w2 = 1.0 - w0 - w1 - w3;
+    float2 a = w0 + w1, c = w2 + w3;
+    float2 lo = (b - 0.5 + w1 / a) * GasInv, hi = (b + 1.5 + w3 / c) * GasInv;
+    float4 s = (AirTexR.SampleLevel(sampler_linear_clamp, lo, 0) * a.x + AirTexR.SampleLevel(sampler_linear_clamp, float2(hi.x, lo.y), 0) * c.x) * a.y
+             + (AirTexR.SampleLevel(sampler_linear_clamp, float2(lo.x, hi.y), 0) * a.x + AirTexR.SampleLevel(sampler_linear_clamp, hi, 0) * c.x) * c.y;
+    return s.w > 0.02 ? float4(s.xyz / s.w, s.w) : float4(0, 0, AMBIENT_T, 0);
+}
+
+// Streaks along the wind that drift with it, 0..1. The pattern is carried for a cycle and then replaced under cover of a
+// second one: carried on and on it is torn to white noise, for next to every point the wind is a little different.
+float AirLines(float2 w, float2 v)
+{
+    float sp = length(v);
+    float2 dir = v / max(sp, 1e-3), go = v * (14.0 / (8.0 + sp));       // a storm is not shown faster than the eye follows
+    float freq = min(0.8, PixelsPerCell * 0.27), t = Time / 1.5, sum = 0;
+    float ph0 = frac(t), ph1 = frac(t + 0.5), k0 = 1.0 - abs(2.0 * ph0 - 1.0);
+    float2 a = (w - go * 1.5 * (ph0 - 0.5)) * freq + floor(t) * 7.31;
+    float2 b = (w - go * 1.5 * (ph1 - 0.5)) * freq + floor(t + 0.5) * 3.17 + 11.0;
+    for (int k = -3; k <= 3; k++) sum += lerp(VNoise(b + dir * k), VNoise(a + dir * k), k0);
+    return saturate((sum / 7.0 - 0.5) * 3.2 + 0.5);
+}
+
+// Arrows on a grid that keeps its place in the world, longer in a stronger wind: the direction reads in a pause too.
+float AirArrow(float2 w)
+{
+    float G = 8.0 * exp2(ceil(log2(44.0 / (8.0 * PixelsPerCell))));
+    float2 mid = (floor(w / G) + 0.5) * G;
+    float4 air = AirAt(mid);
+    float sp = length(air.xy);
+    if (air.w < 0.4 || sp < 0.4) return 0;
+    float2 dir = air.xy / sp, d = w - mid;
+    float px = 1.0 / PixelsPerCell, len = G * lerp(0.14, 0.44, saturate(sp / 8.0)), head = min(len, 6.0 * px);
+    float x = dot(d, dir), y = abs(dot(d, float2(-dir.y, dir.x)));
+    float shaft = saturate(1.4 - y / px) * step(-len, x) * step(x, len - head);
+    float tip = x > len - head && x < len ? saturate(((len - x) * 0.75 - y) / px + 0.5) : 0.0;
+    return max(shaft, tip) * saturate(sp / 1.5);
 }
 
 // ---------------------------------------------------------------- bloom (emission halo)
@@ -463,7 +599,7 @@ void LightPrep(uint3 tid : SV_DispatchThreadID)
     {
         emit = HeatEmission(CellTemp[i]) * Mats[m].emissive;
         if ((CellFlags[i] & CELL_BURNING) != 0u) emit += FlameLight * (0.8 + 0.4 * VNoise(float2(c) * 0.3 + Time * 6.0));
-        trans = m == MAT_LEAVES ? 0.8 : 0.55;           // light lights up the surface, not the inside
+        trans = (Mats[m].flags & FLAG_CLEAR) ? 0.96 : m == MAT_LEAVES ? 0.8 : 0.55;           // light lights up the surface, not the inside
     }
     else
     {
@@ -517,7 +653,7 @@ void LightStep(uint3 tid : SV_DispatchThreadID)
 // One 16 px design grid per cube. Broad facets span cube boundaries.
 // Only exposed edges receive ink; details fade before they alias at distant zoom.
 #define MAT_IRON_VEIN 36
-bool IsIngot(uint m) { return (m >= MAT_IRON_INGOT && m <= MAT_BRONZE_INGOT) || m == MAT_STEEL_INGOT || m == MAT_GOLD_INGOT; }
+bool IsIngot(uint m) { return (m >= MAT_IRON_INGOT && m <= MAT_BRONZE_INGOT) || m == MAT_STEEL_INGOT || m == MAT_GOLD_INGOT || m == MAT_GLASS_INGOT; }
 // Staggered, clipped stone faces and short inclusions in soil.
 // One hash per stamp controls its cut, position and tone. No height-field normals.
 float Strata(float2 w, bool soil)
@@ -547,6 +683,39 @@ float Strata(float2 w, bool soil)
     return value;
 }
 
+// The deep rocks: slate in thin sheets, granite in grains, quartzite in broad faces with light seams, obsidian in shards of glass.
+float DeepRock(uint m, float2 w)
+{
+    if (m == MAT_SLATE)
+    {
+        float2 p = float2(w.x * 0.10 + w.y * 0.03, w.y * 0.52 + w.x * 0.07);
+        float row = Rand01(HashI(int2(floor(p.y),31)));
+        p.x = p.x * (0.55 + row) + row * 7.0;
+        float2 uv = frac(p);
+        return uv.y < 0.17 || uv.x < 0.025 ? 0.80 : uv.y > 0.83 ? 1.13 : 0.92 + 0.13 * Rand01(HashI(int2(floor(p))));
+    }
+    if (m == MAT_SLATE + 1u)
+    {
+        float2 p = w * 1.55;
+        p.x += floor(p.y) * 0.37;
+        float r = Rand01(HashI(int2(floor(p))));
+        return Strata(w * 0.8,false) * (r < 0.17 ? 0.68 : r > 0.80 ? 1.30 : 0.95 + 0.1 * r);
+    }
+    if (m == MAT_SLATE + 2u)
+    {
+        float2 p = float2(w.x + w.y * 0.35, w.y - w.x * 0.28) * float2(0.085,0.125);
+        float tone = Rand01(HashI(int2(floor(p)))), seam = frac((w.x * 0.8 + w.y * 1.25) * 0.045 + tone * 0.06);
+        float2 uv = frac(p);
+        return seam < 0.035 ? 1.24 : uv.x < 0.02 || uv.y < 0.03 ? 0.84 : uv.y > 0.93 ? 1.08 : 0.90 + 0.14 * tone;
+    }
+    float2 p = float2(w.x + w.y * 0.45, w.y * 1.1 - w.x * 0.2) * 0.15;
+    float2 uv = frac(p);
+    bool upper = uv.x + uv.y > 1.0;
+    float tone = Rand01(HashI(int2(floor(p)) * 2 + (upper ? int2(1,0) : int2(0,0))));
+    if (abs(uv.x + uv.y - 1.0) < 0.05) return 1.25 + 1.6 * step(0.62,tone);        // the sharp edge catches the light
+    return 0.72 + 0.62 * tone * tone + (upper && uv.y > 0.86 ? 0.35 : 0.0);
+}
+
 float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
 {
     float2 uv = frac(w * 0.5);
@@ -564,6 +733,7 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
     }
     if (m == MAT_DIRT || (!built && (m == MAT_STONE || m == MAT_BASALT)))
         return baseColor * lerp(1.0,Strata(w,m == MAT_DIRT),detail);
+    if (!built && IsDeepRock(m)) return baseColor * lerp(1.0,DeepRock(m,w),detail);
     if (m == MAT_WOOD)
     {
         float2 g = built ? w.yx : w;
@@ -578,12 +748,21 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
     }
     if ((!built && (m == MAT_COPPER || m == MAT_TIN || m == MAT_IRON_VEIN || m == MAT_GOLD_VEIN || m == MAT_COAL)) ||
         m == MAT_LEAVES || m == MAT_LITTER || m == MAT_SAND || m == MAT_ASH ||
-        m == MAT_GRAVEL || m == MAT_BASALT_GRAVEL || m == MAT_LOOSE_DIRT ||
-        m == MAT_COPPER_ORE || m == MAT_TIN_ORE || m == MAT_IRON_ORE || m == MAT_GOLD_ORE || m == MAT_BRONZE_SCRAP || m == MAT_STEEL_SCRAP || m == MAT_COAL_LUMP)
+        IsRubble(m) || m == MAT_LOOSE_DIRT ||
+        m == MAT_COPPER_ORE || m == MAT_TIN_ORE || m == MAT_IRON_ORE || m == MAT_GOLD_ORE || m == MAT_BRONZE_SCRAP || m == MAT_STEEL_SCRAP || m == MAT_COAL_LUMP || m == MAT_CHARCOAL)
     {
         int2 at = int2(floor(w * 8.0)) & 63;
         at.y += int(m) * 64;
         return lerp(baseColor,BlockArt.Load(int3(at,0)).rgb,detail);
+    }
+    if (m == MAT_GLASS)         // clear panes: slanting bands of light run across the whole lump, a few bubbles
+    {
+        float band = frac((w.x + w.y) * 0.085);
+        float k = band < 0.10 ? 1.34 : band > 0.16 && band < 0.20 ? 1.22 : 0.90;
+        int2 g = int2(floor(w * 0.7));
+        uint h = HashI(g);
+        if ((h & 7u) == 0u && length(frac(w * 0.7) - 0.3 - 0.4 * float2(Rand01(h + 3u), Rand01(h + 7u))) < 0.15) k = 1.42;
+        return baseColor * lerp(1.0, k, detail);
     }
     float2 tile = frac(w / 8.0);
     float3 paint = baseColor;
@@ -603,13 +782,13 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
         paint = baseColor * (y < 0.16 || x < 0.06 ? 0.65 : y > 0.76 ? 1.18 : 0.95);
         if (board && abs(y-0.53)<0.11 && frac(x+floor(uv.y*3)*0.38)<0.4) paint *= 0.88;
     }
-    else if (built && (m == MAT_STONE || m == MAT_BASALT || m <= MAT_BRONZE || m == MAT_STEEL))
+    else if (built && (m == MAT_STONE || m == MAT_BASALT || m <= MAT_BRONZE || m == MAT_STEEL || IsDeepRock(m)))
     {
         // Dressed faces are one build tile wide, not one simulation cell.
         float2 d = min(tile, 1.0 - tile);
         float edge = min(d.x,d.y);
         float k = edge < 0.026 ? 0.56 : edge < 0.105 ? (tile.y > tile.x ? 1.29 : 0.76) : 1.0;
-        if (m != MAT_STONE && m != MAT_BASALT && max(d.x,d.y) < 0.105 && edge > 0.04) k = 0.58;
+        if (m != MAT_STONE && m != MAT_BASALT && !IsDeepRock(m) && max(d.x,d.y) < 0.105 && edge > 0.04) k = 0.58;
         paint = baseColor * k;
     }
     return lerp(baseColor, paint, detail);
@@ -634,7 +813,7 @@ float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, floa
     MatProps mp = Mats[m];
     bool metallic = (m == MAT_METAL || m == MAT_COPPER || m == MAT_TIN || m == MAT_BRONZE || m == MAT_STEEL);
     uint cf = InGrid(c) ? CellFlags[CellIndex(c)] : 0u;
-    bool shiny = (metallic && (cf & CELL_BUILT) != 0u) || IsIngot(m);
+    bool shiny = (metallic && (cf & CELL_BUILT) != 0u) || IsIngot(m) || m == MAT_GLASS;
     int slope = InGrid(c) ? SlopeOf(c >> 1) : 0;
     float across = slope != 0 ? SlopeAcross(c >> 1, w, slope) : 0;
     float detail = smoothstep(0.9, 5.0, PixelsPerCell);
@@ -680,6 +859,14 @@ float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, floa
         if (depth < lip) pigment = depth < 0.32 ? float3(0.59,0.62,0.255) : float3(0.385,0.445,0.18);
         else if (depth < lip + 0.24) pigment *= 0.82;
     }
+    if (m == MAT_SPRING)        // a wet stone with a round mouth, 2 x 2 cubes: rings of light run out of it
+    {
+        float2 s = (frac(pixel / 4.0) - float2(0.5, 0.60)) * 4.0;
+        float r = length(s * float2(0.82, 1.0)), ring = frac(r * 1.1 - Time * 0.55);
+        if (r < 1.18) pigment = lerp(float3(0.10,0.30,0.46), float3(0.52,0.83,0.95), r < 0.32 ? 0.75 : ring < 0.26 ? 0.62 : 0.12);
+        else if (r < 1.50) pigment = s.y > 0.0 ? float3(0.62,0.70,0.76) : float3(0.24,0.30,0.38);
+        else if (abs(s.x) < 0.22 && s.y < 0.0) pigment = float3(0.40,0.66,0.80);       // it runs over the rim
+    }
     float3 alb = ToLin(pigment);
     if (m == MAT_SAPLING)       // a sprig over a ball of soil, one to a cube
     {
@@ -691,12 +878,12 @@ float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, floa
         else alb = ToLin(float3(0.10, 0.16, 0.08));
     }
     float3 col = alb * (Ambient * 0.96 + L * (0.33 + 0.63 * diff));
-    if ((m == MAT_DIRT || m == MAT_STONE || m == MAT_BASALT) && !(cf & CELL_BUILT))
+    if ((m == MAT_DIRT || m == MAT_STONE || m == MAT_BASALT || IsDeepRock(m)) && !(cf & CELL_BUILT))
         col = alb * (Ambient + L * (0.59 + 0.24 * diff));
     else if (edge < 0.13 && m != MAT_DIRT) col *= lerp(0.84,0.235,detail);
     else if (bottomEdge < 0.4 || rightEdge < 0.3) col *= 0.73;
     else if (topEdge < 0.37) col *= 1.16;
-    if (cf & CELL_RICH)
+    if ((cf & (CELL_RICH | CELL_HOUSING)) == CELL_RICH)
     {
         // rich vein: the same ore set with crystals that flash one after another
         float3 bright = mp.color.rgb / max(max(mp.color.r, mp.color.g), mp.color.b);
@@ -787,6 +974,7 @@ float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, floa
         col += L * pow(saturate(dot(n, hv)), 24.0) * 0.18 * (0.5 + alb);
         col += Ambient * pow(saturate(dot(n, normalize(sky + float3(0, 0, 1)))), 16.0) * 0.14;
     }
+    if (mp.charT > 0.0) col *= lerp(1.0, 0.3, ((cf >> CHAR_SHIFT) & 255u) / 255.0);      // charring
     col += HeatEmission(t) * mp.emissive;
     if (cf & CELL_BURNING)
     {
@@ -833,7 +1021,7 @@ float3 SkyColor(float2 world)
 {
     float2 anchor = float2(GridW * 0.5, BaseSurface + 120.0);
     float2 shift = CamCenter - anchor;
-    float2 skyPos = floor((world - shift * 0.9 + float2(Time * 1.6, -BaseSurface)) * 0.4) * 2.5;
+    float2 skyPos = floor((world - shift * 0.9 + float2(SkyTime * 1.6, -BaseSurface)) * 0.4) * 2.5;
     float h = saturate(skyPos.y / 480.0);
     float3 col = ToLin(lerp(float3(0.57,0.69,0.8),float3(0.34,0.49,0.66),h));
     if (skyPos.y > 135.0)
@@ -874,7 +1062,7 @@ float3 SkyColor(float2 world)
         if (cd < 1.0 && cy > -0.25 && cy < 1.3)
         {
             float2 np = float2(world.x - Storm.x, world.y) * float2(0.011, 0.02);
-            float n = FBM3(np + float2(Time * 0.02, 0));
+            float n = FBM3(np + float2(SkyTime * 0.02, 0));
             float body = saturate(1.0 - pow(abs(cy * 2.0 - 1.0), 3.0)) * saturate((1.0 - cd) * 5.0);
             float a = smoothstep(0.35, 0.6, body * 0.75 + (n - 0.5) * 0.9);
             float3 cloud = ToLin(lerp(float3(0.27, 0.30, 0.35), float3(0.62, 0.66, 0.71), saturate(cy * 0.8 + (n - 0.5) * 1.2)));
@@ -1094,6 +1282,7 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
     float4 f = FluidTexR.SampleLevel(sampler_linear_clamp, fuv, 0);
     float4 e = ExtraTexR.SampleLevel(sampler_linear_clamp, fuv, 0);
     float4 tt = TempTexR.SampleLevel(sampler_linear_clamp, fuv, 0);
+    float4 air = m == 0 && inside ? AirAt(world) : float4(0, 0, AMBIENT_T, 0);
     float gasD = GasTexR.SampleLevel(sampler_linear_clamp, GasUV(world), 0);
     float2 wn; float wt; uint wm;
     float wheel = WheelShade(world, wn, wt, wm);
@@ -1103,7 +1292,7 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
     if (ViewMode == 1)
     {
         float3 hc = SceneAt(px) * 0.4;
-        if (inside && m == 0) hc = lerp(hc, HeatColor(ct), saturate((ct - 25.0) / 150.0) * 0.6);
+        if (inside && m == 0) hc = lerp(hc, HeatColor(air.z), max(saturate((air.z - 25.0) / 150.0) * 0.6, fog * 0.9));
         if (m != 0) hc = HeatColor(ct) * (0.75 + 0.25 * VNoise(world * 1.7));
         else if (tt.y > 0.3) hc = lerp(hc, HeatColor(tt.x), saturate(max(alpha, fog * 1.5)));
         if (wheel > 0) hc = HeatColor(wt) * (0.8 + 0.2 * wheel);
@@ -1114,19 +1303,16 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
     }
     if (ViewMode == 2)
     {
-        // air flow: hue = direction, strength = speed; streaks drift along the flow
+        // air flow: hue = temperature, strength = speed; arrows and drifting streaks = direction
         float3 hc = SceneAt(px) * 0.3;
         if (inside && m == 0)
         {
-            int2 q = c >> 1;
-            uint ci = (uint)CubeIndex(q);
-            float2 a = AirVelR[ci];
-            float2 v = float2(a.x + (q.x > 0 ? AirVelR[ci - 1].x : 0.0), a.y + (q.y > 0 ? AirVelR[ci - (uint)CubesW].y : 0.0)) * 0.5;
-            float sp = length(v);
-            float3 dirc = 0.5 + 0.5 * cos(atan2(v.y, v.x) + float3(0.0, 2.094, 4.188));
-            float streak = 0.6 + 0.4 * VNoise(world * 0.4 - v * Time * 2.0);
-            hc = lerp(hc, dirc * streak, saturate(sp / 5.0));
-            hc = lerp(hc, HeatColor(ct), saturate((ct - 30.0) / 200.0) * 0.35);
+            hc = lerp(hc, ToLin(f.rgb) * 0.25 + 0.01, alpha);       // liquid: no air in it
+            float sp = length(air.xy), force = saturate(sp / 8.0), open = saturate(air.w * 1.5) * (1.0 - alpha);
+            float lines = force > 0.02 && open > 0.0 ? AirLines(world, air.xy * 2.0) : 0.5;
+            float shown = max(saturate((air.z - 30.0) / 100.0) * 0.55, sqrt(force) * 0.85);
+            hc = lerp(hc, HeatColor(air.z) * (0.45 + 0.75 * lines * (0.4 + 0.6 * force)), shown * open);
+            hc = lerp(hc, float3(1, 1, 1), AirArrow(world) * (1.0 - alpha) * 0.75);
         }
         if (wheel > 0) hc = float3(0.6, 0.6, 0.65) * wheel;
         if (!inside) hc *= 0.3;
@@ -1136,7 +1322,7 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
     }
 
     // heat haze: hot air wobbles everything behind it
-    float haze = (m == 0 && inside) ? saturate((ct - 70.0) / 350.0) : 0;
+    float haze = (m == 0 && inside) ? saturate((air.z - 70.0) / 350.0) : 0;
     float2 hz = (float2(VNoise(world * 0.35 + float2(0, -Time * 2.5)), VNoise(world * 0.35 + float2(31.7, -Time * 2.5))) - 0.5) * haze * 1.4;
     float2 sp = px + hz * PixelsPerCell;
     float3 col = SceneAt(sp);
@@ -1164,7 +1350,9 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
 
         // --- translucent liquids (water, oil): refraction, absorption, reflection, highlights, foam
         float nf = FlowNoise(world, flow, 0.35);
-        float2 refr = (g * 3.0 + (nf - 0.5) * float2(1.2, 0.8)) * PixelsPerCell * 0.5 * (1.0 - 0.5 * depthF);
+        // water boiling away inside steam is froth: no mirror, no highlights and no lens on every drop of it
+        float foam = saturate(gasD * 0.05) * (1.0 - depthF * 0.5);
+        float2 refr = (1.0 - foam) * (g * 3.0 + (nf - 0.5) * float2(1.2, 0.8)) * PixelsPerCell * 0.5 * (1.0 - 0.5 * depthF);
         float3 behind = SceneAt(sp + refr);
         float dist = 1.0 + depthF * 7.0;
         float3 absorbK = (1.0 - alb) * 0.5 + float3(0.12, 0.04, 0.02);
@@ -1180,14 +1368,13 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
         if (sd > 0)
         {
             float2 rp = sp + float2((nf - 0.5) * 2.0, 2.0 * sd * PixelsPerCell / FieldScale);
-            float rw = (1.0 - sd / 7.0) * 0.45;
+            float rw = (1.0 - sd / 7.0) * 0.45 * (1.0 - foam);
             clear = lerp(clear, SceneAt(rp) * 0.85 + scatter * 0.15, rw);
         }
         float spec = pow(saturate(dot(n2, ld)), 10.0) * band * (Lum(L) * 1.6 + 0.04);
         spec += pow(saturate(n2.y), 14.0) * band * (Ambient * 3.0 + SkyLight * 0.5);
-        clear += (L + 0.25) * spec * 0.48;
+        clear += (L + 0.25) * spec * 0.48 * (1.0 - foam);
         clear += L * (nf - 0.5) * 0.035 * (1.0 - depthF);   // caustic shimmer
-        float foam = saturate(gasD * 0.05) * (1.0 - depthF * 0.5);
         clear = lerp(clear, (Ambient * 2.0 + L) * 0.85 + 0.02, foam * 0.75);
 
         // --- opaque liquids: molten (lava, metals) with flowing crust, or matte (slag, cold oil)
@@ -1214,8 +1401,9 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
             opaque = base * (Ambient + L * (0.5 + 0.7 * saturate(dot(n2, ld)) * band + 0.5 * (1.0 - band)));
             opaque += e.rgb;
         }
-        float3 liq = lerp(clear, opaque, smoothstep(0.75, 0.95, max(op, grainF)));
-        col = lerp(col, liq, alpha);
+        float solidK = smoothstep(0.75, 0.95, max(op, grainF));
+        float3 liq = lerp(clear, opaque, solidK);
+        col = lerp(col, liq, alpha * (1.0 - 0.85 * foam * (1.0 - solidK)));      // thin water in thick steam is lost in it
     }
 
     if (fog > 0.001)
@@ -1227,7 +1415,7 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
         float gd = GasTexR.SampleLevel(sampler_linear_clamp, guv - float2(0, gt.y), 0);
         float gu = GasTexR.SampleLevel(sampler_linear_clamp, guv + float2(0, gt.y), 0);
         float2 gg = float2(gr - gl, gu - gd);
-        float2 gn = -gg / (length(gg) + 0.5);
+        float2 gn = -gg / (length(gg) + 0.5 + gasD * 0.12);        // relief at the edge of a cloud, not inside of it
         float2 ld = LightDir(world);
         float lit = saturate(0.5 + dot(gn, normalize(float2(-0.3, 1.0))) * 0.3 + dot(gn, ld) * 0.35);
         float wisp = 0.85 + 0.3 * FBM2(world * 0.18 + float2(0, -Time * 0.6));

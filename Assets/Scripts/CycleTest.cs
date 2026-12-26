@@ -31,7 +31,7 @@ public partial class SandboxApp
             Belt(P(5, 27), 6);
             var feet = new System.Collections.Generic.List<(Vector2Int cube, int side, bool output)>();
             MachineSystem.Feet(MachineKind.Storage, Vector2Int.zero, 0, false, feet);
-            store[i] = build.PlaceMachine(P(29, 27) - feet.Find(f => !f.output && f.side < 0).cube, MachineKind.Storage, false, Mat.Stone);
+            store[i] = build.PlaceMachine(P(28, 27) - feet.Find(f => !f.output && f.side < 0).cube, MachineKind.Storage, false, Mat.Stone);
             if (nursery[i] == null || planter[i] == null || store[i] == null) { cycleLog = "not built"; yield break; }
             nursery[i].stock[Mat.Litter] = price;
         }

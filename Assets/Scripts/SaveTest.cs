@@ -117,6 +117,9 @@ public partial class SandboxApp
         var dose = machines.Add(MachineKind.Doser, At(290, 0), 1, Mat.Wood);
         for (int i = 0; i < Doser.Cells; i++) dose.doser.want[i] = i < 3 ? Mat.IronOre : Mat.CoalLump;
         dose.stock[Mat.IronOre] = 5; dose.doser.batches = 7;
+        // two belts short of an outlet: it stands full and must come back so
+        var crush = machines.Add(MachineKind.Crusher, At(350, 0), 0, Mat.Metal);
+        crush.stock[Mat.Gravel] = 4; crush.output[Mat.Sand] = 7; crush.crusher.crushed = 21;
         // a belt of logs through a splitter and a crossing
         var source = machines.Add(MachineKind.Storage, At(190, 10), 0, Mat.Wood);
         source.stock[Mat.Logs] = 300; source.stock[Mat.Planks] = 300;
@@ -162,6 +165,15 @@ public partial class SandboxApp
         column.fluids[0].tank.Put(Mat.Oil, 90, 60f);
         for (int k = 1; k < column.fluids.Count; k++) column.fluids[k].spills = false;
         machines.Add(MachineKind.Burner, At(382, 0), 0, Mat.Metal).fluids[0].tank.Put(Mat.Diesel, 25, 20f);
+        // a gate half out, told by a lever; mirrors that look at something, a cooler, ash in the planter
+        var gate = machines.Add(MachineKind.Gate, At(404, 6), MachineSystem.GateTurn(1, 10), Mat.Metal);
+        machines.AimAt(machines.Add(MachineKind.Mirrors, At(412, 0), 0, Mat.Glass), At(406, 8));
+        machines.Add(MachineKind.Cooler, At(440, 0), 0, Mat.Steel);
+        plant.stock[Mat.Ash] = 3;
+        var lever = signals.Add(At(400, 20), DeviceKind.Lever, null);
+        var timer = signals.Add(At(408, 20), DeviceKind.Timer, new SignalSystem.Setup { mode = 1, at = 40f });
+        signals.Connect(lever, timer.Center);
+        signals.Connect(timer, gate.WorldRect.center).off = true;
         var pass = valves.Add(At(140, 30), 3, Mat.Stone, true, BuildCatalog.Mask(BuildCatalog.CellsFor(BuildCatalog.Categories[6].items[3], 3)));
         valves.SetMask(pass, 1ul << Mat.Sand | 1ul << Mat.Water);
         valves.Build(pass);

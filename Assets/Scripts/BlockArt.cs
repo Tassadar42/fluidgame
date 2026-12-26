@@ -70,8 +70,8 @@ public static class BlockArt
             bool seam = oily || m==Mat.Copper || m==Mat.Tin || m==Mat.IronVein || m==Mat.GoldVein || m==Mat.Coal;
             bool green = m==Mat.Leaves || m==Mat.Litter;
             bool fine = wet || m==Mat.LooseDirt || m==Mat.Sand || m==Mat.Ash;
-            if (!seam && !green && !fine && m!=Mat.Gravel && m!=Mat.BasaltGravel &&
-                m!=Mat.CoalLump && m!=Mat.CopperOre && m!=Mat.TinOre && m!=Mat.IronOre && m!=Mat.GoldOre && m!=Mat.BronzeScrap && m!=Mat.SteelScrap) continue;
+            if (!seam && !green && !fine && m!=Mat.Gravel && m!=Mat.BasaltGravel && !(m>=Mat.SlateRubble && m<=Mat.ObsidianRubble) &&
+                m!=Mat.CoalLump && m!=Mat.Charcoal && m!=Mat.CopperOre && m!=Mat.TinOre && m!=Mat.IronOre && m!=Mat.GoldOre && m!=Mat.BronzeScrap && m!=Mat.SteelScrap) continue;
             stamped[m] = true;
             Color b = (Color)table[m].color;
             if (m==Mat.Leaves) b = new Color(.21f,.365f,.263f);

@@ -23,14 +23,14 @@ public partial class SandboxApp
         Vector2 At(float x, float y) => new Vector2(X + x, Y + y) * C;
         void Fill(int x, int y, int w, int h, int mat, bool natural = false) => sim.FillRect(new RectInt((X + x) * C, (Y + y) * C, w * C, h * C), mat, natural);
         void Box(int x, int w, int h) { Fill(x - 2, 0, 2, h, Mat.Stone); Fill(x + w, 0, 2, h, Mat.Stone); }
-        void Floor() { ClearMachines(); sim.Clear(); Fill(-10, -6, 160, 6, Mat.Stone); }
+        void Floor() { ClearMachines(); sim.Clear(); Fill(-10, -6, 190, 6, Mat.Stone); }
         void Note(string s) => metalNote += (metalNote == "" ? "" : " ") + s;
         void Shot(string name) => ScreenCapture.CaptureScreenshot(Path.Combine(shotDir, $"metal_{name}.png"));
         int Count(int mat) => sim.MatCount[mat];
         var settle = new WaitForSeconds(1f);        // the counts come a few frames late
 
-        // ---- a block of everything a metal is found as, held just below its melting point, then just above
-        int[] blocks = { Mat.Tin, Mat.TinOre, Mat.TinIngot, Mat.Bronze, Mat.BronzeScrap, Mat.BronzeIngot, Mat.Copper, Mat.CopperOre, Mat.CopperIngot, Mat.Metal, Mat.IronVein, Mat.IronOre, Mat.IronIngot };
+        // ---- a block of everything a metal or glass is found as, held just below its melting point, then just above
+        int[] blocks = { Mat.Tin, Mat.TinOre, Mat.TinIngot, Mat.Bronze, Mat.BronzeScrap, Mat.BronzeIngot, Mat.Copper, Mat.CopperOre, Mat.CopperIngot, Mat.Metal, Mat.IronVein, Mat.IronOre, Mat.IronIngot, Mat.Sand, Mat.Glass, Mat.GlassIngot };
         Floor();
         LookAt(At(62, 10), 5f);
         for (int i = 0; i < blocks.Length; i++) { Box(i * 10, 4, 6); Fill(i * 10, 0, 4, 4, blocks[i], true); }

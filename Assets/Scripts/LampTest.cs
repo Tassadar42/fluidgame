@@ -160,7 +160,7 @@ public partial class SandboxApp
                 lamps.Remove(lampA);
                 lampNext = t + 4f; lampStage++;
                 return;
-            case 7: lampLog += " done"; lampStage++; return;
+            case 7: if (darkLog.Contains("told")) { lampLog += " done"; lampStage++; } return;      // -untildone quits at the first "done" there is
         }
     }
 
@@ -212,7 +212,7 @@ public partial class SandboxApp
         yield return Try("again");
         int told = 0;
         foreach (var e in Alerts.History) if (e.kind == Alerts.Kind.Dark) told++;
-        darkLog += $" told={told} done";
+        darkLog += $" told={told}";
     }
 
     string darkLog = "";
@@ -243,7 +243,9 @@ public partial class SandboxApp
         }
     }
 
-    /// A column through the biggest cave system near the middle: the lowest cube of the cave there.
+    const int CaveDeepest = 140;        // cubes under the ground: daylight does not get down a deeper shaft
+
+    /// A column through the biggest cave system the light can get to: the lowest cube of the cave there.
     static Vector2Int BiggestCave(WorldGen world, out int size)
     {
         const int W = FluidSim.CubesW, H = FluidSim.CubesH;
@@ -264,7 +266,7 @@ public partial class SandboxApp
                 {
                     int i = queue.Dequeue(), x = i % W, y = i / W;
                     n++;
-                    if (world.mats[i - W] != 0 && y - world.top[x] > shallow.y && x > 200 && x < W - 200) shallow = new Vector2Int(i, y - world.top[x]);
+                    if (world.mats[i - W] != 0 && y - world.top[x] > shallow.y && x > 200 && x < W - 200 && !world.LakeList.Exists(l => x > l.x0 - 40 && x < l.x1 + 40)) shallow = new Vector2Int(i, y - world.top[x]);
                     foreach (int j in new[] { i - 1, i + 1, i - W, i + W })
                     {
                         int jx = j % W, jy = j / W;
@@ -273,7 +275,7 @@ public partial class SandboxApp
                         queue.Enqueue(j);
                     }
                 }
-                if (n > size && shallow.y > -1000000) { size = n; best = new Vector2Int(shallow.x % W, shallow.x / W); }
+                if (n > size && shallow.y > -CaveDeepest) { size = n; best = new Vector2Int(shallow.x % W, shallow.x / W); }
             }
         return best;
     }

@@ -2,13 +2,14 @@
 #define SIM_COMMON_INCLUDED
 
 // Shared between FluidSim.compute and FluidRender.compute. Keep in sync with Materials.cs.
-#define MAT_COUNT 64        // the limit: material masks are 64 bits (HasMat)
+#define MAT_COUNT 72        // material masks are 64 bits (HasMat): from 64 on only cubes that never move
 #define OP_STRIDE (2 * MAT_COUNT)   // counters in one OpBuf slot
 #define FLAG_FLUID 1
 #define FLAG_GAS 2
 #define FLAG_SOLID 4
 #define FLAG_GRANULAR 8
 #define FLAG_POWDER 16      // grid cube that falls and piles up (with FLAG_SOLID)
+#define FLAG_CLEAR 32       // solid cube that lets light through
 #define CELL_BUILT 1u       // CellFlags: placed by the player (collecting gives it back 1:1)
 #define CELL_CONVEYOR 2u    // CellFlags: conveyor belt cube, moves powders resting on it and drags liquids
 #define CELL_LEFT 4u        // CellFlags: the belt runs to the left (else to the right)
@@ -23,11 +24,16 @@
 #define CELL_RISE_LEFT (1u << 27)  // ... the slope goes up to the left (else to the right)
 #define CELL_RICH (1u << 28)       // CellFlags: cube of a rich vein: only a drill takes ore from it, fire does not touch it
 #define CELL_HOUSING (1u << 29)  // machine panel, bits 16..19 hold origin modulo four cubes (never a valve)
+#define CELL_PLATE (1u << 28)    // ... that conducts heat like a plain wall: the plates of a cooler (on natural cubes the bit is CELL_RICH)
 #define RICH_MELT 9999.0           // its melting point, whatever the ore (MaterialDB.RichMeltT)
 #define LINING 0.05          // troughs, belts and valves of a material that does not burn are lined: they conduct this share
+#define MELT_OVER 40.0       // a machine that gives way to the heat runs out this much over its melting point
 #define TROUGH_H 3          // height of that wall in cubes
 #define BURN_SHIFT 8        // 8 bits: how much of a burning cube is already burnt (0..255)
+#define CHAR_SHIFT 16       // 8 bits, loose fuel only: how far it has charred (0..255)
 #define VALVE_ID_SHIFT 16   // 8 bits: valve id -> ValveMask (materials it lets through)
+#define CELL_PAID 0x40F00000u    // CellFlags of a cube of a machine or a wooden belt (never a valve): how much of a cube of its
+                                 // material was paid for it (PackPaid): low 4 bits at 20, the fifth at 30. 0: MatProps.wallShare
 #define AMBIENT_T 20.0
 
 static const int2 VALVE_DIR[4] = { int2(0, -1), int2(-1, 0), int2(0, 1), int2(1, 0) };
@@ -71,6 +77,16 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_GOLD_INGOT 47
 #define MAT_WATER_SAND 48
 #define MAT_OIL_ROCK 49
+#define MAT_GLASS_INGOT 56
+#define MAT_CHARCOAL 57
+#define MAT_SLATE_RUBBLE 59   // rubble of the deep rocks, in their order: 59..62
+#define MAT_OBSIDIAN_RUBBLE 62
+#define MAT_SLATE 64          // deep rocks: 64 slate, 65 granite, 66 quartzite, 67 obsidian
+#define MAT_OBSIDIAN 67
+#define MAT_SPRING 68
+#define MAT_GLASS 69
+bool IsDeepRock(uint m) { return m >= MAT_SLATE && m <= MAT_OBSIDIAN; }
+bool IsRubble(uint m) { return m == MAT_GRAVEL || m == MAT_BASALT_GRAVEL || (m >= MAT_SLATE_RUBBLE && m <= MAT_OBSIDIAN_RUBBLE); }
 
 struct Particle
 {
@@ -102,7 +118,22 @@ struct MatProps
     float ash;        // probability that a burnt-out cube leaves a cube of ash
     float beltSpeed;  // a conveyor built from it runs at this share of the default speed
     float evaporate;  // liquids: 1/s, how fast a lone drop dries up at 20 C (see Drying)
+    float wallShare;  // of a cube of it that a cube of a wall has cost
+    float charT; float charSeconds; float charShare; int charTo;   // hot without air: see Smoulder
 };
+
+// The price of a built cube in cubes of its material, as five bits: steps of a fourth root of two from 1.68 (1) down to
+// 0.009 (31). Between two steps `rnd` decides, so that a whole body comes out right.
+float PaidStep(uint s) { return exp2((4.0 - (float)s) * 0.25); }
+uint PackPaid(float paid, float rnd)
+{
+    if (paid <= 0.0) return 0u;
+    uint s = (uint)clamp(4.0 - 4.0 * log2(paid), 1.0, 30.0);
+    float more = PaidStep(s), less = PaidStep(s + 1u);
+    if (rnd * (more - less) > paid - less) s++;
+    return (s & 15u) << 20 | (s >> 4) << 30;
+}
+uint PaidBits(uint flags) { return (flags & CELL_VALVE) != 0u ? 0u : (flags >> 20 & 15u) | (flags >> 26 & 16u); }
 
 // What reaches a cube from the sky and from lamps (SightK), packed: light of the sky 0..1, how far the player's sight
 // still goes from here by daylight and by lamp light, in cubes of air. Read back by FluidSim.ReadSeen.
@@ -117,8 +148,8 @@ float LampOf(uint s) { return (float)(s & 1023u) / 40.0; }
 // 1: clearly visible, 0: hidden. Daylight fades out over its last 20 cubes, a lamp's over its last 5.
 float SeenBy(float day, float lamp) { return max(smoothstep(0.0, 20.0, day), smoothstep(0.0, 5.0, lamp)); }
 
-// Bit m of a 64-bit material mask (x = low half).
-bool HasMat(uint2 mask, uint m) { return (((m < 32u ? mask.x : mask.y) >> (m & 31u)) & 1u) != 0u; }
+// Bit m of a 64-bit material mask (x = low half). Materials from 64 on are in no mask.
+bool HasMat(uint2 mask, uint m) { return m < 64u && (((m < 32u ? mask.x : mask.y) >> (m & 31u)) & 1u) != 0u; }
 
 struct Wheel
 {

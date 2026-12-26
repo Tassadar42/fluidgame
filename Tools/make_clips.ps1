@@ -13,8 +13,6 @@ $to = Join-Path $root "Assets\StreamingAssets\clips"
 $shots = Join-Path $root "shots\clips"
 New-Item -ItemType Directory -Force $to, $shots | Out-Null
 # the window is four times the film: 320 x 200
-$p = Start-Process -FilePath $Exe -PassThru -ArgumentList "-autotest 2000 -fast -shotdir `"$shots`" -shotevery 5000 -screen-fullscreen 0 -screen-width 1280 -screen-height 800 -clip $Only -clipdir `"$to`""
-$p.WaitForExit(600000) | Out-Null
-if (!$p.HasExited) { $p.Kill(); "player killed (timeout)" }
+& (Join-Path $PSScriptRoot "run_player.ps1") -Exe $Exe -Timeout 600 -PlayerArgs "-autotest 2000 -fast -shotdir `"$shots`" -shotevery 5000 -screen-fullscreen 0 -screen-width 1280 -screen-height 800 -clip $Only -clipdir `"$to`""
 Get-Content (Join-Path $shots "log.txt") -Encoding UTF8 | Select-Object -Last 1
 Get-ChildItem $to -Filter *.jpg | Format-Table Name, Length

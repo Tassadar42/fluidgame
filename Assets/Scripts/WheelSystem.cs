@@ -25,6 +25,7 @@ public partial class WheelSystem
         public float angle, omega;      // read back, 1-3 frames old
         public float load;              // braking torque of what it drives
         public int dynamo;              // material of the rotor on its axle (0: none), see PowerSystem
+        public bool held;               // braked by a signal (SignalSystem)
         public float drag, watts, could, dynamoLoad;    // what the dynamo adds to the friction, gives, could give, its load 0..1
         public float radius = 40, hub = 5, halfThick = 0.8f;
         public int blades = 6;

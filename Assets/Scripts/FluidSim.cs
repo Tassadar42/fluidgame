@@ -34,13 +34,13 @@ public partial class FluidSim : IDisposable
         HeatA, HeatB, HeatDelta, WheelBuf, WheelTorque, WheelTemp, StatsBuf, ProbeBuf, SkyRaw, SkyMax, HardTop,
         TileMark, TileKeep, TileAct, ActiveTiles, TileArgs, CollectBuf, Surface,
         AirRho, AirRhoB, AirTB, AirP, AirVel, AirVelB, AirPart, OpBuf, ConvList, DropMask, ValveMasks, PortList, PortResult,
-        SinkList, SinkTiles, SinkResult, SpoutList, SpoutResult, FlameList, Reveal, BlockSum, BlockOut;
+        SinkList, SinkTiles, SinkResult, SpoutList, SpoutResult, FlameList, RayList, RayResult, CoolList, CoolResult, BoltList, BoltResult, SenseList, SenseResult, Reveal, BlockSum, BlockOut;
     ComputeBuffer[] allBuffers;
 
     readonly int kClearB, kExt, kScanB, kScanT, kScanA, kScatter, kFinalize, kCopyBack, kDens, kForces, kInteg, kWheel, kUpdateArgs,
         kHDep, kHInit, kHDiff, kHFin, kHApply, kMelt, kBrushC, kBrushP, kSpawn,
         kStatsP, kStatsC, kProbe, kSkyRaw, kSkyMax, kHardTop, kReset, kResetAir, kTileReset, kTileBuild, kTileArgs,
-        kAirP, kAirV, kAirA, kAirC, kAirF, kPowder, kWheelHeat, kMine, kGrab, kDrop, kGrabFluid, kDropFluid, kConvert, kConveyor, kBurn, kPort, kSink, kSpout, kFlame, kSight, kLamp, kLampHeat, kRain, kRest, kCopyBlock;
+        kAirP, kAirV, kAirA, kAirC, kAirF, kPowder, kWheelHeat, kMine, kGrab, kDrop, kGrabFluid, kDropFluid, kConvert, kConveyor, kBurn, kPort, kSink, kSpout, kFlame, kSun, kCool, kGate, kSense, kSight, kLamp, kLampHeat, kRain, kRest, kCopyBlock;
 
     /// Valves: their cubes carry the valve id (CellFlags bits 16..23); ValveMasks[id] = materials let through.
     public const int MaxValves = 256;
@@ -60,6 +60,11 @@ public partial class FluidSim : IDisposable
     public const int SinkStride = 1 + 2 * Mat.Count, MaxSpouts = 64;
     public const int MaxFlames = 128;
     public struct FlameGpu { public int x0, x1, y; public float heat, temp; }                                  // see FlameK
+    public const int MaxRays = 256, MaxCoolers = 64, MaxBolts = 64, MaxSenses = 256;
+    public struct RayGpu { public int x0, x1, y; public float heat; public Vector2 to; public float limit; }           // see SunK
+    public struct CoolGpu { public int cx0, cy0, cx1, cy1, hx0, hy0, hx1, hy1; public float heat, own, span, coldest, hottest; }   // see CoolK
+    public struct BoltGpu { public int x, y, dx, dy, mode, mat, flags; }                                               // see GateK
+    public struct SenseGpu { public int x, y, side; public uint solid, mask0, mask1; }                                 // see SenseK
     public struct SpoutGpu { public int x0, y0, x1, y1, mat; public uint count; public float temp, full; }     // see SpoutK
 
     /// Heat tool: heat one click gives per cube volume, and the temperature it stops at (enough to light wood,
@@ -85,6 +90,7 @@ public partial class FluidSim : IDisposable
     /// columns take turns, so a lone cube runs at 60 / ConveyorEvery cubes/s), liquids are dragged at BeltSpeed.
     /// MatProps.beltSpeed of the belt's material scales both.
     public const int ConveyorEvery = 10;
+    const int ConveyorWrap = 1000000;      // ConveyorK multiplies it: every belt has made an even number of steps by then
     public const float BeltSpeed = 10f;
 
     public int Substeps = 4;
@@ -112,6 +118,8 @@ public partial class FluidSim : IDisposable
     bool collectPending, skyDirty = true;
     int sightFrames;           // frames left of a pass of sight (SightK) over the view every frame
     int sightFrame, sightBand;
+    bool stood;                // paused the last time
+    int stillFrames;           // frames left in which the sight on the screen catches up after the world stopped
     int settle;                // passes over the whole world to do at once: a new or a loaded one is lit from the first frame
     const int SettlePasses = 300, SightBands = 8;
     /// What the camera sees, in cubes: only here do new places open up without delay.
@@ -198,6 +206,14 @@ public partial class FluidSim : IDisposable
         SpoutList = new ComputeBuffer(MaxSpouts, Marshal.SizeOf<SpoutGpu>());
         SpoutResult = new ComputeBuffer(MaxSpouts, 4);
         FlameList = new ComputeBuffer(MaxFlames, Marshal.SizeOf<FlameGpu>());
+        RayList = new ComputeBuffer(MaxRays, Marshal.SizeOf<RayGpu>());
+        RayResult = new ComputeBuffer(MaxRays, 8);
+        CoolList = new ComputeBuffer(MaxCoolers, Marshal.SizeOf<CoolGpu>());
+        CoolResult = new ComputeBuffer(MaxCoolers, 16);
+        BoltList = new ComputeBuffer(MaxBolts, Marshal.SizeOf<BoltGpu>());
+        BoltResult = new ComputeBuffer(MaxBolts, 4);
+        SenseList = new ComputeBuffer(MaxSenses, Marshal.SizeOf<SenseGpu>());
+        SenseResult = new ComputeBuffer(MaxSenses, 8);
         Reveal = new ComputeBuffer(Cubes, 4);
         BlockSum = new ComputeBuffer(256, 4);
         BlockOut = new ComputeBuffer(BlockCubes, 8);
@@ -205,7 +221,7 @@ public partial class FluidSim : IDisposable
             Counters, Args, Mats, Reactions, CellMat, CellTemp, CellFlags, BucketCount, BucketStart, HeatAccum, HeatCell,
             HeatA, HeatB, HeatDelta, WheelBuf, WheelTorque, WheelTemp, StatsBuf, ProbeBuf, SkyRaw, SkyMax, HardTop,
             TileMark, TileKeep, TileAct, ActiveTiles, TileArgs, CollectBuf, Surface,
-            AirRho, AirRhoB, AirTB, AirP, AirVel, AirVelB, AirPart, OpBuf, ConvList, DropMask, ValveMasks, PortList, PortResult, SinkList, SinkTiles, SinkResult, SpoutList, SpoutResult, FlameList, Reveal, LampList, BlockSum, BlockOut };
+            AirRho, AirRhoB, AirTB, AirP, AirVel, AirVelB, AirPart, OpBuf, ConvList, DropMask, ValveMasks, PortList, PortResult, SinkList, SinkTiles, SinkResult, SpoutList, SpoutResult, FlameList, RayList, RayResult, CoolList, CoolResult, Reveal, LampList, BlockSum, BlockOut };
         OpBuf.SetData(new int[(OpSlots + 1) * OpStride]);
 
         Mats.SetData(MatTable);
@@ -271,6 +287,10 @@ public partial class FluidSim : IDisposable
         kLamp = cs.FindKernel("LampK");
         kLampHeat = cs.FindKernel("LampHeatK");
         kFlame = cs.FindKernel("FlameK");
+        kSun = cs.FindKernel("SunK");
+        kCool = cs.FindKernel("CoolK");
+        kGate = cs.FindKernel("GateK");
+        kSense = cs.FindKernel("SenseK");
         kRain = cs.FindKernel("RainK");
         kRest = cs.FindKernel("RestGrid");
         kCopyBlock = cs.FindKernel("CopyBlockK");
@@ -278,7 +298,7 @@ public partial class FluidSim : IDisposable
         foreach (int k in new[] { kClearB, kExt, kScanB, kScanT, kScanA, kScatter, kFinalize, kCopyBack, kDens, kForces, kInteg, kWheel,
                      kUpdateArgs, kHDep, kHInit, kHDiff, kHFin, kHApply, kMelt, kBrushC, kBrushP, kSpawn,
                      kStatsP, kStatsC, kProbe, kSkyRaw, kSkyMax, kHardTop, kReset, kResetAir, kTileReset, kTileBuild, kTileArgs,
-                     kAirP, kAirV, kAirA, kAirC, kAirF, kPowder, kWheelHeat, kMine, kGrab, kDrop, kGrabFluid, kDropFluid, kConvert, kConveyor, kBurn, kPort, kSink, kSpout, kFlame, kSight, kLamp, kLampHeat, kRain, kRest, kCopyBlock })
+                     kAirP, kAirV, kAirA, kAirC, kAirF, kPowder, kWheelHeat, kMine, kGrab, kDrop, kGrabFluid, kDropFluid, kConvert, kConveyor, kBurn, kPort, kSink, kSpout, kFlame, kSun, kCool, kGate, kSense, kSight, kLamp, kLampHeat, kRain, kRest, kCopyBlock })
             BindAll(k);
         SetConstants();
         InitSnap();
@@ -350,6 +370,14 @@ public partial class FluidSim : IDisposable
         cs.SetBuffer(k, "SinkTiles", SinkTiles);
         cs.SetBuffer(k, "SpoutList", SpoutList);
         cs.SetBuffer(k, "FlameList", FlameList);
+        cs.SetBuffer(k, "RayList", RayList);
+        cs.SetBuffer(k, "RayResult", RayResult);
+        cs.SetBuffer(k, "CoolList", CoolList);
+        cs.SetBuffer(k, "CoolResult", CoolResult);
+        cs.SetBuffer(k, "BoltList", BoltList);
+        cs.SetBuffer(k, "BoltResult", BoltResult);
+        cs.SetBuffer(k, "SenseList", SenseList);
+        cs.SetBuffer(k, "SenseResult", SenseResult);
         cs.SetBuffer(k, "SpoutResult", SpoutResult);
         cs.SetBuffer(k, "Reveal", Reveal);
         cs.SetBuffer(k, "LampList", LampList);
@@ -401,6 +429,8 @@ public partial class FluidSim : IDisposable
         cs.SetFloat("ParticleHeatScale", 1f / PartPerCube);
         cs.SetFloat("PartPerCube", PartPerCube);
         cs.SetFloat("ConductScale", 1f);
+        cs.SetFloat("Casing", 0.04f);       // machines of metal: slow to heat through, so they melt from one side ...
+        cs.SetFloat("MeltHeat", 4500f);     // ... and cube by cube: a bronze drill in lava loses the first after 16 s and stands for 30 (-melttest)
         cs.SetFloat("CondenseScale", 2f);    // a wall face now touches the particles of a whole cube
         cs.SetFloat("HeatMix", 0.2f);
         cs.SetFloat("AirCap", 0.05f);        // air stores little heat
@@ -408,7 +438,7 @@ public partial class FluidSim : IDisposable
         cs.SetFloat("AirAmbient", 2f);       // open air near the ground: radiation and unresolved small eddies
         cs.SetFloat("AirAmbientHigh", 3f);   // high above the skyline warm air mixes away: plumes fade out
         cs.SetFloat("BoilerGlow", 3f);
-        cs.SetFloat("DeepSlow", 1f);       // at 0.5 heaps burn hotter and furnaces are no faster: they start on a thin layer
+        cs.SetFloat("DeepSlow", 0.5f);     // at 0.7 a heap of logs lit at a corner goes out: fuel gives its heat slowly (-heaptest)
         cs.SetFloat("FlameAir", 0.1f);     // more, and one burning log heats a bubble of air that lights all within 15 cubes
         cs.SetFloat("AirRefresh", 0.02f);    // air under a roof / underground: warm pockets stay
         cs.SetFloat("FluidAirScale", 0.5f);
@@ -467,6 +497,45 @@ public partial class FluidSim : IDisposable
         flameCount = Mathf.Min(burners, n);
         boilerCount = n - flameCount;
         if (n > 0) FlameList.SetData(list, 0, 0, n);
+    }
+
+    /// Mirrors, right now: what each of the rays lights and warms (SunK). `shade`: the cloud that hides the sun, from - to in
+    /// units. done, if any: the cube hit + 1, lit columns | material << 8 | temperature << 16; null if it could not be read.
+    public void RunRays(List<RayGpu> list, Vector2 shade, Action<Vector2Int[]> done)
+    {
+        int n = Mathf.Min(list.Count, MaxRays);
+        RayList.SetData(list, 0, 0, n);
+        cs.SetVector("SunShade", shade);
+        cs.Dispatch(kSun, n, 1, 1);
+        if (done != null) AsyncGPUReadback.Request(RayResult, n * 8, 0, r => done(r.hasError ? null : r.GetData<Vector2Int>().ToArray()));
+    }
+
+    /// Coolers, right now (CoolK). done, if any: temperature of the cold plate, of the hot one, heat moved.
+    public void RunCoolers(List<CoolGpu> list, Action<Vector4[]> done)
+    {
+        int n = Mathf.Min(list.Count, MaxCoolers);
+        CoolList.SetData(list, 0, 0, n);
+        cs.Dispatch(kCool, n, 1, 1);
+        if (done != null) AsyncGPUReadback.Request(CoolResult, n * 16, 0, r => done(r.hasError ? null : r.GetData<Vector4>().ToArray()));
+    }
+
+    /// Bolts of gates go one cube on or back, right now (GateK). done: 1 for each that has.
+    public void RunBolts(List<BoltGpu> list, Action<uint[]> done)
+    {
+        int n = Mathf.Min(list.Count, MaxBolts);
+        BoltList.SetData(list, 0, 0, n);
+        cs.Dispatch(kGate, n, 1, 1);
+        skyDirty = true;
+        AsyncGPUReadback.Request(BoltResult, n * 4, 0, r => done(r.hasError ? null : r.GetData<uint>().ToArray()));
+    }
+
+    /// What sensors find at their points, right now (SenseK): temperature, cubes with what they look for.
+    public void RunSenses(List<SenseGpu> list, Action<Vector2[]> done)
+    {
+        int n = Mathf.Min(list.Count, MaxSenses);
+        SenseList.SetData(list, 0, 0, n);
+        cs.Dispatch(kSense, n, 1, 1);
+        AsyncGPUReadback.Request(SenseResult, n * 8, 0, r => done(r.hasError ? null : r.GetData<Vector2>().ToArray()));
     }
 
     /// One pass of sight and sky light over a block of cubes.
@@ -550,6 +619,13 @@ public partial class FluidSim : IDisposable
         cs.SetFloat("EvapDepth", Mathf.Max(0.1f, shallowCubes));
         SetMatField(Mat.Water, nameof(MatProps.evaporate), puddleMinutes > 0f ? PuddleRate / (puddleMinutes * 60f) : 0f);
     }
+    /// Around springs water dries up slower: middle, radius squared, how fast (Springs.cs).
+    public void SetSprings(Vector4[] auras, int count)
+    {
+        cs.SetVectorArray("SpringAura", auras);
+        cs.SetInt("SpringCount", count);
+    }
+
     const float PuddleRate = 5f;       // measured by -evaptest: the last drops of a puddle of ~25 go after `puddleMinutes`
 
     /// Loads the world: a material and flags per cube, and the terrain surface (units, per unit column) used for the backdrop.
@@ -683,12 +759,14 @@ public partial class FluidSim : IDisposable
     }
 
     /// Build tool: fills the cubes of an n x n tile at cube (cx, cy) whose mask bit (y * n + x, y up) is set,
-    /// but only those that are empty, so overlapping shapes cost only the new part.
-    public void BuildShape(int cx, int cy, int n, ulong mask, int mat, int flags = 1)
+    /// but only those that are empty, so overlapping shapes cost only the new part. `paid`: what each cube has cost, in
+    /// cubes of the material (BuildCatalog.PaidPerCube); 0: as a wall.
+    public void BuildShape(int cx, int cy, int n, ulong mask, int mat, int flags = 1, float paid = 0f)
     {
         SetBrush(new Vector2((cx + n * 0.5f) * Cube, (cy + n * 0.5f) * Cube), 1e6f, mat, 3, 0, cx, cy, n, n);
         SetMask(n, mask);
         cs.SetInt("BuildFlags", flags);
+        cs.SetFloat("BuildPaid", paid);
         Dispatch2D(kBrushC, n, n);
         skyDirty = true;
     }
@@ -803,15 +881,39 @@ public partial class FluidSim : IDisposable
         skyDirty = true;
     }
 
-    /// Looks at the built cubes of a w x h block: done(counts) with [m] cubes of material m, [Mat.Count + m] those of
-    /// them that burn. False when no result slot is free.
-    public bool CountBuilt(int cx, int cy, int w, int h, Action<int[]> done)
+    /// The built cubes of an n x n block all melt at once, at `temp` or a little over their melting point; what cannot melt goes.
+    public void MeltDown(int cx, int cy, int n, ulong mask, float temp)
+    {
+        SetBlock(cx, cy, n, n);
+        cs.SetInt("ToolMode", 6);
+        cs.SetInt("ToolUseMask", 1);
+        SetMask(n, mask);
+        cs.SetFloat("ToolTemp", temp);
+        Dispatch2D(kMine, n, n);
+        skyDirty = true;
+    }
+
+    /// Repair: whatever is in the masked cubes of an n x n block and nobody built is removed (also metal that has set
+    /// there); done(counts), and `then` runs right after the removal is queued.
+    public void ClearPlace(int cx, int cy, int n, ulong mask, Action<int[]> done, Action then) =>
+        WhenSlotFree(() =>
+        {
+            if (!CountedMine(7, cx, cy, n, n, n, mask, done)) return false;
+            then();
+            return true;
+        });
+
+    /// Looks at the cubes of a machine's body in a w x h block (4 x 4 if a mask is given): done(counts) with [m] cubes of
+    /// material m, [Mat.Count + m] those of them that burn, [0] the highest temperature and [Mat.Count] the sum of all.
+    /// False when no result slot is free.
+    public bool CountBuilt(int cx, int cy, int w, int h, Action<int[]> done, ulong mask = ulong.MaxValue)
     {
         int s = TakeSlot();
         if (s < 0) return false;
         SetBlock(cx, cy, w, h);
         cs.SetInt("ToolMode", 5);
-        cs.SetInt("ToolUseMask", 0);
+        cs.SetInt("ToolUseMask", mask == ulong.MaxValue ? 0 : 1);
+        SetMask(w, mask);
         Dispatch2D(kMine, w, h);
         ReadSlot(s, done);
         return true;
@@ -1158,21 +1260,14 @@ public partial class FluidSim : IDisposable
 
     void UpdateWheels()
     {
-        // a wheel whose hottest sector passed its material's melting point breaks as a whole
-        foreach (var w in breaking)
+        // a wheel whose hottest sector passed its material's melting point breaks as a whole (no free result slot: next frame)
+        for (int i = breaking.Count - 1; i >= 0; i--)
         {
-            var m = MatTable[w.mat];
+            var w = breaking[i];
+            if (Wheels.List.Contains(w) && !PourWheel(w)) continue;
             Wheels.Remove(w);
-            if (m.hotTo == 0) continue;
-            float step = Mathf.PI * 2f / w.blades;
-            for (int b = 0; b < w.blades; b++)
-            {
-                var dir = new Vector2(Mathf.Cos(w.angle + b * step), Mathf.Sin(w.angle + b * step));
-                for (float r = w.hub; r < w.radius; r += 3f) Paint(w.center + dir * r, 1.5f, m.hotTo);
-            }
-            Paint(w.center, w.hub, m.hotTo);
+            breaking.RemoveAt(i);
         }
-        breaking.Clear();
         if (Wheels.TempsDirty) Wheels.UploadTemps(WheelTemp);
         if (Wheels.Count == 0) return;
         cs.SetInt("WheelCount", Wheels.Count);
@@ -1186,6 +1281,35 @@ public partial class FluidSim : IDisposable
             foreach (var w in Wheels.List)
                 if (MatTable[w.mat].hotTo != 0 && w.MaxTemp > MatTable[w.mat].hotT && !breaking.Contains(w)) breaking.Add(w);
         });
+    }
+
+    /// A wheel runs out: as much melt as was paid for it, along the blades; what finds no room there (steam, water)
+    /// anywhere within its reach.
+    bool PourWheel(WheelSystem.Wheel w)
+    {
+        var m = MatTable[w.mat];
+        int R = Mathf.CeilToInt(w.radius / Cube) + 1, side = 2 * R + 1;
+        var block = new RectInt(Mathf.FloorToInt(w.center.x / Cube) - R, Mathf.FloorToInt(w.center.y / Cube) - R, side, side);
+        uint[] Cells(bool all)
+        {
+            var mask = new uint[(side * side + 31) / 32];
+            for (int k = 0; k < side * side; k++)
+            {
+                var d = new Vector2(block.x + k % side + 0.5f, block.y + k / side + 0.5f) * Cube - w.center;
+                bool on = d.magnitude < (all ? w.radius : w.hub);
+                for (int b = 0; b < w.blades && !on && d.magnitude < w.radius; b++)
+                {
+                    float a = w.angle + b * Mathf.PI * 2f / w.blades;
+                    var dir = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                    on = Vector2.Dot(d, dir) > 0f && Mathf.Abs(d.x * dir.y - d.y * dir.x) < 0.5f * Cube;
+                }
+                if (on) mask[k >> 5] |= 1u << (k & 31);
+            }
+            return mask;
+        }
+        int parts = Mathf.RoundToInt(BuildCatalog.CubePrice(w.Area / (Cube * Cube)) * PartPerCube);
+        float temp = m.hotT + 40f;          // MELT_OVER
+        return DropInto(block, Cells(false), m.hotTo, parts, temp, put => { if (put < parts) DropInto(block, Cells(true), m.hotTo, parts - put, temp, _ => { }); });
     }
 
     // ------------------------------------------------------------ simulation
@@ -1211,6 +1335,12 @@ public partial class FluidSim : IDisposable
             const int band = CubesH / SightBands;
             Look(new RectInt(0, sightBand++ % SightBands * band, CubesW, band));
             if (sightFrames-- > 0) Look(View);
+            // the shadow of what moved last would go on creeping in a pause: it gets where it is going within a few frames
+            if (paused && !stood) stillFrames = 6;
+            stood = paused;
+            if (!paused) stillFrames = 0;
+            for (int k = 0; k < 40 && stillFrames > 0; k++) Look(View);
+            if (stillFrames > 0) stillFrames--;
         }
         GpuTimer.Mark("Sight");
         if (Wheels.StateDirty) Wheels.Upload(WheelBuf, MatTable);
@@ -1293,7 +1423,7 @@ public partial class FluidSim : IDisposable
         cs.SetInt("PowderPass", 4 | (frame & 1) | (frame & 2));      // and what floats up: one of the two halves a frame
         DispatchTiles(kPowder);
         // conveyors: each belt picks its own steps by its speed; the frames between only keep loaded belts awake
-        cs.SetInt("ConveyorFrame", frame);
+        cs.SetInt("ConveyorFrame", frame % ConveyorWrap);
         DispatchTiles(kConveyor);
         UpdateWheels();
         RefreshArgs();

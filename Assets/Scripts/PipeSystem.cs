@@ -80,7 +80,8 @@ public partial class PipeSystem
         public Vector2Int at;
         public Pipe pipe;
         public bool busy;                       // there is something it could lift
-        public float Wants => busy ? PumpWatts : 0f;
+        public bool Off;                        // told to stand still by a signal
+        public float Wants => busy && !Off ? PumpWatts : 0f;
         public float Power { get; set; }
     }
 
@@ -252,7 +253,7 @@ public partial class PipeSystem
         foreach (var p in Pipes) if (p.live) free.Add(p);
         Reach(u => Lift);
         foreach (var u in Pumps) u.busy = u.pipe.live && (u.pipe.slugs.Count > 0 || Fed(u.pipe));
-        Reach(u => u.Power >= PowerSystem.Dead ? Lift : 0f);
+        Reach(u => !u.Off && u.Power >= PowerSystem.Dead ? Lift : 0f);
         float flow = Upgrades.Now.Flow;
         foreach (var p in Pipes) p.speed = flow;
         // a weak pump: everything behind and before it goes at its pace
@@ -263,7 +264,7 @@ public partial class PipeSystem
             {
                 if (!p.live || free.Contains(p)) continue;
                 float s = p.speed;
-                foreach (var u in Pumps) if (u.pipe == p && u.Power >= PowerSystem.Dead) s = Mathf.Min(s, u.Power * flow);
+                foreach (var u in Pumps) if (u.pipe == p && !u.Off && u.Power >= PowerSystem.Dead) s = Mathf.Min(s, u.Power * flow);
                 foreach (var q in p.to.outs) if (q.live) s = Mathf.Min(s, Mathf.Max(q.speed, 0.05f));
                 foreach (var q in p.from.ins) if (q.live) s = Mathf.Min(s, Mathf.Max(q.speed, 0.05f));
                 if (s < p.speed - 1e-4f) { p.speed = s; more = true; }

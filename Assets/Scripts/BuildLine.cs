@@ -82,7 +82,8 @@ public class CubeView
 ///   the slope needs, also those in the way of its load. So its load falls onto the slope and goes on with it.
 /// - A belt drawn back from the end of another one is a switchback (TurnAt): it goes the way of the mouse.
 /// - Snapping (Snap, key C) moves what is on the cursor a few cubes to where it fits: line ends to ports, to the ends of
-///   lines and up to walls, shapes flush to what stands there, machines onto the ground and to belts at their ports.
+///   lines and up to walls, shapes flush to what stands there, machines onto the ground, to belts at their ports and with
+///   their ports against those of other machines and drills (Docks), turning them the right way for it (SnapTurned).
 public partial class BuildUI
 {
     public bool Snap = true;
@@ -259,7 +260,9 @@ public partial class BuildUI
             foreach (var k in l.looks) { w.Write(k.Key); w.Write(k.Value); }
         };
         if (!free) site.cancel = () => Machines.UnbookCubes(l.item, l.net, l.need);
-        void Build() { foreach (var k in l.looks) sim.BuildShape(lo.x, lo.y, M, k.Value, l.mat, k.Key); }
+        // a wooden belt is paid with planks, not with logs as walls are
+        float Paid(int flags) => (flags & BuildCatalog.FlagConveyor) != 0 ? BuildCatalog.WallPaid(sim.MatTable, l.mat, BuildCatalog.PaidWith(l.mat, (uint)flags)) : 0f;
+        void Build() { foreach (var k in l.looks) sim.BuildShape(lo.x, lo.y, M, k.Value, l.mat, k.Key, Paid(k.Key)); }
         void Fill() { if (l.build != 0) sim.ClearLoose(lo.x, lo.y, M, M, l.build, counts => Machines.Spill(site.Above, counts), Build); }
         site.finish = () =>
         {
@@ -305,7 +308,7 @@ public partial class BuildUI
             }
         if (belt)
             foreach (var d in Drills.List)
-                for (int side = -1; side <= 1; side += 2) Try(new Anchor { cube = DrillSystem.Foot(d.pos, side), side = side, flow = side });
+                for (int side = -1; side <= 1; side += 2) Try(new Anchor { cube = DrillSystem.BeltFoot(d.pos, d.w, side), side = side, flow = side });
         for (int y = p.y - r; y <= p.y + r; y++)
         for (int x = p.x - r - 1; x <= p.x + r + 1; x++)
         {
@@ -512,20 +515,43 @@ public partial class BuildUI
     }
 
     readonly Dictionary<(BuildCatalog.Item, int), Outline> outlines = new Dictionary<(BuildCatalog.Item, int), Outline>();
-    (BuildCatalog.Item, int, Vector2Int, int) snapKey;
-    Vector2Int snapResult;
+    readonly Dictionary<(BuildCatalog.Item, int, Vector2Int, int), (Vector2Int at, float links)> snapped = new Dictionary<(BuildCatalog.Item, int, Vector2Int, int), (Vector2Int, float)>();
+    float snapScore;                // Links of the place found last
+    int autoTurn = -1;              // the turn snapping has chosen for the ghost (-1: the player's)
+    bool handTurn;                  // R was pressed since the item was picked: its turn is the player's own
+
+    /// Where the ghost snaps to. Until the player turns it with R it may also turn by itself: to where goods can come in
+    /// from what stands there, or go out into it.
+    Vector2Int SnapTurned(BuildCatalog.Item it, int rot, Vector2Int raw)
+    {
+        var at = SnapPos(it, rot, raw);
+        bool valve = it.kind == BuildCatalog.Kind.Valve;
+        if (handTurn || stroke || !(valve || IsMachine(it)) || Loose(it)) return at;
+        float own = snapScore, best = own;
+        int turns = valve || it.kind == BuildCatalog.Kind.Crossing ? 4 : 2;
+        for (int k = 1; k < turns; k++)
+        {
+            int other = (rot + k) % turns;
+            var p = SnapPos(it, other, raw);
+            if (snapScore < 40f || snapScore < best + 20f) continue;
+            best = snapScore; at = p; autoTurn = other;
+        }
+        return at;
+    }
 
     /// The best place within a few cubes of `raw`: touching as much as possible, overlapping nothing. Over a wall that
     /// would be replaced it lines up with it instead.
     Vector2Int SnapPos(BuildCatalog.Item it, int rot, Vector2Int raw)
     {
         var key = (it, rot, raw, view.Stamp);
-        if (snapKey.Equals(key)) return snapResult;
-        bool machine = IsMachine(it), drill = it.kind == BuildCatalog.Kind.Drill;
+        if (snapped.TryGetValue(key, out var was)) { snapScore = was.links; return was.at; }
+        if (snapped.Count > 8) snapped.Clear();
+        PortsNear(raw);
+        bool machine = IsMachine(it), drill = IsDrill(it);
         if (!outlines.TryGetValue((it, rot), out var o))
         {
             if (machine) { var s = MachineSystem.CubesOf(KindOf(it)); o = new Outline(s.x, s.y, (x, y) => MachineSystem.Body(KindOf(it), (rot & 1) == 1, x, y)); }
-            else if (drill) o = new Outline(DrillSystem.BowlW, DrillSystem.Height, DrillSystem.Body);
+            else if (drill) { int w = ShaftW(it); o = new Outline(w + 2, DrillSystem.Height, (x, y) => DrillSystem.Body(w, x, y)); }
             else { var c = BuildCatalog.CellsFor(it, rot); o = new Outline(N, N, (x, y) => c[y * N + x]); }
             outlines[(it, rot)] = o;
         }
@@ -535,24 +561,78 @@ public partial class BuildUI
         bool replace = !machine && !drill && 2 * Over(raw) >= o.cubes.Count;
         int r = machine || drill ? SnapRadius : ShapeSnapRadius;
         float best = float.MinValue;
+        snapScore = 0f;
         var at = raw;
         for (int dy = -r; dy <= r; dy++)
         for (int dx = -r; dx <= r; dx++)
         {
             var p = raw + new Vector2Int(dx, dy);
             int over = Over(p);
-            float score = -0.6f * Mathf.Sqrt(dx * dx + dy * dy);
+            float score = -0.6f * Mathf.Sqrt(dx * dx + dy * dy), links = 0f;
             if (replace) score += over;
             else
             {
                 score -= (machine || drill ? 8f : 2f) * over;
                 foreach (var q in o.around) if (!Buildable(view.MatAt(p + shift + q))) score += 1f;
-                score += Links(it, rot, p, o);
+                links = Links(it, rot, p, o) + Docks(it, rot, p);
+                score += links;
             }
-            if (score > best + 1e-3f) { best = score; at = p; }
+            if (score > best + 1e-3f) { best = score; at = p; snapScore = over > 0 ? 0f : links; }
         }
-        snapKey = key;
-        return snapResult = at;
+        snapped[key] = (at, snapScore);
+        return at;
+    }
+
+    // ports of what stands near the ghost; m: null for the outlets of a drill
+    readonly List<(Vector2Int cube, int side, bool output, Machine m, Port p)> nearPorts = new List<(Vector2Int, int, bool, Machine, Port)>();
+
+    void PortsNear(Vector2Int at)
+    {
+        nearPorts.Clear();
+        bool Near(Vector2Int q) => Mathf.Abs(q.x - at.x) < 40 && Mathf.Abs(q.y - at.y) < 40;
+        foreach (var m in Machines.List)
+            foreach (var p in m.ports) if (Near(p.cube)) nearPorts.Add((p.cube, p.dir == 1 ? -1 : 1, p.output, m, p));
+        foreach (var d in Drills.List)
+            for (int side = -1; side <= 1; side += 2)
+                if (Near(d.pos)) nearPorts.Add((DrillSystem.PortCube(d.pos, d.w, side), side, true, null, null));
+    }
+
+    /// Outlets that would stand right in front of an inlet, of what is there or of the ghost, if goods could really go that
+    /// way: what comes out of the one is taken by the other. A valve belongs to the port it leads to or from.
+    float Docks(BuildCatalog.Item it, int rot, Vector2Int p)
+    {
+        float score = 0;
+        if (it.kind == BuildCatalog.Kind.Valve)
+        {
+            int way = ValveSystem.DirOf(rot).x;
+            if (way == 0) return 0f;
+            var cells = BuildCatalog.CellsFor(it, rot);
+            foreach (var w in nearPorts)
+            {
+                var q = w.cube + new Vector2Int(w.side, 0) - p;
+                if (q.x < 0 || q.y < 0 || q.x >= N || q.y >= N || !cells[q.y * N + q.x] || way != (w.output ? w.side : -w.side)) continue;
+                score += q.y > 0 && cells[(q.y - 1) * N + q.x] ? 41f : 40f;
+            }
+            return score;
+        }
+        bool drill = IsDrill(it);
+        if (!drill && !IsMachine(it)) return 0f;
+        var ghost = drill ? null : MachineSystem.Ghost(KindOf(it), rot);
+        void Port(Vector2Int cube, int side, bool output, Port own)
+        {
+            foreach (var w in nearPorts)
+            {
+                int up = w.cube.y - cube.y;
+                if (w.output == output || w.side != -side || w.cube.x != cube.x + side || up < -1 || up > 1) continue;
+                ulong gives = output ? Machines.Offers(ghost, own) : Machines.Offers(w.m, w.p), takes = output ? Machines.Accepts(w.m, w.p) : Machines.Accepts(ghost, own);
+                if ((gives & takes) != 0) score += up == 0 ? 45f : 41f;
+            }
+            var v = Valves.AtCube(cube + new Vector2Int(side, 0));
+            if (v != null && v.Dir.x == (output ? side : -side)) score += 40f;
+        }
+        if (drill) for (int side = -1; side <= 1; side += 2) Port(DrillSystem.PortCube(p, ShaftW(it), side), side, true, null);
+        else foreach (var g in ghost.ports) Port(p + g.cube, g.dir == 1 ? -1 : 1, g.output, g);
+        return score;
     }
 
     /// Belts and troughs that would meet a port of a machine or the side of a valve, or run on over it.
@@ -575,10 +655,10 @@ public partial class BuildUI
                     if (t == 1 || ((l & BuildCatalog.FlagLeft) != 0 ? -1 : 1) == (f.output ? f.side : -f.side)) score += off == 0 ? 40f : 36f;
                 }
             }
-        else if (it.kind == BuildCatalog.Kind.Drill)
+        else if (IsDrill(it))
             for (int side = -1; side <= 1; side += 2)
             {
-                var q = DrillSystem.Foot(p, side);
+                var q = DrillSystem.BeltFoot(p, ShaftW(it), side);
                 uint l = view.FlagsAt(q);
                 if ((l & BuildCatalog.FlagConveyor) != 0 && ((l & BuildCatalog.FlagLeft) != 0 ? -1 : 1) == side && Buildable(view.MatAt(q + up))) score += 40f;
             }

@@ -135,11 +135,13 @@ public partial class SandboxApp
         pipeLog += $" undo={Paid()}";
         build.PlacePipe(P(60, 60), P(100, 60), Mat.Copper);
         build.PlacePump(P(80, 60));
+        testHover = new Vector2(x + 70, y + 60) * C;        // what hangs behind is taken only where the mouse sees no wall
         yield return Ticks(0.5f);
         pipeLog += $" pump={Paid()}";
         tools.Dismantle(new Vector2(x + 70, y + 60) * C, BuildUI.CubeAt(new Vector2(x + 70, y + 60) * C));
         yield return Ticks(0.5f);
         pipeLog += $" back={Paid()} left={pipes.Pumps.Count} done";
+        testHover = null;
     }
 
     /// One thing the player does, so that it can be undone.

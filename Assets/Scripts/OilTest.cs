@@ -9,8 +9,10 @@ using UnityEngine;
 public partial class SandboxApp
 {
     bool oilTest, firebox = true, burnerOnly;
-    int startFuel = Mat.Wood;
+    int startFuel = Mat.Logs;       // not blocks of wood: a wall holds only the heat of the few logs it was built of
     string oilLog = "";
+    bool columnTest;
+    string columnLog = "";
 
     /// The whole chain; cx: the column's left side. Returns the column and its burner.
     (Machine column, Machine burner) Refinery(int cx, int y, bool whole = true)
@@ -66,6 +68,56 @@ public partial class SandboxApp
         if (b.fluids[0].tank.Total < 10) b.fluids[0].tank.Put(Mat.Mazut, 10, 60f);
     };
 
+    /// Columns side by side (-columntest), each over a fire of its own fuel lit with the torch: what warms one up and what does not.
+    IEnumerator ColumnRun()
+    {
+        const int C = FluidSim.Cube, Step = 26;
+        yield return Ticks(0.5f);
+        ForgetWorld(); sim.Clear(); weather.Reset();
+        int y = GroundY;
+        void Fill(int x, int cy, int w, int h, int mat, bool natural = false) => sim.FillRect(new RectInt(x * C, cy * C, w * C, h * C), mat, natural || MaterialDB.IsPowder(mat));
+        // rows of fuel; box: the column stands on walls, as over a burner
+        var fires = new (string name, int mat, int rows, bool box)[] { ("torch", 0, 0, true), ("wood", Mat.Wood, 1, true), ("logs", Mat.Logs, 1, true), ("logs2", Mat.Logs, 2, true),
+            ("planks", Mat.Planks, 1, true), ("coal", Mat.CoalLump, 1, true), ("open", Mat.Logs, 1, false) };
+        int n = fires.Length, x0 = EngineX(0) + ScenePresets.SceneW / C / 2 - n * Step / 2;
+        Fill(x0 - 30, y - 20, n * Step + 60, 20, Mat.Stone, true);
+        var towers = new Machine[n];
+        var warm = new float[n]; var peak = new float[n]; var held = new float[n];
+        for (int i = 0; i < n; i++)
+        {
+            int x = x0 + i * Step;
+            towers[i] = machines.Add(MachineKind.Column, new Vector2Int(x, y + 4), 0, Mat.Steel);
+            Fill(x, y, 8, 2, Mat.Stone);                                                    // as high as a burner
+            if (fires[i].box) { Fill(x - 1, y, 1, 4, Mat.Stone); Fill(x + 8, y, 1, 4, Mat.Stone); }
+            if (fires[i].rows > 0) Fill(x, y + 2, 8, fires[i].rows, fires[i].mat);
+        }
+        ppc = 8f; camPos = new Vector2((x0 + n * Step / 2) * C, (y + 14) * C) - new Vector2(Screen.width, Screen.height) * 0.5f / ppc;
+        yield return Ticks(1f);
+        float t0 = GameClock.Now;
+        for (int t = 0; t < 240; t++)
+        {
+            // only the fuel: a torch as wide as the player's warms the bottom of the column by itself
+            for (int i = 0; i < n; i++) sim.Ignite(new Vector2(x0 + i * Step + 0.5f + t % 8, y + 2.5f) * C, 0.8f, fires[i].mat == Mat.CoalLump ? 560f : FluidSim.IgniteCap, 20000f);     // coal: the torch of level 3
+            yield return null;
+        }
+        bool shot = false;
+        while (GameClock.Now - t0 < 150f)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                float at = towers[i].column.temp;
+                peak[i] = Mathf.Max(peak[i], at);
+                if (warm[i] == 0f && at >= MachineSystem.ColumnWarm) warm[i] = GameClock.Now - t0;
+                if (at >= MachineSystem.ColumnWarm) held[i] += 0.5f;
+            }
+            if (!shot && GameClock.Now - t0 > 12f) { shot = true; ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, "column_fires.png")); }
+            yield return Ticks(0.5f);
+        }
+        columnLog = string.Join(" ", Enumerable.Range(0, n).Select(i => $"{fires[i].name}:{(warm[i] > 0f ? $"{warm[i]:0}s+{held[i]:0}" : "no")}/{peak[i]:0}")) + " done";
+        yield return Ticks(1.2f);
+        quitFrames = 3;
+    }
+
     IEnumerator OilRun()
     {
         const int C = FluidSim.Cube;
@@ -114,14 +166,14 @@ public partial class SandboxApp
         Shot("oil_cold.png");
         yield return Ticks(0.2f);
 
-        // 2. a layer of wood on the burner, as wide as the column
-        Fill(cx, y + 2, 8, 1, startFuel);
-        float t0 = GameClock.Now;
+        // 2. a layer of firewood on the burner, as wide as the column
+        Fill(cx, y + 2, 8, 1, startFuel, MaterialDB.IsPowder(startFuel));
+        float t0 = GameClock.Now, top = 0f;
         for (int t = 0; t < 240; t++) { sim.Ignite(new Vector2(cx + 1 + 3 * (t % 3), y + 2.5f) * C, 4f); yield return null; }      // with the player's torch
         yield return Ticks(6f);
         Shot("oil_fire.png");
-        for (int k = 0; c.temp < MachineSystem.ColumnWarm && GameClock.Now - t0 < 60f; k++) { if (k % 20 == 0) Debug.Log($"oil fire {k / 4} T={c.temp:0}"); yield return Ticks(0.25f); }
-        oilLog += $" | warmIn={GameClock.Now - t0:0}s";
+        for (int k = 0; c.temp < MachineSystem.ColumnWarm && GameClock.Now - t0 < 60f; k++) { if (k % 20 == 0) Debug.Log($"oil fire {k / 4} T={c.temp:0}"); top = Mathf.Max(top, c.temp); yield return Ticks(0.25f); }
+        oilLog += $" | warmIn={GameClock.Now - t0:0}s/{Mathf.Max(top, c.temp):0}";
         while (c.made == 0 && GameClock.Now - t0 < 90f) yield return Ticks(0.25f);
         oilLog += $" firstIn={GameClock.Now - t0:0}s";
         yield return Ticks(20f);

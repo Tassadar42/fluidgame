@@ -61,6 +61,7 @@ public partial class PowerSystem
     public readonly List<Wire> Wires = new List<Wire>();
     public readonly List<Net> Nets = new List<Net>();
     public WheelSystem.Wheel Selected;
+    const float HoldDrag = 30f;                                  // of a turbine a signal holds: it stands within a moment
     const float LowCharge = 0.15f;                               // of all accumulators of a net: time to say so
     public Func<bool> Free = () => false;                        // everything runs without current
     public PipeSystem Pipes;                                     // its pumps need current
@@ -82,7 +83,7 @@ public partial class PowerSystem
     public static float RingOf(float hub) => Mathf.Max(6f, hub * 1.5f + 2f);
 
     public static Vector2 WheelClamp(Vector2 center, float radius) => center + new Vector2(0f, RingOf(WheelSystem.HubOf(radius)));
-    public static Vector2 DrillClamp(Vector2Int pos) => new Vector2(pos.x + BuildCatalog.N + 0.5f, pos.y + DrillSystem.Floor + 0.5f) * C;
+    public static Vector2 DrillClamp(Vector2Int pos, int w) => new Vector2(pos.x + w + 0.5f, pos.y + DrillSystem.Floor + 0.5f) * C;
     public static Vector2 MachineClamp(MachineKind kind, Vector2Int origin) { var s = MachineSystem.CubesOf(kind); return new Vector2(origin.x + s.x * 0.5f, origin.y + s.y) * C; }
     public static Vector2 PoleClamp(Vector2Int pos) => new Vector2(pos.x + PoleW * 0.5f, pos.y + PoleH - 0.2f) * C;
     public static bool Wired(MachineKind kind, int mat) => kind == MachineKind.Accumulator || MachineSystem.PriceOf(kind, mat).watts > 0f;
@@ -92,7 +93,7 @@ public partial class PowerSystem
     {
         WheelSystem.Wheel w => w.dynamo != 0 ? WheelClamp(w.center, w.radius) : (Vector2?)null,
         Machine m => Wired(m.kind, m.mat) ? MachineClamp(m.kind, m.origin) : (Vector2?)null,
-        DrillSystem.Drill d => d.Price.watts > 0f ? DrillClamp(d.pos) : (Vector2?)null,
+        DrillSystem.Drill d => d.Price.watts > 0f ? DrillClamp(d.pos, d.w) : (Vector2?)null,
         Pole p => PoleClamp(p.pos),
         PipeSystem.Pump u => PipeSystem.Clamp(u.at),
         _ => null,
@@ -142,7 +143,7 @@ public partial class PowerSystem
     {
         WheelSystem.Wheel w => Vector2.Distance(w.center, p) < RingOf(w.hub),
         Machine m => m.Rect.Contains(BuildUI.CubeAt(p)),
-        DrillSystem.Drill d => DrillSystem.Footprint(d.pos).Contains(BuildUI.CubeAt(p)),
+        DrillSystem.Drill d => d.Foot.Contains(BuildUI.CubeAt(p)),
         Pole l => l.Rect.Contains(BuildUI.CubeAt(p)),
         PipeSystem.Pump u => Pipes.PumpAt(p) == u,
         _ => false,
@@ -236,7 +237,7 @@ public partial class PowerSystem
         foreach (var d in drills.List) d.Power = alone;
         foreach (var m in machines.List) m.Power = alone;
         foreach (var u in Pipes.Pumps) u.Power = alone;
-        foreach (var w in sim.Wheels.List) w.drag = w.watts = w.could = 0f;
+        foreach (var w in sim.Wheels.List) { w.watts = w.could = 0f; w.drag = w.held ? HoldDrag : 0f; }
         foreach (var n in Nets)
         {
             Share(n, dt);
@@ -250,18 +251,23 @@ public partial class PowerSystem
     void Share(Net n, float dt)
     {
         n.could = n.asked = n.stored = 0f;
-        foreach (var w in n.dynamos) { w.could = CouldMake(w); n.could += w.could; }
+        foreach (var w in n.dynamos) { w.could = w.held ? 0f : CouldMake(w); n.could += w.could; }
         foreach (var u in n.users) n.asked += u.Wants;
-        foreach (var c in n.cells) n.stored += c.charge;
-        n.room = n.cells.Count * Room;
+        int live = 0;
+        foreach (var c in n.cells) if (!c.Off) { n.stored += c.charge; live++; }       // one switched off by a signal keeps what it has
+        n.room = live * Room;
         float space = Mathf.Max(0f, n.room - n.stored), load = n.could > 0f ? Mathf.Min(1f, (n.asked + space / dt) / n.could) : 0f;
         n.made = n.could * load;
-        foreach (var w in n.dynamos) { { float part = Part(w); w.drag = sim.Wheels.Friction * Brake * part * part * load; } w.watts = w.could * load; w.dynamoLoad = load; }
+        foreach (var w in n.dynamos) if (!w.held) { { float part = Part(w); w.drag = sim.Wheels.Friction * Brake * part * part * load; } w.watts = w.could * load; w.dynamoLoad = load; }
         n.used = Mathf.Min(n.asked, n.made + n.stored / dt);
         float share = n.Share, more = (n.made - n.used) * dt;
         foreach (var u in n.users) u.Power = share;
-        if (more > 0f && space > 0f) foreach (var c in n.cells) c.charge = Mathf.Min(Room, c.charge + more * Mathf.Max(0f, Room - c.charge) / space);
-        else if (more < 0f && n.stored > 0f) foreach (var c in n.cells) c.charge = Mathf.Max(0f, c.charge * (1f + more / n.stored));
+        foreach (var c in n.cells)
+        {
+            if (c.Off) continue;
+            if (more > 0f && space > 0f) c.charge = Mathf.Min(Room, c.charge + more * Mathf.Max(0f, Room - c.charge) / space);
+            else if (more < 0f && n.stored > 0f) c.charge = Mathf.Max(0f, c.charge * (1f + more / n.stored));
+        }
         Made += n.made * dt;
         Used += n.used * dt;
     }
@@ -271,7 +277,7 @@ public partial class PowerSystem
         sim.Wheels.Friction * Brake * sim.Wheels.Inertia(w) * Mathf.Min(w.omega * w.omega, Rated * Rated) * Gain * Upgrades.Now.Coil * (w.dynamo == Mat.Steel ? SteelGain : 1f);
 
     // ------------------------------------------------------------ geometry of a wire
-    static float Sag(Vector2 a, Vector2 b) => 0.8f + Vector2.Distance(a, b) * 0.06f;
+    public static float Sag(Vector2 a, Vector2 b) => 0.8f + Vector2.Distance(a, b) * 0.06f;
     public static Vector2 At(Vector2 a, Vector2 b, float t) => Vector2.Lerp(a, b, t) - new Vector2(0f, 4f * Sag(a, b) * t * (1f - t));
     public static Vector2 At(Wire w, float t) => At(w.from, w.to, t);
 
@@ -335,9 +341,9 @@ public partial class PowerSystem
             Gfx.Frame(r, new Color(1f, 0.8f, 0.35f, 0.8f), 2f);
         }
         if (clamps) foreach (var (_, at) in Clamps()) DrawClamp(at, false);
-        // a flash over what stands without current
-        if (Mathf.Repeat(Time.unscaledTime, 1.1f) > 0.75f) return;
-        foreach (var d in drills.List) if (Starves(d, d.Price)) DrawBolt(DrillClamp(d.pos));
+        // a flash over what stands without current; in a pause it stays on
+        if (!GameClock.Paused && Mathf.Repeat(Time.unscaledTime, 1.1f) > 0.75f) return;
+        foreach (var d in drills.List) if (Starves(d, d.Price)) DrawBolt(DrillClamp(d.pos, d.w));
         foreach (var m in machines.List) if (Starves(m, m.Price)) DrawBolt(m.Center);
         foreach (var u in Pipes.Pumps) if (Starves(u, null)) DrawBolt((Vector2)u.at * C);
     }
@@ -413,7 +419,7 @@ public partial class PowerSystem
         Color none = new Color(1f, 0.4f, 0.3f), idle = new Color(0.6f, 0.62f, 0.66f);
         string Takes(IPowered u, BuildCatalog.Option o) => o.boost > 1f && NetOf(u) == null ? $"с током ×{o.boost:0.#}" : $"−{Watts(u.Wants * u.Power)}" + (u.Power < 0.98f ? $" из {u.Wants:0}" : "");
         foreach (var w in sim.Wheels.List) if (w.dynamo != 0) Tag(w.center, NetOf(w) == null ? "не подключено" : "+" + Watts(w.watts), NetOf(w)?.color ?? none, 0f);
-        foreach (var d in drills.List) if (d.Price.watts > 0f) Tag(DrillClamp(d.pos), Takes(d, d.Price), NetOf(d)?.color ?? (d.Price.boost > 1f ? idle : none), 14f);
+        foreach (var d in drills.List) if (d.Price.watts > 0f) Tag(DrillClamp(d.pos, d.w), Takes(d, d.Price), NetOf(d)?.color ?? (d.Price.boost > 1f ? idle : none), 14f);
         foreach (var m in machines.List)
         {
             if (m.kind == MachineKind.Accumulator) Tag(m.Center, Joules(m.charge), NetOf(m)?.color ?? none, 0f);

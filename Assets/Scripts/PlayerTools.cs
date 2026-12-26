@@ -21,9 +21,10 @@ using UnityEngine;
 /// - Deconstruction removes what the player built: a building site (gives back what was brought), a machine
 ///   under the cursor (only the machine), else the built cubes of a 4 x 4 block around the cursor. The price goes back to a storage that
 ///   keeps that material, else onto the ground. A storage with goods inside is refused.
+/// - Repair: Repair.cs.
 public partial class PlayerTools
 {
-    public enum Tool { None, Grab, Mine, Deconstruct, Ignite }
+    public enum Tool { None, Grab, Mine, Deconstruct, Ignite, Repair }
 
     public const float HitInterval = 0.2f;     // 5 hits per second of the game
     public const float DamageForget = 60f;     // seconds without hits before a cube heals
@@ -41,6 +42,7 @@ public partial class PlayerTools
     public MachineSystem Machines;
     public ConstructionSystem Sites;
     public LampSystem Lamps;
+    public SignalSystem Signals;
     public PipeSystem Pipes;
     public Deposits Deposits;
     public PowerSystem Net;
@@ -51,6 +53,8 @@ public partial class PlayerTools
     /// 0: the player has no heat tool yet.
     public int HeatLevel => Ups.Level("heat") > 0 ? Ups.Level("heat") : Free() ? Upgrades.HeatCaps.Length - 1 : 0;
 
+    /// The hardest rock the pick takes (MaterialDB.Grade).
+    public int PickGrade => Free() ? 4 : Ups.PickGrade;
     public int HandCapacity => Ups.HandCapacity;     // cubes
 
     public PlayerTools(FluidSim sim, GameAudio audio, DrillSystem drills)
@@ -99,6 +103,9 @@ public partial class PlayerTools
                 if (grabbing && (up || !held)) GrabEnd(world);
                 else if (!held) Linger(world);
                 break;
+            case Tool.Repair:
+                if ((down || held) && !overUI) Repair(world, down);
+                break;
             case Tool.Deconstruct:
                 var block = BlockAt(world);
                 if (down && !overUI) { deconStroke = true; Dismantle(world, block); lastDecon = block; }
@@ -140,7 +147,7 @@ public partial class PlayerTools
     {
         step = GameClock.Paused ? dt : GameClock.TicksThisFrame * GameClock.Dt;
         clock += step;
-        if (Current == Tool.Ignite && HeatLevel == 0) Current = Tool.None;       // a new game
+        if ((Current == Tool.Ignite && HeatLevel == 0) || (Current == Tool.Repair && !CanRepair)) Current = Tool.None;       // a new game
         if (Current != Tool.Mine && Current != Tool.Ignite) buffered = false;
         if (buffered && Ready) Strike(mouseWorld);
         if (Current != Tool.Grab && grabbing) GrabEnd(mouseWorld);
@@ -157,6 +164,11 @@ public partial class PlayerTools
         if (t == Tool.Ignite && HeatLevel == 0)
         {
             Flash($"Нагрев: откройте в улучшениях (U), до него {Ups.Find("heat").PathCost} мон.");
+            t = Tool.None;
+        }
+        if (t == Tool.Repair && !CanRepair)
+        {
+            Flash($"Ремонт: откройте в улучшениях (U), до него {Ups.Find("repair").PathCost} мон.");
             t = Tool.None;
         }
         Current = Current == t ? Tool.None : t;
@@ -229,7 +241,7 @@ public partial class PlayerTools
         int Mat_(Vector2Int c) { int i = (c.y - y0) * W + c.x; return c.x < 0 || c.x >= W || c.y < y0 || i >= mats.Length ? 0 : (int)mats[i]; }
         bool Built(Vector2Int c) => (flags[(c.y - y0) * W + c.x] & 1u) != 0;
         bool Rich(Vector2Int c) => (flags[(c.y - y0) * W + c.x] & FluidSim.FlagRich) != 0;
-        bool Minable(Vector2Int c) { int m = Mat_(c); return m != 0 && !Built(c) && !Rich(c) && MaterialDB.MineHits[m] > 0; }
+        bool Minable(Vector2Int c) { int m = Mat_(c); return m != 0 && !Built(c) && !Rich(c) && MaterialDB.MineHits[m] > 0 && MaterialDB.Grade[m] <= PickGrade; }
 
         if (Mat_(q) != 0 && Rich(q))      // not the rock around it either: the player means the vein
         {
@@ -251,7 +263,7 @@ public partial class PlayerTools
         if (target == 0)
         {
             int cm = Mat_(q);
-            if (cm != 0) Refuse(Built(q) ? "Это постройка: её убирает «Разбор» (X)" : MaterialDB.IsPowder(cm) ? "Сыпучее не копают — его носят захватом (G)" : "", cm, 0.4f);
+            if (cm != 0) Refuse(!Built(q) && cm != Mat.Spring && MaterialDB.Grade[cm] > PickGrade ? $"{MaterialDB.Names[cm]}: слишком твёрдый, {Ups.PickNeeds(cm)}" : Built(q) ? "Это постройка: её убирает «Разбор» (X)" : MaterialDB.IsPowder(cm) ? "Сыпучее не копают — его носят захватом (G)" : cm == Mat.Spring ? "Родник киркой не взять" : "", cm, 0.4f);
             return;
         }
         refusal = null;
@@ -458,8 +470,8 @@ public partial class PlayerTools
         releaseAt = world;
     }
 
-    /// The bowl on top of a planter is open: whatever the planter does not take is simply dropped there.
-    bool IntoBowl(Machine m) => m.kind == MachineKind.Planter && HeldMat != Mat.Sapling;
+    /// The bowl on top of a planter is open: whatever the planter does not take is simply dropped there. So is the hopper of a crusher.
+    bool IntoBowl(Machine m, Vector2 world) => (m.kind == MachineKind.Planter && HeldMat != Mat.Sapling && !(HeldMat == Mat.Ash && m.Price.feed > 1f)) || (!Liquid && MachineSystem.InHopper(m, world));
 
     // a load nobody carries: the button is up, but where it came up there was no place for it
     const float LingerRest = 0.25f, LingerRetry = 1f;      // s: the mouse has come to rest; the same place is tried again
@@ -474,7 +486,7 @@ public partial class PlayerTools
         if (Vector2.Distance(world, lingerAt) > LingerMove) { lingerAt = world; lingerSince = Time.time; lingerTry = 0f; }
         if (Held <= 0 || dropping || releasing || overUI || sim.Hold || Time.time < lingerTry) return;
         var machine = Machines?.At(world);
-        bool goesIn = (machine != null && !IntoBowl(machine)) || (Sites?.At(world)?.Takes(HeldMat) ?? false);
+        bool goesIn = (machine != null && !IntoBowl(machine, world)) || (Sites?.At(world)?.Takes(HeldMat) ?? false);
         if (!goesIn && Time.time - lingerSince < LingerRest) return;
         lingerTry = Time.time + LingerRetry;
         Release(world, true);
@@ -485,7 +497,7 @@ public partial class PlayerTools
         if (Held <= 0) { if (Held == 0) HeldMat = 0; return; }
         var site = Sites?.At(world);
         var machine = Machines?.At(world);
-        if (machine != null && IntoBowl(machine)) machine = null;
+        if (machine != null && IntoBowl(machine, world)) machine = null;
         if (Liquid) { ReleaseLiquid(world, machine, quiet); return; }
         if (site != null && site.Takes(HeldMat))
         {
@@ -587,6 +599,15 @@ public partial class PlayerTools
             audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
             return;
         }
+        var box = Signals?.At(world);
+        if (box != null)
+        {
+            Machines.Refund(box.Center, Mat.CopperIngot, Signals.Remove(box));
+            Machines.Refund(box.Center, SignalSystem.PriceOf(box.kind));
+            audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
+            Gfx.Debris(box.Center, sim.MatTable[Mat.Stone].color, 5);
+            return;
+        }
         var mc = Machines?.At(world);
         if (mc != null)
         {
@@ -606,7 +627,7 @@ public partial class PlayerTools
         if (d != null)
         {
             drills.Remove(d);
-            Machines.Refund(d.Apex, d.Price);
+            Machines.Refund(d.Apex, d.body.Kept(d.Price));
             audio.Play(GameAudio.Sfx.Dismantle);
             Gfx.Debris(world, sim.MatTable[d.mat].color, 8);
             return;
@@ -616,7 +637,7 @@ public partial class PlayerTools
         {
             sim.RemoveBuilt(v.pos.x, v.pos.y, N, v.cells);
             Valves.Remove(v);
-            Machines.Refund(v.Center, MaterialDB.ItemOf[v.mat], BuildCatalog.CubePrice(2 * N));
+            Machines.Refund(v.Center, MaterialDB.ItemOf[v.mat], v.body.Kept(BuildUI.ValvePrice));
             audio.Play(GameAudio.Sfx.Dismantle);
             Gfx.Debris(world, sim.MatTable[v.mat].color, 6);
             return;
@@ -677,6 +698,14 @@ public partial class PlayerTools
                 Gfx.Debris(world, sim.MatTable[pipe.mat].color, 5);
                 return;
             }
+            var link = sweep ? null : Signals.LinkAt(world);
+            if (link != null)
+            {
+                Signals.Disconnect(link);
+                Machines.Refund(world, Mat.CopperIngot, SignalSystem.WirePrice(link.from.Center, link.to));
+                audio.Play(GameAudio.Sfx.Dismantle, 0.5f);
+                return;
+            }
             var wire = sweep ? null : Net.WireAt(world);
             if (wire != null)
             {
@@ -721,6 +750,7 @@ public partial class PlayerTools
             float rr = IgniteRadius * Gfx.Ppc;
             Gfx.Frame(new Rect(g.x - rr, g.y - rr, rr * 2f, rr * 2f), new Color(1f, 0.6f, 0.2f, 0.45f), 1f);
         }
+        if (Current == Tool.Repair) DrawDamaged();
         if (!overUI && Current == Tool.Mine)
         {
             var q = BuildUI.CubeAt(mouseWorld);
@@ -734,19 +764,20 @@ public partial class PlayerTools
             bool fits = Held > 0 && hs.Takes(HeldMat);
             Hint($"<b>{(hs.replaces ? "Замена" : "Стройка")}: {hs.name}</b>\n{hs.Progress}\n" + (fits ? "Отпустите — отдать на стройку" : "Возьмётся со складов само, когда появится, или принесите захватом (G)"), false);
         }
-        else if (hm != null && Current == Tool.Grab && Held > 0 && !IntoBowl(hm))
+        else if (hm != null && Current == Tool.Grab && Held > 0 && !IntoBowl(hm, mouseWorld))
         {
             foreach (var p in MachineSystem.Parts(hm.kind, hm.origin)) Gfx.Frame(MachineSystem.GuiRect(p), new Color(0.4f, 1f, 0.5f, 0.9f), 2f);
             Hint(Liquid ? (hm.kind == MachineKind.Caster ? "Отпустите — вылить в чашу" : "Жидкость сюда не нальёшь")
                 : hm.kind == MachineKind.Storage ? "Отпустите — положить на склад" : hm.kind == MachineKind.Launcher ? "Отпустите — погрузить: улетит со следующим выстрелом" : hm.kind == MachineKind.Caster ? "Литейная машина принимает только расплав"
-                : hm.kind == MachineKind.Accumulator ? "Аккумулятор хранит только заряд" : hm.well != null ? "Скважина берёт слитки со складов сама" : hm.column != null || hm.burner != null ? "Сюда — только трубой" : hm.kind == MachineKind.Splitter || hm.kind == MachineKind.Crossing ? $"{MachineSystem.NameOf(hm.kind)} берёт груз только с ленты" : $"Отпустите — положить: {MachineSystem.NameOf(hm.kind).ToLowerInvariant()}", false);
+                : hm.kind == MachineKind.Accumulator ? "Аккумулятор хранит только заряд" : hm.well != null ? "Скважина берёт слитки со складов сама" : hm.mirrors != null || hm.cooler != null || hm.gate != null ? "Сюда класть нечего" : hm.column != null || hm.burner != null ? "Сюда — только трубой" : hm.kind == MachineKind.Splitter || hm.kind == MachineKind.Crossing ? $"{MachineSystem.NameOf(hm.kind)} берёт груз только с ленты" : $"Отпустите — положить: {MachineSystem.NameOf(hm.kind).ToLowerInvariant()}", false);
         }
         if (hs == null && !overUI && Current == Tool.Deconstruct)
         {
             var dr = hm == null ? drills.At(mouseWorld) : null;
             var vv = dr == null && hm == null ? Valves?.At(mouseWorld) : null;
             var w = dr == null && vv == null && hm == null ? WheelAt(mouseWorld) : null;
-            if (hm != null)
+            if (Signals.At(mouseWorld) is SignalSystem.Device box) Gfx.Frame(Gfx.CubeRect(box.pos.x, box.pos.y, SignalSystem.Side), new Color(1f, 0.35f, 0.3f, 0.9f), 2f);
+            else if (hm != null)
             {
                 bool locked = hm.kind == MachineKind.Storage && hm.Total > 0;
                 foreach (var p in MachineSystem.Parts(hm.kind, hm.origin)) Gfx.Frame(MachineSystem.GuiRect(p), locked ? new Color(0.6f, 0.6f, 0.62f, 0.9f) : new Color(1f, 0.35f, 0.3f, 0.9f), 2f);
@@ -754,7 +785,7 @@ public partial class PlayerTools
                 else Hint(hm.Total > 0 ? $"Разобрать: содержимое ({hm.Total}) высыплется" : $"Разобрать {MachineSystem.ObjectOf(hm.kind)}", false);
             }
             else if (dr != null)
-                Gfx.Frame(Gfx.WorldRect((dr.ShaftX - 1) * Cube, dr.pos.y * Cube, (dr.ShaftX + N + 1) * Cube, (dr.pos.y + DrillSystem.Height) * Cube), new Color(1f, 0.35f, 0.3f, 0.9f), 2f);
+                Gfx.Frame(Gfx.WorldRect((dr.ShaftX - 1) * Cube, dr.pos.y * Cube, (dr.ShaftX + dr.w + 1) * Cube, (dr.pos.y + DrillSystem.Height) * Cube), new Color(1f, 0.35f, 0.3f, 0.9f), 2f);
             else if (vv != null) Gfx.Frame(Valves.GuiRect(vv), new Color(1f, 0.35f, 0.3f, 0.9f), 2f);
             else if (w == null && Lamps?.At(mouseWorld) is LampSystem.Lamp lamp) Gfx.Frame(Gfx.CubeRect(lamp.pos.x, lamp.pos.y, LampSystem.Side), new Color(1f, 0.35f, 0.3f, 0.9f), 2f);
             else if (w != null && Net?.DynamoAt(mouseWorld) == w)
@@ -831,6 +862,7 @@ public partial class PlayerTools
         {
             case Tool.Grab: icon = ToolIcons.Hook; hot = new Vector2(0.39f, 0.8f); pivot = new Vector2(0.5f, 0.1f); break;
             case Tool.Deconstruct: icon = ToolIcons.Wrench; hot = new Vector2(0.7f, 0.3f); pivot = new Vector2(0.17f, 0.83f); break;
+            case Tool.Repair: icon = ToolIcons.Hammer; hot = new Vector2(0.80f, 0.42f); pivot = new Vector2(0.2f, 0.85f); break;
             case Tool.Ignite: icon = ToolIcons.Torch; hot = new Vector2(.50f,.29f); pivot = new Vector2(.375f,.91f); break;
             default:
                 int m = (int)sim.ProbeData[0];

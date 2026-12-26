@@ -77,6 +77,7 @@ public static class Films
         ["caster"] = "Расплав в чашу слева — горячие слитки справа",
         ["splitter"] = "Один поток — на две ленты поровну",
         ["doser"] = "Партия уходит, когда полны все четыре ячейки",
+        ["crusher"] = "Щебень сверху — песок на обе ленты",
         ["dynamo"] = "Колесо крутит ротор, катушки дают ток: бур втрое быстрее",
         ["wire"] = "Клик по зажиму, клик по другому — бур втрое быстрее",
         ["pole"] = "Опора держит провод, когда далеко",
@@ -92,6 +93,15 @@ public static class Films
         ["column"] = "Нефть кипит: мазут внизу, дизель, бензин, газ",
         ["lamp"] = "Повесьте лампу — пещеру станет видно",
         ["belts"] = "Склад, лесопилка, пушка: дальше всё едет само",
+        ["bigDrill"] = "Шахта втрое шире, тока — вдвое больше",
+        ["gate"] = "Балка держит песок; потяните её мышью — высыплется",
+        ["mirrors"] = "Наведите на котёл: солнце медленно греет воду",
+        ["cooler"] = "Слева вода остывает, справа греется",
+        ["signal"] = "Рычаг, провод — и заслонка слушается сигнала",
+        ["deviceHeat"] = "Вода холодная — горелка горит, нагрелась — погасла",
+        ["deviceMatter"] = "Песок дошёл до отметки — заслонка закрылась",
+        ["deviceGauge"] = "Склад пустеет — датчик поднимает тревогу",
+        ["deviceTimer"] = "Мигает: заслонка открывается и закрывается по часам",
     };
 
     /// The film of a building in the menu.
@@ -100,6 +110,7 @@ public static class Films
         BuildCatalog.Kind.Shape => null,
         BuildCatalog.Kind.Conveyor => "belts",
         BuildCatalog.Kind.Valve => it.filter ? "valveFilter" : "valve",
+        BuildCatalog.Kind.Device => it.device == DeviceKind.Lever ? "signal" : it.device == DeviceKind.Siren ? "deviceGauge" : "device" + it.device,
         _ => char.ToLowerInvariant(it.kind.ToString()[0]) + it.kind.ToString().Substring(1),
     };
 
@@ -245,6 +256,9 @@ public partial class SandboxApp
                     LayBelt(x - 27, y + 2, 22); LayBelt(x - 27, y + 5, 22); LayBelt(x + 5, y + 2, 26);
                 },
                 live = Both(Feed(1f, () => Fill(x - 25, y + 3, 1, 1, Mat.CopperOre)), Feed(3f, () => Fill(x - 25, y + 6, 1, 1, Mat.TinOre))) },
+            ["crusher"] = new Scene { mid = new Vector2(x, y + 6), wide = 30, warm = 24f, step = 6,
+                build = () => { Ground(); machines.Add(MachineKind.Crusher, new Vector2Int(x - 4, y), 0, Mat.Metal); LayBelt(x - 30, y + 8, 26, 1, Mat.Copper); LayBelt(x - 30, y, 26, -1, Mat.Copper); LayBelt(x + 4, y, 26, 1, Mat.Copper); },
+                live = Feed(0.45f, () => Fill(x - 28, y + 9, 1, 1, Mat.Gravel)) },
             ["crossing"] = new Scene { mid = new Vector2(x, y + 6), wide = 32, warm = 20f,
                 build = () => { Ground(); var m = machines.Add(MachineKind.Crossing, new Vector2Int(x - 2, y + 2), 0, Mat.Wood); foreach (var p in m.ports) LayBelt(p.dir == 1 ? x - 24 : x + 2, p.cube.y - 1, 22); },
                 live = Both(Feed(1.1f, () => Fill(x - 22, y + 3, 2, 1, Mat.Gravel)), Feed(1.1f, () => Fill(x - 22, y + 7, 2, 1, Mat.Sand))) },
@@ -342,6 +356,92 @@ public partial class SandboxApp
                 } },
             ["column"] = new Scene { mid = new Vector2(x + 2, y + 17), wide = 66, warm = 12f, step = 10,
                 build = () => { Ground(); Refinery(x - 4, y, false); }, live = Refined(x - 4) },
+            ["bigDrill"] = new Scene { mid = new Vector2(x + 2, y - 2), wide = 50, warm = 8f, step = 10,
+                build = () =>
+                {
+                    Ground();
+                    var d = drills.Add(new Vector2Int(x - 6, y), Mat.Metal, _ => { }, DrillSystem.BigW);
+                    LayBelt(d.Foot.xMax, y + DrillSystem.Floor, 40);
+                } },
+            ["gate"] = new Scene { mid = new Vector2(x, y + 9), wide = 40, warm = 1.5f, step = 6,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 6, y + 9, 1, 11, Mat.Stone); Fill(x + 5, y + 13, 1, 7, Mat.Stone); Fill(x - 7, y, 2, 9, Mat.Stone);
+                    var g = machines.Add(MachineKind.Gate, new Vector2Int(x + 5, y + 9), MachineSystem.GateTurn(1, 10), Mat.Metal);
+                    g.gate.want = 10;
+                },
+                live = Both(Once(-0.6f, () => Fill(x - 5, y + 13, 10, 5, Mat.Sand)), Once(1.6f, () => machines.List[0].gate.want = 0)) },
+            ["mirrors"] = new Scene { mid = new Vector2(x, y + 12), wide = 74, warm = 14f, step = 10,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 4, y, 1, 12, Mat.Stone); Fill(x + 3, y, 1, 12, Mat.Stone);
+                    Fill(x - 4, y + 12, 8, 1, Mat.Copper); Fill(x - 4, y + 13, 1, 7, Mat.Copper); Fill(x + 3, y + 13, 1, 7, Mat.Copper);
+                    Fill(x - 3, y + 13, 6, 4, Mat.Water);
+                    foreach (int at in new[] { x - 34, x + 10 }) machines.AimAt(machines.Add(MachineKind.Mirrors, new Vector2Int(at, y), 0, Mat.Glass), new Vector2(at < x ? x - 4 : x + 3, y + 15));
+                } },
+            ["cooler"] = new Scene { mid = new Vector2(x, y + 5), wide = 34, warm = 20f, step = 10,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 12, y, 1, 9, Mat.Stone); Fill(x + 11, y, 1, 9, Mat.Stone);
+                    machines.Add(MachineKind.CoolerSide, new Vector2Int(x - 2, y), 0, Mat.Steel);
+                    Fill(x - 11, y, 9, 6, Mat.Water); Fill(x + 2, y, 9, 6, Mat.Water);
+                } },
+            ["signal"] = new Scene { mid = new Vector2(x, y + 9), wide = 40, warm = 2f, step = 6,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 6, y + 9, 1, 11, Mat.Stone); Fill(x + 5, y + 13, 1, 7, Mat.Stone); Fill(x - 7, y, 2, 9, Mat.Stone);
+                    machines.Add(MachineKind.Gate, new Vector2Int(x + 5, y + 9), MachineSystem.GateTurn(1, 10), Mat.Metal);
+                    signals.Connect(signals.Add(new Vector2Int(x + 13, y + 4), DeviceKind.Lever, null), new Vector2(x + 7, y + 11) * C);
+                },
+                live = Both(Once(-0.7f, () => Fill(x - 5, y + 13, 10, 5, Mat.Sand)), Once(1.4f, () => signals.Flip(signals.List[0])), Once(4f, () => signals.Flip(signals.List[0]))) },
+            ["deviceHeat"] = new Scene { mid = new Vector2(x + 2, y + 8), wide = 40, warm = 1.5f, step = 10,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 4, y + 4, 12, 1, Mat.Copper); Fill(x - 4, y + 4, 1, 8, Mat.Copper); Fill(x + 7, y + 4, 1, 8, Mat.Copper);
+                    Fill(x - 3, y + 5, 10, 5, Mat.Water);
+                    machines.Add(MachineKind.Burner, new Vector2Int(x, y), 0, Mat.Metal).fluids[0].tank.Put(Mat.Diesel, 60, 20f);
+                    var d = signals.Add(new Vector2Int(x + 13, y + 9), DeviceKind.Heat, null);
+                    d.set.less = true; d.set.at = 60f; d.set.gap = 1f; d.set.eye = new Vector2Int(x + 2, y + 5) - d.Mid;
+                    signals.Connect(d, new Vector2(x + 3, y + 1) * C);
+                } },
+            ["deviceMatter"] = new Scene { mid = new Vector2(x, y + 11), wide = 44, warm = 1f, step = 6,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 6, y, 1, 21, Mat.Stone); Fill(x + 5, y, 1, 14, Mat.Stone); Fill(x + 5, y + 18, 1, 3, Mat.Stone);
+                    machines.Add(MachineKind.Gate, new Vector2Int(x + 5, y + 14), MachineSystem.GateTurn(1, 10), Mat.Metal);
+                    var d = signals.Add(new Vector2Int(x + 11, y + 7), DeviceKind.Matter, null);
+                    d.set.mask = 1ul << Mat.Sand; d.set.eye = new Vector2Int(x, y + 7) - d.Mid;
+                    signals.Connect(d, new Vector2(x + 7, y + 16) * C).off = true;
+                },
+                live = Feed(0.35f, () => Fill(x - 4, y + 20, 8, 1, Mat.Sand)) },
+            ["deviceGauge"] = new Scene { mid = new Vector2(x + 4, y + 9), wide = 48, warm = 2f, step = 6,
+                build = () =>
+                {
+                    Ground();
+                    var m = machines.Add(MachineKind.Storage, new Vector2Int(x - 14, y), 0, Mat.Stone);
+                    m.stock[Mat.Logs] = 46;
+                    var d = signals.Add(new Vector2Int(x + 14, y + 6), DeviceKind.Gauge, null);
+                    d.set.eye = new Vector2Int(x, y + 6) - d.Mid; d.seen = m; d.set.mode = 1; d.set.less = true; d.set.at = 25f; d.set.gap = 0f;
+                    signals.Connect(d, signals.Add(new Vector2Int(x + 22, y + 6), DeviceKind.Siren, null).Center);
+                },
+                live = Feed(0.12f, () => { var m = machines.List[0]; if (m.stock[Mat.Logs] > 4) m.stock[Mat.Logs]--; }) },
+            ["deviceTimer"] = new Scene { mid = new Vector2(x, y + 9), wide = 40, warm = 1.5f, step = 6,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 6, y + 9, 1, 11, Mat.Stone); Fill(x + 5, y + 13, 1, 7, Mat.Stone); Fill(x - 7, y, 2, 9, Mat.Stone);
+                    machines.Add(MachineKind.Gate, new Vector2Int(x + 5, y + 9), MachineSystem.GateTurn(1, 10), Mat.Metal);
+                    var d = signals.Add(new Vector2Int(x + 13, y + 4), DeviceKind.Timer, null);
+                    d.set.mode = 2; d.set.at = 1.2f; d.set.gap = 1.8f;
+                    signals.Connect(d, new Vector2(x + 7, y + 11) * C);
+                },
+                live = Feed(1f, () => Fill(x - 4, y + 18, 8, 1, Mat.Sand)) },
             ["lamp"] = new Scene { mid = new Vector2(x, y - 34), wide = 48, warm = 3f, step = 4,
                 build = () => { Ground(); Rock(x - 90, y - 80, 180, 40, Mat.Stone); Fill(x - 40, y - 39, 80, 9, 0); Rock(x - 12, y - 39, 9, 3, Mat.Dirt); Rock(x + 4, y - 32, 12, 2, Mat.Stone); Rock(x - 20, y - 42, 9, 3, Mat.CopperOre); },
                 live = Once(1.2f, () => lamps.Add(new Vector2Int(x - 1, y - 34), Mat.Coal)) },
@@ -484,6 +584,7 @@ public partial class SandboxApp
         drills.Draw(sim, null);
         valves.Draw(null);
         machines.Draw(null, small);
+        signals.Draw(null, signals.List.Count > 0);
         sites.Draw(null, small);
         if (filmMouse is Vector2 m)
         {

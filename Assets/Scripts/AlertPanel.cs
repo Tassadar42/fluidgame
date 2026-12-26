@@ -121,7 +121,7 @@ public class AlertPanel
                 continue;
             }
             var edge = new Vector2(Mathf.Clamp(at.x, 0f, Screen.width), Mathf.Clamp(at.y, 0f, Screen.height));
-            float a = soft ? 0.6f : 0.6f + 0.25f * Mathf.Sin(Time.time * 3.2f), size = 520f * Ui.Scale;
+            float a = soft || GameClock.Paused ? 0.6f : 0.6f + 0.25f * Mathf.Sin(Time.time * 3.2f), size = 520f * Ui.Scale;
             c = Alerts.Of(e.level).back;
             var was = GUI.color;
             GUI.color = new Color(c.r, c.g, c.b, a);

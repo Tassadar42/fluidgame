@@ -17,6 +17,7 @@ public class Planter
     public Vector2Int root;                  // the tree's lowest cube
     public int stage = -1, seed, hits, empty;
     public float age;
+    public float fed;                        // seconds of growth the ash it has taken still lasts
     public string status = "";
     public int planted, felled;              // autotest
     public int LoadTotal { get { int n = 0; foreach (int v in load) n += v; return n; } }
@@ -25,7 +26,8 @@ public class Planter
 /// The planter: 5 cubes wide, put up high over natural soil. Its winch lowers a sapling, waits until the tree has
 /// grown (TreeGrowth), goes down to the foot of the trunk, chops it and carries what fell up, ClawLoad cubes a trip,
 /// into the bowl on top. The bowl holds real loose cubes: the grab hook takes them, and a belt at the output port is
-/// fed from its bottom row (PortK, bowl outputs). Saplings come in by the port on the other side or by the hook.
+/// fed from its bottom row (PortK, bowl outputs). Saplings come in by either port on the other side or by the hook, and so
+/// does ash, which makes the trees of the metal ones grow faster (Option.feed).
 public partial class MachineSystem
 {
     public const int PlanterW = 5, PlanterH = 9, PlanterBase = 4;    // cubes; the bowl's floor is the top row of the base
@@ -65,10 +67,25 @@ public partial class MachineSystem
         return $"Под ним нет земли ближе {MaxDrop} кубов";
     }
 
+    /// How many times faster its tree grows for the ash it has; takes the next piece of it when the last one is used up.
+    static float Feed(Machine m)
+    {
+        var p = m.planter;
+        var o = m.Price;
+        if (o.feed <= 1f || p.stage < 0 || p.age >= TreeGrowth.StageSeconds * TreeGrowth.Stages) return 1f;
+        if (p.fed <= 0f && m.stock[Mat.Ash] > 0) { m.stock[Mat.Ash]--; p.fed = TreeGrowth.StageSeconds / o.ash; }
+        return p.fed > 0f ? o.feed : 1f;
+    }
+
+    /// What it takes in, by belt or by hand.
+    static ulong PlanterTakes(Machine m) => 1ul << Mat.Sapling | (m.Price.feed > 1f ? 1ul << Mat.Ash : 0ul);
+    static ulong PlanterIntake(Machine m) => PlanterTakes(m) & ((m.stock[Mat.Sapling] + m.asking < SaplingRoom ? 1ul << Mat.Sapling : 0ul) | (m.stock[Mat.Ash] + m.asking < SaplingRoom ? 1ul << Mat.Ash : 0ul));
+
     void StepPlanter(Machine m, float dt)
     {
         var p = m.planter;
-        if (p.stage >= 0) p.age += dt * Upgrades.Now.Growth;      // a tree grows at its own pace, whatever the winch is made of
+        float pace = Upgrades.Now.Growth * Feed(m);       // a tree grows at its own pace, whatever the winch is made of
+        if (p.stage >= 0) { p.age += dt * pace; p.fed = Mathf.Max(0f, p.fed - dt * pace); }
         p.timer -= dt;
         if (p.waiting) return;
         float step = ClawSpeed * m.Price.speed * dt;
@@ -95,7 +112,7 @@ public partial class MachineSystem
                 break;
             case Planter.State.Grow:
                 float left = TreeGrowth.StageSeconds * (p.stage + 1) - p.age;
-                p.status = $"Растёт: стадия {p.stage}/{TreeGrowth.Stages}, ещё {Mathf.CeilToInt(Mathf.Max(left, 0f) / Upgrades.Now.Growth)} с";
+                p.status = $"Растёт: стадия {p.stage}/{TreeGrowth.Stages}, ещё {Mathf.CeilToInt(Mathf.Max(left, 0f) / pace)} с" + (p.fed > 0f ? $" · с золой ×{m.Price.feed:0}" : "");
                 if (left <= 0f || p.timer <= 0f) CheckTree(m);
                 break;
             case Planter.State.GoChop:
@@ -380,7 +397,7 @@ public partial class MachineSystem
             Gfx.Fill(Gfx.WorldRect(X0, top, X0 + PlanterW * C * u, top + 0.9f), new Color(0.45f, 0.8f, 0.3f, 0.95f));
         }
         if (Gfx.Ppc < 2.5f) return;
-        Caption(mid, top + 1.2f, $"{p.status}   ·   саженцев {m.stock[Mat.Sapling]}");
+        Caption(mid, top + 1.2f, $"{p.status}   ·   саженцев {m.stock[Mat.Sapling]}" + (m.stock[Mat.Ash] > 0 ? $", золы {m.stock[Mat.Ash]}" : ""));
     }
 
     /// One line of text on a dark strip whose bottom is at a height over the world.
@@ -396,14 +413,17 @@ public partial class MachineSystem
     {
         const float W = 400f;
         var p = m.planter;
-        var r = PanelRect(m, W, 196);
+        var r = PanelRect(m, W, 218);
         GUI.Label(new Rect(r.x + 10, r.y + 6, r.width - 20, 22), $"<b>Лесник</b> · {MaterialDB.Names[m.mat]}, скорость {m.Price.speed * 100f:0}%", title);
         float y = r.y + 32;
         GUI.Label(new Rect(r.x + 10, y, r.width - 20, 36), $"<b>{p.status}</b>", small);
         y += 36;
         GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), $"Саженцы: <b>{m.stock[Mat.Sapling]}</b> / {SaplingRoom}   ·   посажено {p.planted}, срублено {p.felled}", small);
         y += 22;
-        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 54), "Саженцы — с ленты на вход или из захвата. Срубленное лежит в чаше: его берут захватом, а лента у выхода увозит сама. Без ленты выход закрыт.", small);
+        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), m.Price.feed > 1f ? $"Зола: <b>{m.stock[Mat.Ash]}</b> / {SaplingRoom}   ·   с ней дерево растёт ×{m.Price.feed:0}, на дерево уходит {m.Price.ash * TreeGrowth.Stages}"
+            : "<color=#aaa>Золу берут медный и железный: с ней дерево растёт быстрее</color>", small);
+        y += 22;
+        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 54), "Саженцы — с ленты на любой из двух входов или из захвата. Срубленное лежит в чаше: его берут захватом, а лента у выхода увозит сама. Без ленты выход закрыт.", small);
         if (GUI.Button(new Rect(r.xMax - 110, r.yMax - 34, 100, 26), "Закрыть")) Selected = null;
     }
 }

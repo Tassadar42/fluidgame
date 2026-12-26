@@ -7,7 +7,7 @@ public class Doser
 {
     public const int Cells = 4;
     public readonly int[] want = new int[Cells];                 // 0: the cell is not used
-    public bool open;                                            // a belt stands at the outlet (told by PortK)
+    public bool open;                                            // a belt or a machine stands at the outlet (told by PortK)
     public float ride;                                           // the batch from the cells to the outlet, 0..1
     public int batches;
 
@@ -56,20 +56,6 @@ public partial class MachineSystem
         foreach (int w in d.want) if (w != 0) { m.stock[w]--; m.output[w]++; }
         d.ride = 0f;
         d.batches++;
-    }
-
-    /// The piece waiting at the outlet, 0 if there is none (the port then only asks whether a belt is there).
-    static int DoserGive(Machine m)
-    {
-        if (m.doser.ride < 1f) return 0;
-        for (int mat = 1; mat < Mat.Count; mat++) if (m.output[mat] > 0) { m.output[mat]--; return mat; }
-        return 0;
-    }
-
-    static void DoserResult(Machine m, int mat, uint res)
-    {
-        m.doser.open = res != 2;
-        if (mat != 0 && res != 1) m.output[mat]++;
     }
 
     /// Another material for a cell; what no cell waits for any more falls out on top.

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 /// What the build menu offers: categories (bottom bar) and their items. Things are placed cube by cube. Shapes are
@@ -10,7 +11,7 @@ public static class BuildCatalog
     /// of a dragged wall. Masks support up to 8.
     public const int N = 4;
 
-    public enum Kind { Shape, Turbine, Conveyor, Drill, Valve, Storage, Sawmill, Launcher, Caster, Nursery, Planter, Splitter, Crossing, Lamp, Doser, Dynamo, Accumulator, Pole, Wire, Well, Pipe, Pump, Column, Burner }
+    public enum Kind { Shape, Turbine, Conveyor, Drill, BigDrill, Valve, Storage, Sawmill, Launcher, Caster, Nursery, Planter, Splitter, Crossing, Lamp, Doser, Dynamo, Accumulator, Pole, Wire, Well, Pipe, Pump, Column, Burner, Crusher, Mirrors, Cooler, Gate, Signal, Device }
 
     /// One material a building can be made of, its price in loose materials and what it does to the building.
     public class Option
@@ -22,6 +23,8 @@ public static class BuildCatalog
         public float watts;           // current it takes while it works (0: works by itself)
         public float boost = 1f;      // over 1: works without current too, with it so many times faster
         public int grade;             // drill: the hardest rock it takes (MaterialDB.Grade)
+        public float feed = 1f;       // planter: over 1: with ash its trees grow so many times faster
+        public int ash;               // ... and take so much of it a stage
         public float speed = 1f;      // sawmill, nursery: crafting, drill, planter: the winch; belts: MatProps.beltSpeed
         /// Its pace at this share of the current it asks for.
         public float Rate(float power) => watts <= 0f ? 1f : boost > 1f ? Mathf.Lerp(1f, boost, power) : power;
@@ -42,6 +45,7 @@ public static class BuildCatalog
         public bool trough;           // shape: floor of a trough, the front wall over it is drawn by the renderer
         public bool hidden;           // not offered in the menu; everything else about it works
         public bool filter;           // valve: lets through only the materials ticked in its settings
+        public DeviceKind device;     // Kind.Device: which one
         public Texture2D icon;
         public Option[] options;      // materials it can be built from, the first is the usual one
         public int CellCount { get { int c = 0; if (cells != null) foreach (var b in cells) if (b) c++; return c; } }
@@ -57,7 +61,10 @@ public static class BuildCatalog
     }
 
     /// Solid, finished materials that plain walls, valves and turbines are built from.
-    public static readonly int[] Materials = { Mat.Wood, Mat.Stone, Mat.Basalt, Mat.Metal, Mat.Copper, Mat.Tin, Mat.Bronze };
+    public static readonly int[] Materials = { Mat.Wood, Mat.Stone, Mat.Basalt, Mat.Slate, Mat.Granite, Mat.Quartzite, Mat.Obsidian, Mat.Metal, Mat.Copper, Mat.Tin, Mat.Bronze };
+
+    /// The bevel, and what is left of its square: a line of bevels along their slope gets these between them.
+    public static Item Bevel, BevelCorner;
 
     static List<Category> categories;
     /// Built on first use (on the main thread: icons are textures).
@@ -77,11 +84,16 @@ public static class BuildCatalog
 
     /// Drills and sawmills: a wheel that turns well (100 W) feeds a dozen of them.
     public const float SmallWatts = 8f, DrillBoost = 3f, SawBoost = 2f;
-    static Option Boosted(float boost, Option o) { o.watts = SmallWatts; o.boost = boost; return o; }
-    static Option DrillOf(int mat, float speed) { var o = Boosted(DrillBoost, Price(mat, 20, speed)); o.grade = 1; return o; }
+    static Option Boosted(float boost, Option o, float watts = SmallWatts) { o.watts = watts; o.boost = boost; return o; }
+    static Option Fed(float feed, int ash, Option o) { o.feed = feed; o.ash = ash; return o; }
+    static Option DrillOf(int mat, float speed, int grade) { var o = Boosted(DrillBoost, Price(mat, 20, speed)); o.grade = grade; return o; }
+    /// Three times the shaft for twice the current.
+    static Option BigDrillOf(int mat, float speed, int grade) { var o = DrillOf(mat, speed, grade); o.count = 50; o.watts = 2f * SmallWatts; return o; }
 
     static Option[] byCubes;
     static Option[] ByCubes => byCubes ??= Array.ConvertAll(Materials, m => Price(m, 0));
+    /// Walls and roofs also come in glass: the sun shines through (SunK, SightK).
+    static Option[] ForWalls => Array.ConvertAll(ByCubes, o => o).Append(Price(Mat.Glass, 0)).ToArray();
 
     /// The option of an item for a material; a material it is not offered in (tests, debug) counts as a plain one.
     public static Option OptionOf(Item it, int mat) =>
@@ -102,6 +114,20 @@ public static class BuildCatalog
         return OptionOf(it, mat);
     }
 
+    static Item[] devices;
+    public static Item DeviceItem(DeviceKind k)
+    {
+        if (devices == null)
+        {
+            devices = new Item[Enum.GetValues(typeof(DeviceKind)).Length];
+            foreach (var c in Categories) foreach (var i in c.items) if (i.kind == Kind.Device) devices[(int)i.device] = i;
+        }
+        return devices[(int)k];
+    }
+
+    /// The first item of a kind.
+    public static Item Find(Kind kind) { OptionOf(kind, 0); return byKind[kind]; }
+
     static List<Category> BuildCategories()
     {
         ToolIcons.Init();
@@ -116,29 +142,38 @@ public static class BuildCatalog
         Shape(plat, "Балка", "Балка по центру квадрата", (x, y) => Mathf.Abs(y + 0.5f - N * 0.5f) < N * 0.25f + 0.01f);
         Shape(plat, "Четверть", "Квадрат в углу", (x, y) => x < N / 2 && y < N / 2);
         Shape(plat, "Уголок", "Две тонкие стенки углом", (x, y) => x == 0 || y == 0);
-        Shape(plat, "Скос", "Квадрат, разрезанный по диагонали", (x, y) => x + y <= N - 1);
+        Shape(plat, "Скос", "Квадрат, разрезанный по диагонали. Ведите вдоль склона — ляжет ровный скат, углы под ним закроются сами", (x, y) => x + y <= N - 1);
+        Bevel = plat.items[plat.items.Count - 1];
+        Shape(plat, "Угол к скосу", "Закрывает ступеньку под скосом: вместе они — целый квадрат", (x, y) => x + y >= N);
+        BevelCorner = plat.items[plat.items.Count - 1];
         Shape(plat, "Срезанный угол", "Блок со скошенным углом", (x, y) => x + y <= N);
         Shape(plat, "Клин", "Малый скос в углу", (x, y) => x + y <= N / 2 - 1);
         Shape(plat, "Наклонная балка", "Гладкая балка под 45° любой длины, не протекает. R — наклон в другую сторону", (x, y) => x == y || x == y + 1);
         plat.items[plat.items.Count - 1].line = plat.items[plat.items.Count - 1].diagonal = true;
 
         var mech = Cat("Механизмы", "Движущиеся части");
-        mech.items.Add(new Item { name = "Турбина", hint = "Колесо с лопастями на оси, крутится от потока. Размер — [ ]", kind = Kind.Turbine, icon = TurbineIcon, options = ByCubes });
-        mech.items.Add(new Item { name = "Бур", kind = Kind.Drill, icon = ToolIcons.Drill, options = new[] { Price(Mat.Wood, 20, 0.25f), DrillOf(Mat.Copper, 0.5f), DrillOf(Mat.Bronze, 0.6f), DrillOf(Mat.Metal, 0.75f), DrillOf(Mat.Steel, 1.125f) },
-            hint = "Вышка 6×10 кубов: голова бурит столбец между опорами блоками 4×4, поднимает породу и ссыпает в чашу наверху. Из чаши берут захватом (G), а ленты у выходов слева и справа увозят сами; без ленты выход закрыт. Чаша полна — бур ждёт. Чем глубже, тем дольше рейсы. Деревянный медленный и не берёт железную руду. Медный и лучше берут всё, а от тока работают втрое быстрее. Другой материал можно поставить поверх. Клик без инструмента — остановить или запустить" });
+        mech.items.Add(new Item { name = "Бур", kind = Kind.Drill, icon = ToolIcons.Drill, options = new[] { Price(Mat.Wood, 20, 0.25f), DrillOf(Mat.Copper, 0.5f, 1), DrillOf(Mat.Bronze, 0.6f, 2), DrillOf(Mat.Metal, 0.75f, 3), DrillOf(Mat.Steel, 1.125f, 4) },
+            hint = "Вышка 6×10 кубов: голова бурит столбец между опорами блоками 4×4, поднимает породу и ссыпает в чашу наверху. Из чаши берут захватом (G), а ленты у выходов слева и справа увозят сами; без ленты выход закрыт. Чаша полна — бур ждёт. Чем глубже, тем дольше рейсы. Чем глубже, тем твёрже порода: деревянный берёт землю, камень, уголь, медь, олово и золото, медный — ещё железо, сланец и базальт, бронзовый — гранит, железный — кварцит, стальной — обсидиан. Все, кроме деревянного, от тока работают втрое быстрее. Другой материал можно поставить поверх. Клик без инструмента — остановить или запустить" });
+        mech.items.Add(new Item { name = "Большой бур", kind = Kind.BigDrill, icon = ToolIcons.BigDrill, options = new[] { BigDrillOf(Mat.Bronze, 0.6f, 2), BigDrillOf(Mat.Metal, 0.75f, 3), BigDrillOf(Mat.Steel, 1.125f, 4) },
+            hint = "Вышка 14×10 кубов с шахтой втрое шире обычной: за рейс голова вынимает три блока сразу. Берёт те же породы и работает с той же скоростью, что обычный бур из того же металла, а тока ест только вдвое больше. Для узкой жилы и тесного места лучше обычный. Без тока копает медленно, от тока — втрое быстрее" });
         mech.items.Add(new Item { name = "Лесопилка", kind = Kind.Sawmill, icon = ToolIcons.Sawmill, options = new[] { Price(Mat.Wood, 5, 0.5f), Boosted(SawBoost, Price(Mat.Copper, 5, 0.75f)) },
             hint = $"4×1 блок: низкий конвейер, который по пути пилит брёвна на доски, 1 бревно → 2 доски. Вход слева, выход справа (R — зеркально). У входа копится запас до {MachineSystem.Pack} брёвен, дальше они едут через три пилы, доски складываются у выхода и уходят на ленту. Брёвна можно положить и захватом. Медная от тока пилит вдвое быстрее. Другой материал можно поставить поверх: содержимое сохранится. При разборе всё содержимое высыпается" });
-        mech.items.Add(new Item { name = "Питомник", kind = Kind.Nursery, icon = ToolIcons.Nursery, options = new[] { Price(Mat.Wood, 5, 0.5f), Price(Mat.Stone, 5, 0.75f) },
-            hint = $"4×2 блока: {Recipes.Nursery[0].inCount[0]} «Веток и листвы» → 1 саженец. Вход слева, выход справа (R — зеркально): лента с ветками — во вход, саженцы уходят на ленту у выхода. Ветки можно положить и захватом. Саженцы нужны леснику" });
-        mech.items.Add(new Item { name = "Лесник", kind = Kind.Planter, icon = ToolIcons.Planter, options = new[] { Price(Mat.Wood, 10), Price(Mat.Metal, 10, 1.5f) },
-            hint = $"5×9 кубов. Ставится высоко над землёй: до неё нужно от {TreeGrowth.Height} кубов и свободный проход. Лебёдка сажает саженец, ждёт {TreeGrowth.Stages * TreeGrowth.StageSeconds / 60f:0.#} мин, пока дерево вырастет, рубит его и поднимает в чашу наверху. Из чаши берут захватом, а лента у выхода увозит сама; без ленты выход закрыт. Саженцы — с ленты на вход внизу или захватом. R — вход и выход меняются сторонами" });
+        mech.items.Add(new Item { name = "Питомник", kind = Kind.Nursery, icon = ToolIcons.Nursery, options = new[] { Price(Mat.Wood, 5, 0.75f), Price(Mat.Stone, 5), Boosted(2f, Price(Mat.Copper, 5)), Boosted(3f, Price(Mat.Bronze, 5), 1.5f * SmallWatts), Boosted(3f, Price(Mat.Metal, 5), 1.5f * SmallWatts), Boosted(4f, Price(Mat.Steel, 5), 2f * SmallWatts) },
+            hint = $"4×2 блока: {Recipes.Nursery[0].inCount[0]} «Веток и листвы» → 1 саженец. Вход слева, выход справа (R — зеркально): лента с ветками — во вход, саженцы уходят на ленту у выхода. Ветки можно положить и захватом. Металлический с током работает быстрее: медный вдвое, бронзовый и железный втрое, стальной вчетверо. Саженцы нужны леснику" });
+        mech.items.Add(new Item { name = "Лесник", kind = Kind.Planter, icon = ToolIcons.Planter, options = new[] { Price(Mat.Wood, 10), Fed(2f, 1, Price(Mat.Copper, 10, 1.25f)), Fed(3f, 2, Price(Mat.Metal, 10, 1.5f)) },
+            hint = $"5×9 кубов. Ставится высоко над землёй: до неё нужно от {TreeGrowth.Height} кубов и свободный проход. Лебёдка сажает саженец, ждёт {TreeGrowth.Stages * TreeGrowth.StageSeconds / 60f:0.#} мин, пока дерево вырастет, рубит его и поднимает в чашу наверху. Из чаши берут захватом, а лента у выхода увозит сама; без ленты выход закрыт. Саженцы — с ленты на вход внизу или захватом. R — вход и выход меняются сторонами. Входов слева два, саженцы можно подавать в любой. Медный и железный принимают в них и золу: с ней дерево растёт вдвое и втрое быстрее, железному золы нужно больше. Деревянный золу не берёт" });
+        mech.items.Add(new Item { name = "Дробилка", kind = Kind.Crusher, icon = ToolIcons.Crusher, options = new[] { Price(Mat.Stone, 20, 0.5f), Price(Mat.Metal, 10) },
+            hint = "8×8 кубов, сверху открытый бункер. Втягивает всё сыпучее, что в нём лежит, и размалывает: щебень → песок, слитки → обратно в руду или лом. Остальное проходит как было. Насыпайте лентой, которая кончается над бункером, или захватом (G). Выходы внизу слева и справа, как у бура: без ленты, идущей от дробилки, выход закрыт; заняты оба — груз делится поровну. Каменная вдвое медленнее железной" });
 
+        mech.items.Add(new Item { name = "Заслонка", kind = Kind.Gate, icon = ToolIcons.Gate, options = new[] { Price(Mat.Stone, 10), Price(Mat.Copper, 10), Price(Mat.Bronze, 10), Price(Mat.Metal, 10), Price(Mat.Steel, 10) },
+            hint = $"4×4 куба. Из корпуса выезжает балка толщиной 2 куба: держит насыпь, перекрывает воду и воздух. R — куда выезжает, [ ] — длина, от {MachineSystem.GateMin} до {MachineSystem.GateMax}. Без инструмента её тянут мышью; сыпучее на пути сдвигает, о твёрдое останавливается. Слушается и сигнала." });
         mech.items.Add(new Item { name = "Скважина", kind = Kind.Well, icon = ToolIcons.Well, options = new[] { Wired(60f, Price2(Mat.Steel, 10, Mat.Planks, 10)) },
-            hint = $"Вышка 6×10 кубов. Штанга уходит вниз сквозь всё, куб в секунду, и ничего не ломает; на каждые {MachineSystem.RodCubes} кубов сама берёт со склада железный слиток. По пути находит родники, нефть и затопленные пещеры. Клик без инструмента — разрез земли: что нашлось и что качать, до 5 кубов в секунду. Выход сбоку (R — зеркально): в трубу или прямо на землю. Нужен ток" });
+            hint = $"Вышка 6×10 кубов. Штанга уходит вниз сквозь всё, куб в секунду, и ничего не ломает; на каждые {MachineSystem.RodCubes} кубов сама берёт со склада железный слиток. По пути находит подземную воду, нефть и затопленные пещеры. Клик без инструмента — разрез земли: что нашлось и что качать, до 5 кубов в секунду. Выход сбоку (R — зеркально): в трубу или прямо на землю. Нужен ток" });
 
         var power = Cat("Электрика", "Генераторы, провода, потребители");
+        power.items.Add(new Item { name = "Турбина", hint = "Колесо с лопастями на оси, крутится от потока воды, лавы или пара. Сама по себе тока не даёт: на её ось нужно поставить динамо (следующая кнопка). Размер — [ ]", kind = Kind.Turbine, icon = TurbineIcon, options = ByCubes });
         power.items.Add(new Item { name = "Динамо", kind = Kind.Dynamo, icon = ToolIcons.Dynamo, options = new[] { Price2(Mat.Metal, 8, Mat.CopperIngot, 8), Price2(Mat.Steel, 8, Mat.CopperIngot, 8, PowerSystem.SteelGain) },
-            hint = "Ставится на ось готовой турбины. Железный ротор крутится в кольце медных катушек и даёт ток: чем быстрее, тем больше. Под нагрузкой колесо замедляется, но не встаёт; когда ток никому не нужен — крутится свободно. Стальной ротор — магнит, даёт в полтора раза больше: выберите сталь и кликните по готовому динамо." });
+            hint = "Ставится на ось готовой турбины: пока вы его держите, подходящие оси подсвечены зелёным. Железный ротор крутится в кольце медных катушек и даёт ток: чем быстрее, тем больше. Под нагрузкой колесо замедляется, но не встаёт; когда ток никому не нужен — крутится свободно. Стальной ротор — магнит, даёт в полтора раза больше: выберите сталь и кликните по готовому динамо." });
         power.items.Add(new Item { name = "Провод", kind = Kind.Wire, icon = ToolIcons.Wire, options = new[] { Price(Mat.Copper, 1) },
             hint = $"Клик по одному зажиму, клик по другому. До {PowerSystem.WireReach} кубов, один медный слиток на {PowerSystem.CubesPerIngot} кубов длины. Висит на заднем плане: ничему не мешает, ничто его не рвёт." });
         power.items.Add(new Item { name = "Опора", kind = Kind.Pole, icon = ToolIcons.Pole, options = new[] { Price2(Mat.Wood, 1, Mat.CopperIngot, 1) },
@@ -159,15 +194,21 @@ public static class BuildCatalog
         heat.items.Add(new Item { name = "Литейная машина", kind = Kind.Caster, icon = ToolIcons.Caster, options = new[] { Price(Mat.Stone, 10, 0.5f), Price(Mat.Metal, 10, 1f) },
             hint = $"6×2 блока. Расплав по наклонной балке или прямо сверху льётся в чашу слева (R — зеркально), разливается по формам на цепи и остывает; горячие слитки выходят справа. 1 куб расплава → 1 слиток, запас — {MachineSystem.Pack}. Что отливать, выбирается кликом без инструмента, другие жидкости в чаше остаются. Слитки выезжают раскалёнными: деревянный конвейер от них загорится, нужен каменный" });
         heat.items.Add(new Item { name = "Горелка", kind = Kind.Burner, icon = ToolIcons.Burner, options = new[] { Price(Mat.Metal, 4) },
-            hint = "4×2 куба. Топливо — по трубе сбоку (R — с другой стороны): мазут, газ, бензин или дизель. Пламя греет первое твёрдое над собой, до 10 кубов вверх, как 24 куба горящего угля; мазут даёт до 1700 °C, дизель — до 2000. Клик без инструмента — до скольких градусов греть. Под нефтяной колонной сама держит нужное тепло" });
+            hint = "4×2 куба. Топливо — по трубе сбоку (R — с другой стороны): мазут, газ, бензин или дизель. Пламя греет первое твёрдое над собой, до 10 кубов вверх, как 60 кубов горящего кускового угля; мазут даёт до 1700 °C, дизель — до 2000. Клик без инструмента — до скольких градусов греть. Под нефтяной колонной сама держит нужное тепло" });
+        heat.items.Add(new Item { name = "Массив зеркал", kind = Kind.Mirrors, icon = ToolIcons.Mirrors, options = new[] { Price(Mat.Glass, 30) },
+            hint = "24×6 кубов: много маленьких зеркал. Солнце светит строго сверху, над ними не должно быть ничего, кроме стекла. Клик по готовому без инструмента — навести на точку: греется первое, во что упрётся луч (стекло он проходит). Один массив греет до 45 °C, четыре в одну точку — до 120 °C, но медленно. В дождь под тучей не работает." });
+        heat.items.Add(new Item { name = "Охладитель", kind = Kind.Cooler, icon = ToolIcons.Cooler, options = new[] { Wired(40f, Price2(Mat.Metal, 12, Mat.CopperIngot, 12)), Wired(40f, Price2(Mat.Steel, 12, Mat.CopperIngot, 12, 2f)) },
+            hint = "8×4 куба. Забирает тепло с одной длинной стороны и отдаёт на другой: одно остывает, другое греется. R — повернуть. Нужен ток. Чем больше перепад, тем слабее качает: железный — до 400 °C разницы, стальной вдвое сильнее и до 600." });
         heat.items.Add(new Item { name = "Нефтяная колонна", kind = Kind.Column, icon = ToolIcons.Column, options = new[] { Price(Mat.Steel, 40) },
             hint = "8×32 куба. Нефть — по трубе внизу сбоку (R — зеркально). Дно греют снизу: костёр, уголь, лава или горелка, нужно 340–480 °C. Нефть кипит, пары поднимаются, и на каждой высоте оседает своё: из 10 кубов 4 мазута, 3 дизеля, 2 бензина и 1 газа, до 4 кубов в секунду. Каждому выходу — своя труба: если хоть один полон, колонна стоит. Вода из скважины колонне не годится, её сначала отстаивают в баке" });
         heat.items.Add(new Item { name = "Лампа", kind = Kind.Lamp, icon = ToolIcons.Lamp, options = new[] { Price(Mat.Wood, 1), Price(Mat.Coal, 1) },
             hint = "2×2 куба, висит на задней стенке: ленты, вода и грузы проходят перед ней. Освещает пещеры и шахты: на бревне — на 15 кубов, на угле — на 22, сквозь породу вдвое ближе. Бревно горит час, уголь — пять, новую порцию лампа сама берёт со складов. Кончились запасы — погаснет и будет ждать топлива, его можно принести и захватом. Немного греет всё вокруг, но не поджигает и воду не кипятит. Лампу на другом топливе можно поставить поверх" });
-        var belts = new[] { Price(Mat.Wood, 0, 1f, Mat.Planks), Price(Mat.Stone, 0) };   // by cubes; faster belts come later: a new line with a material of higher beltSpeed
+        // by cubes; how fast each of them runs: MatProps.beltSpeed. What stands in a belt's way comes in the same makes, or it would hold up the fast ones
+        var belts = new[] { Price(Mat.Wood, 0, 1f, Mat.Planks), Price(Mat.Stone, 0), Price(Mat.Copper, 0), Price(Mat.Bronze, 0), Price(Mat.Metal, 0), Price(Mat.Steel, 0) };
+        Option[] InBelts(int count) => Array.ConvertAll(belts, b => Price(b.mat, count));
         var logi = Cat("Логистика", "Конвейеры и подача материалов");
         logi.items.Add(new Item { name = "Конвейер", kind = Kind.Conveyor, line = true, icon = ToolIcons.Conveyor, options = belts, cells = Cells((x, y) => y == 0),
-            hint = "Лента в один куб толщиной: везёт сыпучее и тянет жидкости, что лежат на ней. Зажмите ЛКМ и ведите: лента ляжет ровно и повезёт туда, куда ведёте. Наклонные ленты пересекает сама: в месте встречи груз переходит на наклонную. R — направление" });
+            hint = "Лента в один куб толщиной: везёт сыпучее и тянет жидкости, что лежат на ней. Зажмите ЛКМ и ведите: лента ляжет ровно и повезёт туда, куда ведёте. Наклонные ленты пересекает сама: в месте встречи груз переходит на наклонную. Чем лучше материал, тем быстрее едет и тем больше везёт: дерево 50 %, медь 100, бронза и железо 125, сталь 150; каменная — 25, зато ей не страшен жар. R — направление" });
         logi.items.Add(new Item { name = "Наклонный конвейер", kind = Kind.Conveyor, line = true, diagonal = true, icon = ToolIcons.ConveyorDiag, options = belts, cells = Cells((x, y) => x == y || x == y + 1),
             hint = "Лента под 45°: поднимает сыпучее или спускает вниз. Зажмите ЛКМ и ведите примерно по диагонали: лента ляжет точно под 45°. Обычная лента на пути расступается, её груз переходит на наклонную. R — подъём/спуск и наклон в другую сторону" });
         // valves: a 4 x 2 body across the middle of the tile (R turns it, the arrow shows the way it lets things through)
@@ -181,12 +222,28 @@ public static class BuildCatalog
             hint = "Дно в один куб и высокие стенки: по нему течёт жидкость, не выплёскиваясь. Наведите курсор — стенка станет прозрачной. Расплав в жёлобе остывает и, если путь длинный, застывает: пробку разбивают «Сбором». Деревянный от горячего металла загорится" });
         logi.items.Add(new Item { name = "Наклонный жёлоб", hidden = true, kind = Kind.Shape, line = true, trough = true, diagonal = true, icon = ToolIcons.TroughDiag, options = ByCubes, cells = Cells((x, y) => x == y || x == y + 1),
             hint = "Жёлоб под 45°: жидкость стекает по нему сама. Зажмите ЛКМ и ведите по диагонали. R — наклон в другую сторону" });
-        logi.items.Add(new Item { name = "Разделитель с фильтром", kind = Kind.Splitter, icon = ToolIcons.Splitter, options = new[] { Price(Mat.Wood, 3), Price(Mat.Stone, 3) },
+        logi.items.Add(new Item { name = "Разделитель с фильтром", kind = Kind.Splitter, icon = ToolIcons.Splitter, options = InBelts(3),
             hint = "4×4 куба: одна лента на входе, две на выходе — нижняя (I) на уровне входа, верхняя (II) на 3 куба выше. Сначала делит всё поровну; клик без инструмента — какие материалы в какой выход пускать. Лента на выходе не обязательна: без неё груз сыплется вниз. Если выход забит или упёрся в стену, груз идёт в другой. Можно ставить поверх ленты: заменит её кусок. R — зеркально" });
-        logi.items.Add(new Item { name = "Перекрёсток", kind = Kind.Crossing, icon = ToolIcons.Crossing, options = new[] { Price(Mat.Wood, 3), Price(Mat.Stone, 3) },
+        logi.items.Add(new Item { name = "Перекрёсток", kind = Kind.Crossing, icon = ToolIcons.Crossing, options = InBelts(3),
             hint = "4×7 кубов: два потока проходят крест-накрест из угла в угол и не смешиваются, без фильтров. Ставится на пересечение двух наклонных лент или между двумя ровными, одна на 4 куба выше другой; занятые лентой кубы заменит. Можно занять один поток, второй не мешает; без ленты у выхода груз сыплется вниз. R — куда едут потоки: оба вправо, оба влево, оба вверх, оба вниз" });
-        logi.items.Add(new Item { name = "Дозатор", kind = Kind.Doser, icon = ToolIcons.Doser, options = new[] { Price(Mat.Wood, 6), Price(Mat.Stone, 6) },
+        logi.items.Add(new Item { name = "Дозатор", kind = Kind.Doser, icon = ToolIcons.Doser, options = InBelts(6),
             hint = "10×6 кубов: смешивает сыпучее в точной пропорции. Четыре ячейки, каждой — свой материал: например, три медной руды и одна оловянной. Пока не полны все, ничего не выходит; полны — партия уезжает по ленте. Три входа, выход справа снизу. Клик без инструмента — задать ячейки. Каждую ленту держите из одного материала: лишнее на смешанной ленте встанет перед входом" });
+        var auto = Cat("Автоматика", "Датчики, логика и сигналы: пусть механизмы включаются сами");
+        auto.items.Add(new Item { name = "Сигнальный провод", kind = Kind.Signal, icon = ToolIcons.Signal, options = new[] { Price(Mat.Copper, 1) },
+            hint = $"Клик по датчику, рычагу или логике, потом по тому, чем управлять: бур, насос, скважина, клапан, заслонка, горелка, лесник, склад, аккумулятор, турбина, лампа. До {SignalSystem.WireReach} кубов, один медный слиток на {SignalSystem.CubesPerIngot} кубов. Что делает сигнал, включает или выключает, — в окне датчика." });
+        void Device(DeviceKind k, string name, Option price, string hint) =>
+            auto.items.Add(new Item { name = name, kind = Kind.Device, device = k, icon = ToolIcons.Devices[(int)k], options = new[] { price }, hint = $"{SignalSystem.Side}×{SignalSystem.Side} куба, каменный корпус: не горит и не плавится, грузам и воде не мешает. " + hint });
+        Device(DeviceKind.Lever, "Рычаг", Price2(Mat.Copper, 2, Mat.Gravel, 2), "Включает и выключает кликом то, к чему ведут провода. Может быть и кнопкой на секунду.");
+        Device(DeviceKind.Heat, "Термодатчик", Price2(Mat.Copper, 4, Mat.Gravel, 2), $"Меряет температуру в точке до {SignalSystem.EyeReach} кубов от себя и даёт сигнал выше или ниже порога. Запас не даёт ему щёлкать туда-сюда.");
+        Device(DeviceKind.Matter, "Датчик вещества", Price2(Mat.Copper, 4, Mat.Gravel, 2), $"Даёт сигнал, когда в точке до {SignalSystem.EyeReach} кубов от него есть отмеченное: вода, пар, зола, стена.");
+        Device(DeviceKind.Gauge, "Датчик механизма", Price2(Mat.Copper, 4, Mat.Gravel, 2), "Смотрит, насколько полон склад или бак, сколько заряда в аккумуляторе, как крутится турбина, стоит ли бур.");
+        Device(DeviceKind.Not, "Инвертор", Price2(Mat.Copper, 2, Mat.Gravel, 2), "Переворачивает сигнал: есть на входе — нет на выходе, и наоборот.");
+        Device(DeviceKind.Siren, "Тревога", Price2(Mat.Copper, 4, Mat.Gravel, 2), "Пока есть сигнал, пишет ваш текст в журнал справа внизу, с звуком или без.");
+        Device(DeviceKind.Logic, "Логика", Price2(Mat.Gold, 2, Mat.CopperIngot, 2), "И, ИЛИ, нечётное число: сводит несколько сигналов в один. С одним входом просто передаёт его дальше.");
+        Device(DeviceKind.Compare, "Компаратор", Price2(Mat.Gold, 2, Mat.CopperIngot, 2), "Сравнивает два числа с датчиков или число с порогом: больше, меньше, равно.");
+        Device(DeviceKind.Math, "Вычислитель", Price2(Mat.Gold, 2, Mat.CopperIngot, 2), "Складывает, вычитает, умножает и делит числа с датчиков, берёт меньшее или большее.");
+        Device(DeviceKind.Memory, "Память", Price2(Mat.Gold, 2, Mat.CopperIngot, 2), "Сигнал на вход A включает её, на вход B выключает: начать на одном пороге и закончить на другом.");
+        Device(DeviceKind.Timer, "Таймер", Price2(Mat.Gold, 2, Mat.CopperIngot, 2), "Задерживает сигнал, держит его после конца или мигает: столько-то секунд да, столько-то нет.");
         Cat("Чертежи", "Свои постройки: сохранить и поставить целиком");
         return list;
     }
@@ -225,6 +282,12 @@ public static class BuildCatalog
     public static int HousingFlags(Vector2Int origin) =>
         FlagBuilt | FlagHousing | (((origin.x & 3) | ((origin.y & 3) << 2)) << 16);
 
+    /// What one of `cubes` cubes of a body has cost, in cubes of its material `o.mat`: so much of it comes back as melt or as
+    /// heat (FluidSim.BuildShape). A piece of metal is a cube of it; a log or a stack of planks has its own heat.
+    public static float PaidPerCube(MatProps[] t, Option o, int cubes) => o.count * Worth(t, o.mat, o.item) / cubes;
+    public static float WallPaid(MatProps[] t, int mat, int item) => Worth(t, mat, item) / CubesPerItem;
+    static float Worth(MatProps[] t, int mat, int item) => MaterialDB.Burns(t[mat]) && item != 0 ? t[item].burnHeat / t[mat].burnHeat : 1f;
+
     public const int FlagBuilt = 1, FlagConveyor = 2, FlagLeft = 4, FlagValve = 8, FlagFilter = 128, FlagTrough = 1 << 24, FlagSlope = 1 << 25, FlagUnder = 1 << 26, FlagRiseLeft = 1 << 27, FlagHousing = 1 << 29;   // CellFlags, see SimCommon.hlsl
 
     /// What sets the cubes of a line apart from plain walls (0 for a beam: it is told by FlagSlope).
@@ -233,7 +296,7 @@ public static class BuildCatalog
     static void Shape(Category c, string name, string hint, Func<int, int, bool> f)
     {
         var cells = Cells(f);
-        c.items.Add(new Item { name = name, hint = hint, kind = Kind.Shape, cells = cells, icon = ShapeIcon(cells), options = ByCubes });
+        c.items.Add(new Item { name = name, hint = hint, kind = Kind.Shape, cells = cells, icon = ShapeIcon(cells), options = ForWalls });
     }
 
     /// Clockwise quarter turns: a plate along the bottom edge goes to the left edge, then to the top...

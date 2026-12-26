@@ -86,7 +86,7 @@ public partial class BuildUI
         Gfx.Fill(r, new Color(c.r, c.g, c.b, bad ? 0.3f : 0.1f));
         for (int k = 0; k < 2; k++) Gfx.Fill(new Rect(k == 0 ? r.x : r.xMax - 1f, r.y, 1f, r.height), new Color(c.r, c.g, c.b, bad ? 0.9f : 0.45f));
         // chevrons running up
-        float step = 60f, run = Mathf.Repeat(Time.unscaledTime * 50f, step), w = Mathf.Clamp(r.width * 0.3f, 3f, 12f);
+        float step = 60f, run = Mathf.Repeat(GameClock.Real * 50f, step), w = Mathf.Clamp(r.width * 0.3f, 3f, 12f);
         for (float y = bottom - run; y > top; y -= step)
         {
             Gfx.Line(new Vector2(r.center.x - w, y + w), new Vector2(r.center.x, y), 2f, new Color(c.r, c.g, c.b, 0.5f));

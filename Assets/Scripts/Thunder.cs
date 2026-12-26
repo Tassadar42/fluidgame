@@ -6,7 +6,8 @@ using UnityEngine;
 /// down from it a few times. It looks for what is tall and what is metal: a leader starts at some column under the cloud and
 /// goes to whatever comes within its reach first, as a ball rolled over the roofs would touch it (that is how lightning
 /// rods are planned). The strike is a lot of heat in one point: what burns catches fire, copper melts a little, iron and
-/// steel hold. Settings: WorldConfig.rain.storm. Strikes go by the clock of the world, light and sound by the real one.
+/// steel hold. Settings: WorldConfig.rain.storm. Strikes go by the clock of the world, light and sound by
+/// the real one, which stops in a pause too (GameClock.Real).
 public partial class Weather
 {
     const float NoCube = -1f, Apart = 4f, BoltLife = 0.25f;
@@ -72,7 +73,7 @@ public partial class Weather
         strikes.Sort((a, b) => a.at.CompareTo(b.at));
         glimmer = 1f;
         Alerts.Tell(Alerts.Kind.Storm, Alerts.Level.White, "Идёт гроза. Молния бьёт в высокое и металл", key: "storm");
-        marks.Add(new Mark { at = () => new Vector2(x, Cloud), until = Time.unscaledTime + 8f });
+        marks.Add(new Mark { at = () => new Vector2(x, Cloud), until = GameClock.Real + 8f });
     }
 
     void UpdateStorm(float dt)
@@ -91,7 +92,7 @@ public partial class Weather
         if (glimmer > 0f) return;
         // light inside the cloud and thunder from afar: heard long before the storm is here
         glimmer = 4f + 5f * (float)art.NextDouble();
-        glimmerAt = Time.unscaledTime;
+        glimmerAt = GameClock.Real;
         glimmerX = x + ((float)art.NextDouble() * 1.6f - 0.8f) * Half;
         Rumble(GameAudio.Sfx.Rumble, new Vector2(glimmerX, Cloud), 0.7f);
     }
@@ -167,7 +168,7 @@ public partial class Weather
         var hit = Mid(cube.x, cube.y);
         bolts.Add(MakeBolt(hit));
         Rumble(GameAudio.Sfx.Thunder, hit, 1f);
-        marks.Add(new Mark { at = () => hit, until = Time.unscaledTime + 3f });
+        marks.Add(new Mark { at = () => hit, until = GameClock.Real + 3f });
         if (!burns) return;
         string what = BuiltAt(hit) ?? (built ? "постройка" : null);
         if (what != null) Alerts.Tell(Alerts.Kind.Lightning, Alerts.Level.Red, $"Молния попала: {what} горит", Alerts.Spot(hit), Alerts.FireKey);
@@ -177,7 +178,7 @@ public partial class Weather
     void Rumble(GameAudio.Sfx what, Vector2 at, float loud)
     {
         float far = Mathf.Max(0f, Vector2.Distance(at, Eye) - EyeHalf);
-        noises.Add(new Noise { what = what, at = Time.unscaledTime + Mathf.Min(2f, far / 900f), volume = loud * Mathf.Lerp(1f, 0.18f, far / 2500f) });
+        noises.Add(new Noise { what = what, at = GameClock.Real + Mathf.Min(2f, far / 900f), volume = loud * Mathf.Lerp(1f, 0.18f, far / 2500f) });
     }
 
     void ClearStorm()
@@ -196,7 +197,7 @@ public partial class Weather
             float f = 0f;
             foreach (var b in bolts)
             {
-                float t = Time.unscaledTime - b.born, far = Mathf.Max(0f, Mathf.Abs(b.hit.x - Eye.x) - EyeHalf);
+                float t = GameClock.Real - b.born, far = Mathf.Max(0f, Mathf.Abs(b.hit.x - Eye.x) - EyeHalf);
                 f = Mathf.Max(f, (t < 0.1f ? 1f : t > 0.15f && t < BoltLife ? 0.5f : 0f) * Mathf.Clamp01(1f - far / 1500f));
             }
             return f;
@@ -208,7 +209,7 @@ public partial class Weather
     {
         get
         {
-            float t = Time.unscaledTime - glimmerAt;
+            float t = GameClock.Real - glimmerAt;
             float glow = !Thunder || t > 0.6f || GameSettings.Current.softFlashes ? 0f : (1f - t / 0.6f) * (0.6f + 0.4f * Mathf.Sin(t * 47f));
             return new Vector4(Raining && Thunder ? 1f : 0f, glow, glimmerX, Flash);
         }
@@ -228,7 +229,7 @@ public partial class Weather
     Bolt MakeBolt(Vector2 hit)
     {
         var from = new Vector2(hit.x + Any(-70f, 70f), Mathf.Max(Cloud + 25f, hit.y + 120f));
-        var b = new Bolt { hit = hit, born = Time.unscaledTime, main = Crooked(from, hit, art.Next(12, 19), 9f) };
+        var b = new Bolt { hit = hit, born = GameClock.Real, main = Crooked(from, hit, art.Next(12, 19), 9f) };
         for (int k = art.Next(2, 5); k > 0; k--)
         {
             int i = art.Next(2, b.main.Length - 3);
@@ -239,10 +240,10 @@ public partial class Weather
         return b;
     }
 
-    /// Every frame, in a pause too.
+    /// Every frame. In a pause lightning stands still.
     public void Frame()
     {
-        float now = Time.unscaledTime;
+        float now = GameClock.Real;
         bolts.RemoveAll(b => now - b.born > BoltLife);
         marks.RemoveAll(m => now > m.until);
         for (int i = noises.Count - 1; i >= 0; i--)
@@ -254,7 +255,7 @@ public partial class Weather
     {
         foreach (var b in bolts)
         {
-            float t = (Time.unscaledTime - b.born) / BoltLife, a = Mathf.Clamp01(1.2f - t);
+            float t = (GameClock.Real - b.born) / BoltLife, a = Mathf.Clamp01(1.2f - t);
             Path(b.main, 1f, a);
             foreach (var f in b.forks) Path(f, 0.55f, a * 0.8f);
         }

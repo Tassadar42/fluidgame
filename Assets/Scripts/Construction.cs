@@ -252,6 +252,7 @@ public partial class Market
     {
         new Demand { mat = Mat.Planks, rate = 60, price = 1 },
         new Demand { mat = Mat.CopperIngot, rate = 60, price = 5, closed = true },
+        new Demand { mat = Mat.GlassIngot, rate = 60, price = 5, closed = true },
         new Demand { mat = Mat.BronzeIngot, rate = 60, price = 12, closed = true },
         new Demand { mat = Mat.SteelIngot, rate = 60, price = 20, closed = true },
         new Demand { mat = Mat.GoldIngot, rate = 30, price = 40, closed = true },
@@ -261,10 +262,12 @@ public partial class Market
     public static readonly Milestone[] Milestones =
     {
         new Milestone { spent = 100, mat = Mat.Planks, name = "Доски ×2", text = "Лимит досок удваивается: 120 в минуту", reach = d => d.perMinute *= 2 },
-        new Milestone { spent = 300, mat = Mat.CopperIngot, name = "Медные слитки", text = "Можно отправлять медные слитки: 60 в минуту, по 5 монет", reach = d => d.open = true },
+        new Milestone { spent = 300, mat = Mat.CopperIngot, name = "Медь", text = "Можно отправлять медные слитки: 60 в минуту, по 5 монет", reach = d => d.open = true },
+        new Milestone { spent = 400, mat = Mat.GlassIngot, name = "Стекло", text = "Можно отправлять стеклянные слитки: 60 в минуту, по 5 монет", reach = d => d.open = true },
         new Milestone { spent = 500, mat = Mat.Planks, name = "Доски ×2", text = "Лимит досок удваивается ещё раз: 240 в минуту", reach = d => d.perMinute *= 2 },
         new Milestone { spent = 1000, mat = Mat.BronzeIngot, name = "Бронза", text = "Можно отправлять бронзовые слитки: 60 в минуту, по 12 монет", reach = d => d.open = true },
         new Milestone { spent = 1700, mat = Mat.CopperIngot, name = "Медь ×2", text = "Лимит медных слитков удваивается: 120 в минуту", reach = d => d.perMinute *= 2 },
+        new Milestone { spent = 2000, mat = Mat.GlassIngot, name = "Стекло ×2", text = "Лимит стеклянных слитков удваивается: 120 в минуту", reach = d => d.perMinute *= 2 },
         new Milestone { spent = 2500, mat = Mat.SteelIngot, name = "Сталь", text = "Можно отправлять стальные слитки: 60 в минуту, по 20 монет", reach = d => d.open = true },
         new Milestone { spent = 3500, mat = Mat.BronzeIngot, name = "Бронза ×2", text = "Лимит бронзовых слитков удваивается: 120 в минуту", reach = d => d.perMinute *= 2 },
         new Milestone { spent = 5000, mat = Mat.GoldIngot, name = "Золото", text = "Можно отправлять золотые слитки: 30 в минуту, по 40 монет", reach = d => d.open = true },
@@ -323,6 +326,9 @@ public partial class Market
     {
         foreach (var d in Demands) if (((mask >> d.mat) & 1ul) != 0) d.reserved--;
     }
+
+    /// Everything it buys now, the limits aside.
+    public ulong Open { get { ulong m = 0; foreach (var d in Demands) if (d.open) m |= 1ul << d.mat; return m; } }
 
     public string Names()
     {

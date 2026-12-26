@@ -11,8 +11,6 @@ $to = Join-Path $root "Assets\StreamingAssets\saves"
 $shots = Join-Path $root "shots\saves"
 New-Item -ItemType Directory -Force $to, $shots | Out-Null
 $only = if ($World) { "-onlyworld $World" } else { "" }
-$p = Start-Process -FilePath $Exe -PassThru -ArgumentList "-autotest 900 -fast -shotdir `"$shots`" -shotevery 1000 -screen-width 1280 -screen-height 720 -makesaves `"$to`" $only"
-$p.WaitForExit(300000) | Out-Null
-if (!$p.HasExited) { $p.Kill(); "player killed (timeout)" }
+& (Join-Path $PSScriptRoot "run_player.ps1") -Exe $Exe -Timeout 300 -PlayerArgs "-autotest 900 -fast -shotdir `"$shots`" -shotevery 1000 -screen-width 1280 -screen-height 720 -makesaves `"$to`" $only"
 Get-Content (Join-Path $shots "log.txt") -Encoding UTF8 | Select-Object -Last 1
 Get-ChildItem $to -Filter *.fgs | Format-Table Name, Length

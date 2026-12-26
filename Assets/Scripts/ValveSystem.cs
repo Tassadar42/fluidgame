@@ -24,6 +24,8 @@ public partial class ValveSystem
         public int mat;
         public bool filter;
         public ulong mask;
+        public bool shut;                // by a signal
+        public readonly Body body = new Body();
         public Site site;                // being rebuilt from another material
         public ulong cells;              // build mask of its cubes in that square
         public int belt;                 // up or down, put into a level belt: its top still runs, -1 left, 1 right (0: no belt)
@@ -34,7 +36,7 @@ public partial class ValveSystem
             int x = cube.x - pos.x, y = cube.y - pos.y;
             return x >= 0 && y >= 0 && x < N && y < N && ((cells >> (y * N + x)) & 1ul) != 0;
         }
-        public bool Passes(int m) => ((mask >> m) & 1ul) != 0;
+        public bool Passes(int m) => m < 64 && ((mask >> m) & 1ul) != 0;
         public bool PassesLiquid => System.Array.Exists(Liquids, Passes);
     }
 
@@ -55,7 +57,7 @@ public partial class ValveSystem
     public Valve Selected;
     public Rect Panel;
     readonly FluidSim sim;
-    float nextCheck;
+    int looked;                 // whose turn it is
 
     public ValveSystem(FluidSim sim) { this.sim = sim; }
 
@@ -74,6 +76,7 @@ public partial class ValveSystem
     /// Puts the valve's cubes up.
     public void Build(Valve v)
     {
+        v.body.Rest(3f);
         ulong belt = BeltCells(v);
         if (belt != 0) sim.BuildShape(v.pos.x, v.pos.y, N, belt, v.mat, Flags(v) | BuildCatalog.FlagConveyor | (v.belt < 0 ? BuildCatalog.FlagLeft : 0));
         sim.BuildShape(v.pos.x, v.pos.y, N, v.cells & ~belt, v.mat, Flags(v));
@@ -92,12 +95,15 @@ public partial class ValveSystem
         while (id < FluidSim.MaxValves && List.Exists(v => v.id == id)) id++;
         if (id >= FluidSim.MaxValves) return null;
         var valve = new Valve { id = id, pos = pos, rot = rot & 3, mat = mat, filter = filter, mask = filter ? 0ul : All, cells = cells, belt = belt };
+        valve.body.Rest(10f);       // until Build
         List.Add(valve);
         sim.SetValveMask(id, valve.mask);
         return valve;
     }
 
-    public void SetMask(Valve v, ulong mask) { v.mask = mask; sim.SetValveMask(v.id, mask); }
+    public void SetMask(Valve v, ulong mask) { v.mask = mask; if (!v.shut) sim.SetValveMask(v.id, mask); }
+    /// Closed by a signal (SignalSystem): lets nothing through, keeps its filter.
+    public void Shut(Valve v, bool shut) { if (v.shut == shut) return; v.shut = shut; sim.SetValveMask(v.id, shut ? 0 : v.mask); }
 
     public void Remove(Valve v)
     {
@@ -113,22 +119,31 @@ public partial class ValveSystem
         Selected = null;
     }
 
-    /// Valves whose cubes are gone (burnt, melted, erased with a brush) are forgotten.
+    /// Valves burn and melt like machines (Bodies.cs). There may be hundreds: two of them are looked at in a frame.
     public void Update()
     {
-        if (Time.unscaledTime < nextCheck || List.Count == 0) return;
-        nextCheck = Time.unscaledTime + 2f;
-        foreach (var v in List.ToArray())
+        for (int k = 0; k < 2 && List.Count > 0; k++)
         {
-            int bit = 0;
-            while (bit < N * N && ((v.cells >> bit) & 1ul) == 0) bit++;
-            var valve = v;
-            sim.ReadFlags(v.pos.x + bit % N, v.pos.y + bit / N, f =>
+            looked = (looked + 1) % List.Count;
+            var v = List[looked];
+            int cubes = 0;
+            for (ulong c = v.cells; c != 0; c &= c - 1) cubes++;
+            v.body.Look(sim, new RectInt(v.pos, new Vector2Int(N, N)), cubes, v.mat, () => List.Contains(v), melted =>
             {
-                bool ok = (f & BuildCatalog.FlagValve) != 0 && (int)(f >> 16 & 255u) == valve.id;
-                if (!ok && List.Contains(valve)) Remove(valve);
-            });
+                bool fire = v.body.burning > 0 && !melted;
+                if (melted) sim.MeltDown(v.pos.x, v.pos.y, N, v.cells, v.body.mean); else sim.RemoveBuilt(v.pos.x, v.pos.y, N, v.cells);
+                Remove(v);
+                var r = Bounds(v);
+                Alerts.Tell(melted || fire ? Alerts.Kind.Fire : Alerts.Kind.Wreck, Alerts.Level.Red, melted ? "Клапан расплавился" : fire ? "Клапан сгорел" : "Клапан разрушен", new Rect(r.x * Cube, r.y * Cube, r.width * Cube, r.height * Cube));
+            }, v.cells);
         }
+    }
+
+    /// Puts back the cubes it has lost; `spill` takes what set or lies in their place.
+    public void Mend(Valve v, System.Action<int[]> spill)
+    {
+        sim.ClearPlace(v.pos.x, v.pos.y, N, v.cells, spill, () => { if (List.Contains(v)) Build(v); });
+        v.body.Rest(2f);
     }
 
     // ------------------------------------------------------------ drawing
@@ -168,9 +183,9 @@ public partial class ValveSystem
     }
 
     // materials a filter can let through, by group
-    static readonly int[] Loose = { Mat.Sand, Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.Logs, Mat.Planks, Mat.Litter, Mat.CoalLump, Mat.CopperOre, Mat.TinOre, Mat.IronOre, Mat.GoldOre, Mat.BronzeScrap, Mat.SteelScrap, Mat.IronIngot, Mat.CopperIngot, Mat.TinIngot, Mat.BronzeIngot, Mat.SteelIngot, Mat.GoldIngot, Mat.Ash, Mat.Slag, Mat.Sapling };
-    static readonly int[] Liquids = { Mat.Water, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.Mazut, Mat.Lava, Mat.MoltenCopper, Mat.MoltenTin, Mat.MoltenBronze, Mat.MoltenMetal, Mat.MoltenSteel, Mat.MoltenGold };
-    static readonly int[] Gases = { Mat.Steam };
+    public static readonly int[] Loose = { Mat.Sand, Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.GraniteRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Logs, Mat.Planks, Mat.Litter, Mat.CoalLump, Mat.Charcoal, Mat.CopperOre, Mat.TinOre, Mat.IronOre, Mat.GoldOre, Mat.BronzeScrap, Mat.SteelScrap, Mat.IronIngot, Mat.CopperIngot, Mat.TinIngot, Mat.BronzeIngot, Mat.SteelIngot, Mat.GoldIngot, Mat.GlassIngot, Mat.Ash, Mat.Slag, Mat.Sapling };
+    public static readonly int[] Liquids = { Mat.Water, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.Mazut, Mat.Lava, Mat.MoltenCopper, Mat.MoltenTin, Mat.MoltenBronze, Mat.MoltenMetal, Mat.MoltenSteel, Mat.MoltenGold, Mat.MoltenGlass };
+    public static readonly int[] Gases = { Mat.Steam };
 
     public static readonly int[] Filterable = Everything();
 
@@ -212,19 +227,21 @@ public partial class ValveSystem
         if (GUI.Button(new Rect(r.xMax - 110, r.yMax - 34, 100, 26), "Закрыть")) Selected = null;
     }
 
-    float Group(string name, int[] mats, ref ulong mask, Rect r, float y, GUIStyle small, Color[] matColors)
+    public float Group(string name, int[] mats, ref ulong mask, Rect r, float y, GUIStyle small, Color[] matColors)
     {
+        if (toggle == null) toggle = new GUIStyle(GUI.skin.button) { fontSize = 11, richText = true, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(18, 4, 2, 2) };
+        int cols = r.width > 500f ? 4 : 3;
         GUI.Label(new Rect(r.x + 10, y, 150, 20), $"<b>{name}</b>", small);
         ulong all = 0;
         foreach (int m in mats) all |= 1ul << m;
         if (GUI.Button(new Rect(r.xMax - 140, y, 62, 18), "Все")) mask |= all;
         if (GUI.Button(new Rect(r.xMax - 74, y, 64, 18), "Ничего")) mask &= ~all;
         y += 22;
-        float bw = (r.width - 20 - 8) / 3f;
+        float bw = (r.width - 20 - 4 * (cols - 1)) / cols;
         for (int k = 0; k < mats.Length; k++)
         {
             int m = mats[k];
-            var b = new Rect(r.x + 10 + (k % 3) * (bw + 4), y + (k / 3) * 24f, bw, 22);
+            var b = new Rect(r.x + 10 + (k % cols) * (bw + 4), y + (k / cols) * 24f, bw, 22);
             bool on = ((mask >> m) & 1ul) != 0;
             var prev = GUI.backgroundColor;
             GUI.backgroundColor = on ? new Color(1f, 0.8f, 0.35f) : new Color(0.55f, 0.55f, 0.58f);
@@ -235,6 +252,6 @@ public partial class ValveSystem
             Gfx.Fill(sw, new Color(c.r, c.g, c.b, 1f));
             Gfx.Frame(sw, new Color(0, 0, 0, 0.6f));
         }
-        return y + ((mats.Length + 2) / 3) * 24f + 6f;
+        return y + ((mats.Length + cols - 1) / cols) * 24f + 6f;
     }
 }

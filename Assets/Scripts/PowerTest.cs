@@ -100,7 +100,7 @@ public partial class SandboxApp
         yield return Ticks(3f);
         powerLog += $" dark={d1.Power:0.00}/{d1.Pace:0.00}";
         Shoot("power_dark");
-        build.PlaceWire(c, PowerSystem.DrillClamp(d1.pos)); build.PlaceWire(PowerSystem.DrillClamp(d1.pos), PowerSystem.DrillClamp(d2.pos));
+        build.PlaceWire(c, PowerSystem.ClampOf(d1).Value); build.PlaceWire(PowerSystem.ClampOf(d1).Value, PowerSystem.ClampOf(d2).Value);
         cell.charge = 2000f;
         yield return Ticks(10f);
         powerLog += $" fed={d1.Power:0.00}/{d2.Power:0.00}/{d1.Pace:0.00} charge={cell.charge:0}";
@@ -122,7 +122,7 @@ public partial class SandboxApp
         power.Selected = null;
         // cut between the accumulator and the drills
         int before = store.stock[Mat.CopperIngot];
-        power.RemoveWire(power.WireBetween(c, PowerSystem.DrillClamp(d1.pos)));
+        power.RemoveWire(power.WireBetween(c, PowerSystem.ClampOf(d1).Value));
         yield return Ticks(1f);
         powerLog += $" cut={d1.Power:0.00}/{d2.Power:0.00} nets={power.Nets.Count} back={store.stock[Mat.CopperIngot] - before}";
         // a steel rotor: only the rotor is paid, the iron one comes back

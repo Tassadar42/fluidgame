@@ -18,7 +18,7 @@ public partial class MachineSystem
     static readonly float[] OutTemp = { 120f, 90f, 60f, 40f };          // they have warmed the oil that comes in
     public const float ColumnWarm = 340f, ColumnBest = 400f, ColumnHot = 480f, ColumnRate = 4f, SettleSeconds = 10f, BoilHeat = 900f;
     const int ColumnBatch = 20, ColumnTank = 100, OilTank = 60, FuelTank = 40;
-    public const float BurnerPower = 12000f;        // heat a second at full flame: as 24 cubes of burning coal
+    public const float BurnerPower = 12000f;        // heat a second at full flame: as 60 cubes of burning lump coal
     const float BurnerSpan = 40f;                   // the flame goes down over the last degrees before its limit
     public const int LimitAuto = 0, LimitNone = -1;
 
@@ -122,7 +122,7 @@ public partial class MachineSystem
             sim.ReadCellTemp(cx * Cube, b.above * Cube, t => b.temp = t);
         }
         int limit = b.limit == LimitAuto ? b.auto : b.limit;
-        float want = !b.on ? 0f : limit == LimitNone || b.above < 0 ? 1f : Mathf.Clamp01((limit - b.temp) / BurnerSpan);
+        float want = !b.on || m.Off ? 0f : limit == LimitNone || b.above < 0 ? 1f : Mathf.Clamp01((limit - b.temp) / BurnerSpan);
         if (want > 0f && b.heat <= 0f)
         {
             int n = m.fluids[0].tank.Take(1, out int mat, out _);
@@ -132,7 +132,7 @@ public partial class MachineSystem
         b.level = Mathf.MoveTowards(b.level, want, dt * 1.5f);
         b.heat -= b.level * BurnerPower * dt;
         b.used += b.level * BurnerPower * dt / FuelOf(b.fuel).heat;
-        b.status = !b.on ? "Выключена" : b.level > 0.02f ? $"Горит {MaterialDB.Names[b.fuel].ToLowerInvariant()}: {b.level * 100f:0}% пламени" : $"Держит {limit} °C";
+        b.status = !b.on ? "Выключена" : m.Off ? "Выключена сигналом" : b.level > 0.02f ? $"Горит {MaterialDB.Names[b.fuel].ToLowerInvariant()}: {b.level * 100f:0}% пламени" : $"Держит {limit} °C";
     }
 
     /// Flames that burn now and the heat that boiling takes, for this tick.
@@ -209,7 +209,7 @@ public partial class MachineSystem
         Gfx.Fill(Gfx.WorldRect(x + 2.4f, y + 0.8f, x + 2.4f + 3.2f * Mathf.Clamp01(level), y + 1.6f), col);
         for (int k = 0; k < 3; k++)
         {
-            float a = b.level * (0.7f + 0.3f * Mathf.PerlinNoise(Time.time * 8f, k * 5.3f));
+            float a = b.level * (0.7f + 0.3f * Mathf.PerlinNoise(GameClock.Look * 8f, k * 5.3f));
             if (a > 0.02f) Gfx.Fill(Gfx.WorldRect(x + 1.1f + k * 2.2f, y + 3.1f, x + 2.5f + k * 2.2f, y + 3.9f), Color.Lerp(new Color(0.5f, 0.12f, 0.04f), new Color(1f, 0.85f, 0.45f), a));
         }
     }

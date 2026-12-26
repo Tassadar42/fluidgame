@@ -60,7 +60,7 @@ public partial class SandboxApp
         {
             ForgetWorld(); sim.Clear(); weather.Reset();
             build.Free = true;
-            if (!best) { ups.Clear(); ups.OpenAll(); } else foreach (var u in ups.List) u.level = u.max;
+            if (!best) { ups.Clear(); ups.OpenAll(); } else ups.MaxAll();
             Fill(x - 120, y - 200, 260, 200, Mat.Stone, true);
             // a tank up in the air that runs down a pipe
             Fill(x - 90, y + 40, 40, 1, Mat.Stone); Fill(x - 90, y + 40, 1, 14, Mat.Stone); Fill(x - 51, y + 40, 1, 14, Mat.Stone); Fill(x - 89, y + 41, 38, 12, Mat.Water);

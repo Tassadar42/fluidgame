@@ -198,14 +198,14 @@ public partial class ValveSystem : ISaved
 public partial class DrillSystem : ISaved
 {
     public string Id => "drills";
-    public int Version => 1;
+    public int Version => 2;       // 2: big ones
 
     public void Write(SaveWriter w)
     {
         w.Write(List.Count);
         foreach (var d in List)
         {
-            w.Write(d.pos); w.WriteMat(d.mat); w.Write(d.running);
+            w.Write(d.pos); w.WriteMat(d.mat); w.Write((byte)d.w); w.Write(d.running);
             w.Write((byte)(d.state == State.WaitProbe ? State.Probe : d.state));      // a look at the shaft is taken again
             w.Write(d.headY); w.Write(d.timer); w.Write(d.need); w.Write(d.nextHit);
             w.Write(d.target); w.Write(d.deepest);
@@ -223,14 +223,14 @@ public partial class DrillSystem : ISaved
     {
         for (int n = r.ReadInt32(); n > 0; n--)
         {
-            var d = new Drill { pos = r.ReadVector2Int(), mat = r.ReadMat(), running = r.ReadBoolean(), state = (State)r.ReadByte(),
+            var d = new Drill { pos = r.ReadVector2Int(), mat = r.ReadMat(), w = r.Version >= 2 ? r.ReadByte() : N, running = r.ReadBoolean(), state = (State)r.ReadByte(),
                 headY = r.ReadSingle(), timer = r.ReadSingle(), need = r.ReadSingle(), nextHit = r.ReadSingle(), target = r.ReadInt32(), deepest = r.ReadInt32() };
             for (int k = r.ReadInt32(); k > 0; k--) d.rich.Add(r.ReadInt32());
             r.ReadCounts(d.load);
             d.digSound = (MaterialDB.HitSound)r.ReadByte();
             d.digColor = new Color(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
             d.speed = d.Price.speed;
-            d.nextCheck = GameClock.Now + 1f;
+            d.body.Rest(1f);
             List.Add(d);
         }
         for (int n = r.ReadInt32(); n > 0; n--) { int q = r.ReadInt32(); richLeft[q] = r.ReadInt32(); }
@@ -245,7 +245,7 @@ public partial class LampSystem : ISaved
     public void Write(SaveWriter w)
     {
         w.Write(List.Count);
-        foreach (var l in List) { w.Write(l.pos); w.WriteMat(l.mat); w.Write(l.left); w.Write(l.Lit); }
+        foreach (var l in List) { w.Write(l.pos); w.WriteMat(l.mat); w.Write(l.left); w.Write(l.site == null); }
     }
 
     public void Read(SaveReader r)
@@ -264,7 +264,7 @@ public partial class LampSystem : ISaved
 public partial class MachineSystem : ISaved
 {
     public string Id => "machines";
-    public int Version => 5;
+    public int Version => 6;       // 6: ash of the planters
 
     public void Write(SaveWriter w)
     {
@@ -277,7 +277,7 @@ public partial class MachineSystem : ISaved
             w.WriteCounts(m.stock); w.WriteCounts(m.output);
             w.Write(m.recipe?.Key ?? ""); w.Write(m.crafting); w.Write(m.progress); w.Write(m.crafted); w.Write(m.melt);
             w.Write((byte)m.ports.Count);
-            foreach (var p in m.ports) { w.WriteMask(p.mask, ItemsMask); w.WriteMat(p.next % Mat.Count); w.Write(p.belt); w.Write(p.room); }
+            foreach (var p in m.ports) { w.WriteMask(p.mask, ItemsMask); w.WriteMat(p.next % Mat.Count); w.Write(p.belt); w.Write(false); }
             if (m.planter != null) Write(w, m.planter);
             if (m.splitter != null) Write(w, m.splitter);
             w.Write(m.byBelt);
@@ -291,6 +291,9 @@ public partial class MachineSystem : ISaved
             if (m.well != null) Write(w, m.well);
             if (m.column != null) { w.Write(m.column.settled); w.Write(m.column.budget); w.Write(m.column.temp); w.Write(m.column.made); }
             if (m.burner != null) { w.Write(m.burner.on); w.Write(m.burner.limit); w.Write(m.burner.level); w.Write(m.burner.heat); w.WriteMat(m.burner.fuel); }
+            if (m.crusher != null) { w.WriteMat(m.crusher.now); w.Write(m.crusher.progress); w.Write(m.crusher.crushed); }
+            if (m.mirrors != null) { w.Write(m.mirrors.aimed); w.Write(m.mirrors.aim.x); w.Write(m.mirrors.aim.y); }
+            if (m.gate != null) { w.Write((byte)m.gate.ext); w.Write((byte)m.gate.want); }
         }
         w.Write(drops.Count);
         foreach (var d in drops) { w.Write(d.pos); w.WriteMat(d.mat); w.Write(d.n); w.Write(d.tries); w.Write(d.radius); w.Write(d.temp); }
@@ -307,7 +310,7 @@ public partial class MachineSystem : ISaved
         w.Write((byte)p.state); w.Write(p.timer); w.Write(p.claw); w.Write(p.target); w.Write(p.sapling);
         w.WriteCounts(p.load);
         w.Write(p.root); w.Write(p.stage); w.Write(p.seed); w.Write(p.hits); w.Write(p.empty); w.Write(p.age);
-        w.Write(p.planted); w.Write(p.felled);
+        w.Write(p.planted); w.Write(p.felled); w.Write(p.fed);
     }
 
     /// The layers are read from the world again; what the player ticked off is remembered by where it is.
@@ -358,8 +361,8 @@ public partial class MachineSystem : ISaved
                 ulong mask = r.ReadMask(ItemsMask);
                 int next = r.ReadMat();
                 bool belt = r.Version >= 5 && r.ReadBoolean();
-                bool room = r.Version >= 5 && r.ReadBoolean();
-                if (i < m.ports.Count) { m.ports[i].mask = mask; m.ports[i].next = next; m.ports[i].belt = belt; m.ports[i].room = room; }
+                if (r.Version >= 5) r.ReadBoolean();        // was: room in front of it
+                if (i < m.ports.Count) { m.ports[i].mask = mask; m.ports[i].next = next; m.ports[i].belt = belt; }
             }
             if (m.planter != null) Read(r, m.planter);
             if (m.splitter != null) Read(r, m.splitter);
@@ -374,7 +377,10 @@ public partial class MachineSystem : ISaved
             if (m.well != null) Read(r, m);
             if (m.column != null) { m.column.settled = r.ReadSingle(); m.column.budget = r.ReadSingle(); float t = m.column.temp = r.ReadSingle(); for (int k = 0; k < 3; k++) m.column.at[k] = t; m.column.made = r.ReadInt32(); }
             if (m.burner != null) { m.burner.on = r.ReadBoolean(); m.burner.limit = r.ReadInt32(); m.burner.level = r.ReadSingle(); m.burner.heat = r.ReadSingle(); m.burner.fuel = r.ReadMat(); }
-            m.nextCheck = GameClock.Now + 1f;
+            if (m.crusher != null) { m.crusher.now = r.ReadMat(); m.crusher.progress = r.ReadSingle(); m.crusher.crushed = r.ReadInt32(); }
+            if (m.mirrors != null) { m.mirrors.aimed = r.ReadBoolean(); m.mirrors.aim = new Vector2(r.ReadSingle(), r.ReadSingle()); }
+            if (m.gate != null) { m.gate.ext = r.ReadByte(); m.gate.want = r.ReadByte(); }
+            m.body.Rest(1f);
         }
         for (int n = r.ReadInt32(); n > 0; n--)
             drops.Add(new PendingDrop { pos = r.ReadVector2(), mat = r.ReadMat(), n = r.ReadInt32(), tries = r.ReadInt32(), radius = r.ReadSingle(), temp = r.ReadSingle() });
@@ -388,6 +394,7 @@ public partial class MachineSystem : ISaved
         r.ReadCounts(p.load);
         p.root = r.ReadVector2Int(); p.stage = r.ReadInt32(); p.seed = r.ReadInt32(); p.hits = r.ReadInt32(); p.empty = r.ReadInt32(); p.age = r.ReadSingle();
         p.planted = r.ReadInt32(); p.felled = r.ReadInt32();
+        if (r.Version >= 6) p.fed = r.ReadSingle();
     }
 
     static void Read(SaveReader r, Splitter s)
@@ -405,10 +412,10 @@ public partial class MachineSystem : ISaved
 public partial class BuildUI : ISaved
 {
     public string Id => "build";
-    public int Version => 4;
+    public int Version => 6;       // 5: big drills, 6: sensors and signal wires
 
     /// What a site is an order for. The numbers are in saved games: new ones go to the end.
-    public enum OrderKind : byte { Drill, Machine, Walls, Line, Valve, Lamp, Turbine, Dynamo, Pole, Wire, Pipe, Pump }
+    public enum OrderKind : byte { Drill, Machine, Walls, Line, Valve, Lamp, Turbine, Dynamo, Pole, Wire, Pipe, Pump, Device, Link }
 
     /// Set while an order is put back: nothing is checked or paid, the site is as it was.
     class Paid { public int item, need, have, also, alsoNeed, alsoHave; }
@@ -430,7 +437,7 @@ public partial class BuildUI : ISaved
             w.Write(b.machines.Count);
             foreach (var m in b.machines) { w.Write(m.at); w.Write((byte)m.kind); w.Write((byte)m.turn); w.WriteMat(m.mat); WriteSetup(w, m); }
             w.Write(b.drills.Count);
-            foreach (var d in b.drills) { w.Write(d.at); w.WriteMat(d.mat); }
+            foreach (var d in b.drills) { w.Write(d.at); w.WriteMat(d.mat); w.Write((byte)d.w); }
             w.Write(b.valves.Count);
             foreach (var v in b.valves) { w.Write(v.at); w.Write((byte)v.rot); w.WriteMat(v.mat); w.Write((sbyte)v.belt); w.Write(v.filter); w.WriteMask(v.mask, ValveSystem.All); w.Write(v.cells); }
             w.Write(b.lamps.Count);
@@ -445,6 +452,10 @@ public partial class BuildUI : ISaved
             foreach (var p in b.pipes) { w.Write(p.a); w.Write(p.b); w.WriteMat(p.mat); w.WriteMask(p.mask, PipeSystem.AllLiquids); }
             w.Write(b.pumps.Count);
             foreach (var p in b.pumps) w.Write(p);
+            w.Write(b.devices.Count);
+            foreach (var d in b.devices) { w.Write(d.at); w.Write((byte)d.kind); SignalSystem.WriteSetup(w, d.set); }
+            w.Write(b.links.Count);
+            foreach (var l in b.links) { w.Write(l.from); w.Write(l.to); w.Write((sbyte)l.port); w.Write(l.off); }
         }
     }
 
@@ -484,7 +495,7 @@ public partial class BuildUI : ISaved
             if (r.Version >= 3) { paid.also = r.ReadMat(); paid.alsoNeed = r.ReadInt32(); paid.alsoHave = r.ReadInt32(); }
             switch (kind)
             {
-                case OrderKind.Drill: PlaceDrill(r.ReadVector2Int(), r.ReadMat()); break;
+                case OrderKind.Drill: PlaceDrill(r.ReadVector2Int(), r.ReadMat(), r.Version >= 5 ? r.ReadByte() : N); break;
                 case OrderKind.Machine:
                 {
                     var k = (MachineKind)r.ReadByte();
@@ -513,6 +524,15 @@ public partial class BuildUI : ISaved
                 case OrderKind.Wire: PlaceWire(r.ReadVector2(), r.ReadVector2()); break;
                 case OrderKind.Pipe: PlacePipe(r.ReadVector2Int(), r.ReadVector2Int(), r.ReadMat()); break;
                 case OrderKind.Pump: PlacePump(r.ReadVector2Int()); break;
+                case OrderKind.Device: PlaceDevice(r.ReadVector2Int(), (DeviceKind)r.ReadByte(), SignalSystem.ReadSetup(r)); break;
+                case OrderKind.Link:
+                {
+                    Vector2Int from = r.ReadVector2Int();
+                    var to = r.ReadVector2();
+                    int port = r.ReadSByte(), off = r.ReadSByte();
+                    PlaceLink(from, to, port, off < 0 ? (bool?)null : off == 1);
+                    break;
+                }
                 default: throw new Exception("unknown order");
             }
         }
@@ -536,7 +556,7 @@ public partial class BuildUI : ISaved
                 m.at = at; m.turn = turn; m.mat = MachineSystem.MakeNow(kind, mat);
                 b.machines.Add(m);
             }
-            for (int k = r.ReadInt32(); k > 0; k--) b.drills.Add(new Blueprint.DrillAt { at = r.ReadVector2Int(), mat = r.ReadMat() });
+            for (int k = r.ReadInt32(); k > 0; k--) b.drills.Add(new Blueprint.DrillAt { at = r.ReadVector2Int(), mat = r.ReadMat(), w = r.Version >= 5 ? r.ReadByte() : N });
             for (int k = r.ReadInt32(); k > 0; k--) b.valves.Add(new Blueprint.ValveAt { at = r.ReadVector2Int(), rot = r.ReadByte(), mat = r.ReadMat(), belt = r.ReadSByte(), filter = r.ReadBoolean(), mask = r.ReadMask(ValveSystem.All), cells = r.ReadUInt64() });
             for (int k = r.ReadInt32(); k > 0; k--) b.lamps.Add(new Blueprint.LampAt { at = r.ReadVector2Int(), mat = r.ReadMat() });
             for (int k = r.ReadInt32(); k > 0; k--) b.wheels.Add(new Blueprint.WheelAt { center = r.ReadVector2(), radius = r.ReadSingle(), mat = r.ReadMat(), dynamo = r.Version >= 3 ? r.ReadMat() : 0 });
@@ -544,6 +564,8 @@ public partial class BuildUI : ISaved
             for (int k = r.Version >= 3 ? r.ReadInt32() : 0; k > 0; k--) b.wires.Add(new Blueprint.WireAt { from = r.ReadVector2(), to = r.ReadVector2() });
             for (int k = r.Version >= 4 ? r.ReadInt32() : 0; k > 0; k--) b.pipes.Add(new Blueprint.PipeAt { a = r.ReadVector2Int(), b = r.ReadVector2Int(), mat = r.ReadMat(), mask = r.ReadMask(PipeSystem.AllLiquids) });
             for (int k = r.Version >= 4 ? r.ReadInt32() : 0; k > 0; k--) b.pumps.Add(r.ReadVector2Int());
+            for (int k = r.Version >= 6 ? r.ReadInt32() : 0; k > 0; k--) b.devices.Add(new Blueprint.DeviceAt { at = r.ReadVector2Int(), kind = (DeviceKind)r.ReadByte(), set = SignalSystem.ReadSetup(r) });
+            for (int k = r.Version >= 6 ? r.ReadInt32() : 0; k > 0; k--) b.links.Add(new Blueprint.LinkAt { from = r.ReadVector2Int(), to = r.ReadVector2(), port = r.ReadSByte(), off = r.ReadBoolean() });
             Reckon(b);
             b.picture = Paint(b);
             Prints.Add(b);
@@ -557,6 +579,42 @@ public partial class BuildUI : ISaved
         Prints.Clear();
         printNo = 0;
         EndPrint();
+    }
+}
+
+/// Sensors, logic and the wires between them. What a wire leads to is found by its place again.
+public partial class SignalSystem : ISaved
+{
+    public string Id => "signals";
+    public int Version => 1;
+
+    public static void WriteSetup(SaveWriter w, Setup s)
+    {
+        w.Write((byte)s.mode); w.Write(s.on); w.Write(s.less); w.Write(s.number); w.Write(s.at); w.Write(s.gap); w.Write(s.eye);
+        w.WriteMask(s.mask, ValveSystem.All); w.Write(s.solid); w.Write((byte)s.side); w.WriteMat(s.item); w.Write(s.text ?? "");
+    }
+
+    public static Setup ReadSetup(SaveReader r) => new Setup
+    {
+        mode = r.ReadByte(), on = r.ReadBoolean(), less = r.ReadBoolean(), number = r.ReadBoolean(), at = r.ReadSingle(), gap = r.ReadSingle(), eye = r.ReadVector2Int(),
+        mask = r.ReadMask(ValveSystem.All), solid = r.ReadBoolean(), side = r.ReadByte(), item = r.ReadMat(), text = r.ReadString(),
+    };
+
+    public void Write(SaveWriter w)
+    {
+        w.Write(List.Count);
+        foreach (var d in List) { w.Write(d.pos); w.Write((byte)d.kind); WriteSetup(w, d.set); w.Write(d.value); w.Write(d.on); w.Write(d.since); }
+        w.Write(Links.Count);
+        foreach (var l in Links) { w.Write(List.IndexOf(l.from)); w.Write(l.to); w.Write((byte)l.port); w.Write(l.off); }
+    }
+
+    public void Read(SaveReader r)
+    {
+        for (int n = r.ReadInt32(); n > 0; n--)
+            List.Add(new Device { pos = r.ReadVector2Int(), kind = (DeviceKind)r.ReadByte(), set = ReadSetup(r), value = r.ReadSingle(), on = r.ReadBoolean(), since = r.ReadSingle() });
+        for (int n = r.ReadInt32(); n > 0; n--)
+            Links.Add(new Link { from = List[r.ReadInt32()], to = r.ReadVector2(), port = r.ReadByte(), off = r.ReadBoolean() });
+        tick = Every * 5 - 1;           // at once: what they lead to
     }
 }
 

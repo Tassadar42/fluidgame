@@ -5,6 +5,7 @@ using UnityEngine;
 /// What the look over the whole world (FluidSim.RequestStats, once a second) says about the player's buildings:
 /// - fire: a red entry in the log with a sound, everything that burns blinks, and at the start of a new fire the edges of
 ///   the screen too; a world that ran faster drops to x1;
+/// - metal machines that are about to melt or do;
 /// - goods that swim in water over a belt instead of riding on it: one yellow entry for all the places.
 public class Watch
 {
@@ -15,6 +16,7 @@ public class Watch
     readonly FluidSim sim;
     readonly MachineSystem machines;
     readonly DrillSystem drills;
+    readonly ValveSystem valves;
     readonly double[] firedAt = new double[FluidSim.ZonesW * FluidSim.ZonesH], floodedAt = new double[FluidSim.ZonesW * FluidSim.ZonesH];
     readonly List<Rect> areas = new List<Rect>();       // that burn, world units
     readonly List<Vector2Int> ids = new List<Vector2Int>();     // of theirs, for the log
@@ -27,12 +29,13 @@ public class Watch
     public Func<bool> Raining = () => false, CanHeat = () => true;
     public int Fires, Slowed;           // autotest: fires begun, times the speed was dropped
 
-    public Watch(FluidSim sim, MachineSystem machines, DrillSystem drills) { this.sim = sim; this.machines = machines; this.drills = drills; Clear(); }
+    public Watch(FluidSim sim, MachineSystem machines, DrillSystem drills, ValveSystem valves) { this.sim = sim; this.machines = machines; this.drills = drills; this.valves = valves; Clear(); }
 
     public void Clear()
     {
         for (int i = 0; i < firedAt.Length; i++) { firedAt[i] = -1e9; floodedAt[i] = -1; }
         areas.Clear();
+        melting.Clear();
         read = sim.StatsRead + 1;       // one look is on its way from the world before
         flickerTill = -1f;
         slowed = false;
@@ -58,8 +61,8 @@ public class Watch
             for (int i = Mathf.Max(0, x - 1); i <= Mathf.Min(FluidSim.ZonesW - 1, x + 1); i++) near |= now - firedAt[j * FluidSim.ZonesW + i] < Again;
             fresh |= !near;
             // what burns there is told by name: machines are looked at now, not when their turn comes
-            foreach (var m in machines.List) if (m.burning == 0 && m.Rect.Overlaps(s.box)) m.nextCheck = 0f;
-            foreach (var d in drills.List) if (d.burning == 0 && DrillSystem.Footprint(d.pos).Overlaps(s.box)) d.nextCheck = 0f;
+            foreach (var m in machines.List) if (m.body.burning == 0 && m.Rect.Overlaps(s.box)) m.body.nextCheck = 0f;
+            foreach (var d in drills.List) if (d.body.burning == 0 && d.Foot.Overlaps(s.box)) d.body.nextCheck = 0f;
         }
         foreach (var s in sim.Burning) firedAt[s.zone] = now;
         if (!fresh) return;
@@ -70,16 +73,38 @@ public class Watch
     }
 
     readonly List<string> names = new List<string>();
+    readonly List<Rect> melting = new List<Rect>();     // metal in danger, world units
+
+    static Rect Valve(ValveSystem.Valve v) { var r = ValveSystem.Bounds(v); return new Rect(r.x * FluidSim.Cube, r.y * FluidSim.Cube, r.width * FluidSim.Cube, r.height * FluidSim.Cube); }
+
+    /// Machines of metal that are about to melt (yellow) or do already (red).
+    void ReportHeat()
+    {
+        void Hot(string name, bool she, Body b, Rect where)
+        {
+            if (!b.InDanger) return;
+            melting.Add(where);
+            var id = Vector2Int.FloorToInt(where.position);
+            if (b.lost > 0) Alerts.Trouble(Alerts.Kind.Fire, Alerts.Level.Red, $"{name} плавится", where, "melts " + name, id);
+            else Alerts.Trouble(Alerts.Kind.Fire, Alerts.Level.Yellow, $"{name} {(she ? "раскалена" : "раскалён")} и скоро начнёт плавиться", where, "hot " + name, id);
+        }
+        foreach (var m in machines.List) Hot(MachineSystem.NameOf(m.kind), MachineSystem.She(m.kind), m.body, m.WorldRect);
+        foreach (var d in drills.List) Hot(d.Name, false, d.body, DrillSystem.BodyRect(d));
+        foreach (var v in valves.List) Hot("Клапан", false, v.body, Valve(v));
+    }
 
     void ReportFire()
     {
         areas.Clear();
         ids.Clear();
         names.Clear();
+        melting.Clear();
+        ReportHeat();
         if (sim.Burning.Count == 0) return;
         void Burns(string name, Rect where) { if (!names.Contains(name)) names.Add(name); areas.Add(where); ids.Add(Vector2Int.FloorToInt(where.position)); }
-        foreach (var m in machines.List) if (m.burning > 0) Burns(MachineSystem.NameOf(m.kind).ToLowerInvariant(), m.WorldRect);
-        foreach (var d in drills.List) if (d.burning > 0) Burns("бур", DrillSystem.BodyRect(d));
+        foreach (var m in machines.List) if (m.body.burning > 0) Burns(MachineSystem.NameOf(m.kind).ToLowerInvariant(), m.WorldRect);
+        foreach (var d in drills.List) if (d.body.burning > 0) Burns(d.Name.ToLowerInvariant(), DrillSystem.BodyRect(d));
+        foreach (var v in valves.List) if (v.body.burning > 0) Burns("клапан", Valve(v));
         int bodies = areas.Count;
         foreach (var s in sim.Burning)
         {
@@ -119,7 +144,8 @@ public class Watch
     {
         if (Event.current.type != EventType.Repaint) return;
         bool soft = GameSettings.Current.softFlashes;
-        float on = soft ? 0.7f : 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 4f * Mathf.PI);
+        float on = soft || GameClock.Paused ? 0.7f : 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 4f * Mathf.PI);
+        areas.AddRange(melting);
         foreach (var a in areas)
         {
             var r = Gfx.WorldRect(a.x, a.y, a.xMax, a.yMax);
@@ -128,6 +154,7 @@ public class Watch
             if (!soft) Gfx.Fill(r, new Color(1f, 0.1f, 0.05f, 0.22f * on));
             Gfx.Frame(r, new Color(1f, 0.16f, 0.1f, 0.25f + 0.75f * on), 3f * Ui.Scale);
         }
+        areas.RemoveRange(areas.Count - melting.Count, melting.Count);
         float left = flickerTill - Time.time;
         if (left <= 0f) return;
         if (edges == null) edges = Edges();

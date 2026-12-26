@@ -246,8 +246,9 @@ public class Hud
 
     public void DrawAirLegend(GUIStyle small)
     {
-        var r = new Rect(views.x, views.yMax + 6, 262, 24);
+        DrawHeatLegend(small);
+        var r = new Rect(views.x, views.yMax + 46, 262, 24);
         Back(r);
-        GUI.Label(new Rect(r.x + 8, r.y + 3, r.width - 12, 20), "Цвет — куда дует, ярче — сильнее", small);
+        GUI.Label(new Rect(r.x + 8, r.y + 3, r.width - 12, 20), "Стрелки — куда дует, ярче — сильнее", small);
     }
 }

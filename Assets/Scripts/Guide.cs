@@ -295,7 +295,7 @@ public class Guide : ISaved
         if (to == null) return;
         if (arrow == null) arrow = Arrow();
         var p = Gfx.ToGui(to.Value);
-        float k = Ui.Scale, m = 70f * k, bob = Mathf.Sin(Time.unscaledTime * 5f) * 5f * k, size = 34f * k;
+        float k = Ui.Scale, m = 70f * k, bob = Mathf.Sin(GameClock.Real * 5f) * 5f * k, size = 34f * k;
         var inside = new Rect(m + 60f * k, m, Screen.width - 2 * m - 280f * k, Screen.height - 2 * m - 30f * k);
         bool seen = inside.Contains(p);
         var at = seen ? p - new Vector2(0, 30f * k + bob) : new Vector2(Mathf.Clamp(p.x, inside.x, inside.xMax), Mathf.Clamp(p.y, inside.y, inside.yMax));

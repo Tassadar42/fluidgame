@@ -18,6 +18,7 @@ public class BlockTip
     readonly FluidSim sim;
     readonly PlayerTools tools;
     readonly DrillSystem drills;
+    public Springs Springs;
     /// Screen areas it must not cover, filled in before every Draw.
     public readonly List<Rect> Avoid = new List<Rect>();
 
@@ -27,7 +28,7 @@ public class BlockTip
         public int mat, flags;     // flags: FluidSim.Probe*
         public object owner;       // machine, drill, valve or wheel
         public bool goods;         // a cube drawn in a storage, the owner
-        public float temp;
+        public float temp, charred;
         const int Kind = FluidSim.ProbeBuilt | FluidSim.ProbeBelt | FluidSim.ProbeTrough | FluidSim.ProbeRich;
         public bool Same(Target o) => mat == o.mat && owner == o.owner && goods == o.goods && (flags & Kind) == (o.flags & Kind);
         public bool Is(int flag) => (flags & flag) != 0;
@@ -89,7 +90,8 @@ public class BlockTip
         // what is hidden deep in the ground stays unknown; a building site has a card of its own
         if (d[0] < 0 || d[5] < FluidSim.SeenLeast || tools.Sites.At(world) != null) return default;
         int cube = (int)d[0], part = (int)d[6];
-        var t = new Target { mat = cube != 0 ? cube : part, flags = cube != 0 ? (int)d[4] : 0, temp = d[7] };
+        var t = new Target { mat = cube != 0 ? cube : part, flags = cube != 0 ? (int)d[4] & 255 : 0, charred = cube != 0 ? ((int)d[4] >> 8 & 255) / 255f : 0f, temp = d[7] };
+        if (tools.Signals.At(world) is SignalSystem.Device box) return new Target { mat = Mat.Stone, owner = box, temp = d[7] };
         var w = sim.Wheels.List.Find(x => OnWheel(x, world));
         w ??= tools.Net.DynamoAt(world);
         if (w != null) return new Target { mat = w.mat, owner = w, temp = w.MaxTemp };
@@ -103,6 +105,7 @@ public class BlockTip
         if (pipe != null) return new Target { mat = pipe.mat, owner = pipe, temp = d[7] };
         var wire = cube == 0 && part == 0 ? tools.Net.WireAt(world) : null;
         if (wire != null) return new Target { mat = Mat.Copper, owner = wire, temp = d[7] };
+        if (cube == 0 && part == 0 && tools.Signals.LinkAt(world) is SignalSystem.Link link) return new Target { mat = Mat.Copper, owner = link, temp = d[7] };
         // goods and liquids inside of a machine or on it are themselves
         if (part != 0 || (cube != 0 && (!t.Is(FluidSim.ProbeBuilt) || MaterialDB.IsPowder(cube)))) return t;
         var m = tools.Machines.At(world);
@@ -138,18 +141,23 @@ public class BlockTip
     static string Boost(IPowered u, BuildCatalog.Option o) => u.Wants <= 0f || u.Power < PowerSystem.Dead
         ? $"С током ×{o.boost:0.#}, нужно {PowerSystem.Watts(o.watts)}" : $"Ток: {PowerSystem.Watts(u.Wants * u.Power)} из {PowerSystem.Watts(o.watts)}, скорость ×{o.Rate(u.Power):0.#}";
 
+    /// What a signal has to say to a thing.
+    string Signal(object o) => tools.Signals.Told(o) is bool goes ? $"\n<color={(goes ? Good : Bad)}>{(o is Machine m && m.gate != null || o is ValveSystem.Valve ? goes ? "Открыто сигналом" : "Закрыто сигналом" : goes ? "Сигнал разрешает работу" : "Остановлено сигналом")}</color>" : "";
+
     string Describe(Target t)
     {
+        if (t.owner is SignalSystem.Device box) return tools.Signals.About(box, Good, Grey);
+        if (t.owner is SignalSystem.Link link) return $"<b><size=14>Сигнальный провод</size></b>\n{SignalSystem.NameOf(link.from)} → {SignalSystem.NameOf(link.target)}: {(link.from.value > 0f ? "сигнал есть" : "сигнала нет")}\n<color={Good}>Можно разобрать (X)</color>";
         if (t.owner is LampSystem.Lamp l)
-            return $"<b><size=14>Лампа {l.Fuel.on}</size></b>\n{(l.left > 0f ? "Горит, " + l.Left : "Погасла")}\n<color=#ccc>Светит на {l.Fuel.reach:0} куб., вокруг {t.temp:0}°C</color>\n<color={Good}>Можно разобрать (X)</color>";
+            return $"<b><size=14>Лампа {l.Fuel.on}</size></b>\n{(l.left > 0f ? "Горит, " + l.Left : "Погасла")}\n<color=#ccc>Светит на {l.Fuel.reach:0} куб., вокруг {t.temp:0}°C</color>\n<color={Good}>Можно разобрать (X)</color>{Signal(l)}";
         if (t.owner is PowerSystem.Pole pole) return $"<b><size=14>Опора</size></b>\nСеть: {PowerSystem.About(tools.Net.NetOf(pole))}\n<color={Good}>Можно разобрать (X)</color>";
         if (t.owner is PowerSystem.Wire wire) return $"<b><size=14>Провод</size></b> <color={Grey}>· {PowerSystem.Length(wire.from, wire.to):0} куб.</color>\nСеть: {PowerSystem.About(wire.net)}\n<color={Good}>Можно разобрать (X)</color>";
         if (t.owner is PipeSystem.Pipe pipe) return $"<b><size=14>Труба</size></b> <color={Grey}>· {MaterialDB.Names[pipe.mat]}, {pipe.Len:0} куб.</color>\n{tools.Pipes.About(pipe)}\n<color={Good}>Можно разобрать (X)</color>";
-        if (t.owner is PipeSystem.Pump pu) return $"<b><size=14>Насос</size></b>\nПоднимает на {PipeSystem.Lift} куб.\n<color=#ffd070>Ток: {PowerSystem.Watts(pu.Wants * pu.Power)} из {PowerSystem.Watts(PipeSystem.PumpWatts)}</color>{(pu.busy ? "" : "\nПоднимать нечего")}\n<color={Good}>Можно разобрать (X)</color>";
+        if (t.owner is PipeSystem.Pump pu) return $"<b><size=14>Насос</size></b>\nПоднимает на {PipeSystem.Lift} куб.\n<color=#ffd070>Ток: {PowerSystem.Watts(pu.Wants * pu.Power)} из {PowerSystem.Watts(PipeSystem.PumpWatts)}</color>{(pu.busy ? "" : "\nПоднимать нечего")}\n<color={Good}>Можно разобрать (X)</color>{Signal(pu)}";
         var p = sim.MatTable[t.mat];
         string mat = MaterialDB.Names[t.mat];
         bool solid = MaterialDB.IsSolid(t.mat), rich = t.Is(FluidSim.ProbeRich);
-        string made = t.goods ? null : t.owner is Machine m ? MachineSystem.NameOf(m.kind) : t.owner is DrillSystem.Drill ? "Бур"
+        string made = t.goods ? null : t.owner is Machine m ? MachineSystem.NameOf(m.kind) : t.owner is DrillSystem.Drill rig ? rig.Name
             : t.owner is ValveSystem.Valve v ? (v.filter ? "Клапан с фильтром" : "Клапан") : t.owner != null ? "Турбина"
             : t.Is(FluidSim.ProbeBelt) ? "Конвейер" : t.Is(FluidSim.ProbeTrough) ? "Жёлоб" : null;
         var sb = new StringBuilder();
@@ -160,7 +168,11 @@ public class BlockTip
         else if (t.Is(FluidSim.ProbeBuilt) && !MaterialDB.IsPowder(t.mat)) sb.Append($" <color={Grey}>· постройка</color>");
         if (!t.goods) sb.Append($"\nТемпература: <b>{t.temp:0}°C</b>");
         if (t.Is(FluidSim.ProbeBurning)) sb.Append(" <color=#ff8040><b>горит</b></color>");
+        if (t.charred > 0f) sb.Append($"\n<color=#ffd070>Обугливается: <b>{t.charred * 100f:0} %</b></color>");
         sb.Append('\n').Append(Action(t));
+
+        var body = t.goods ? null : (t.owner as Machine)?.body ?? (t.owner as DrillSystem.Drill)?.body ?? (t.owner as ValveSystem.Valve)?.body;
+        if (body != null && body.lost > 0) sb.Append($"\n<color={Bad}>Повреждение: {body.Loss * 100f:0} %, выдержит {Body.Spare * 100f:0} %. {(tools.CanRepair ? "Можно починить (B)" : "Починить можно после улучшения «Ремонт» (U)")}</color>");
 
         if (t.owner is WheelSystem.Wheel wh)
         {
@@ -171,10 +183,14 @@ public class BlockTip
         else if (t.owner is Machine wm && wm.well != null) sb.Append($"\n<color=#ccc>{wm.well.depth:0} куб. вглубь. {wm.well.status}</color>\n<color=#ffd070>Ток: {PowerSystem.Watts(wm.Wants * wm.Power)} из {PowerSystem.Watts(wm.Price.watts)}</color>");
         else if (t.owner is Machine cm && cm.column != null) sb.Append($"\n<color=#ccc>{cm.column.status}</color>");
         else if (t.owner is Machine bm && bm.burner != null) sb.Append($"\n<color=#ccc>{bm.burner.status}</color>");
+        else if (t.owner is Machine mm && mm.mirrors != null) sb.Append($"\n<color=#ccc>{tools.Machines.MirrorStatus(mm)}</color>");
+        else if (t.owner is Machine km && km.cooler != null) sb.Append($"\n<color=#ccc>{tools.Machines.CoolerStatus(km)}\nХолодная сторона {km.cooler.cold:0} °C, горячая {km.cooler.hot:0} °C</color>");
+        else if (t.owner is Machine gm && gm.gate != null) sb.Append($"\n<color=#ccc>{MachineSystem.GateStatus(gm)}</color>\n<color={Good}>Можно тянуть мышью</color>");
         else if (t.owner is Machine bo && bo.Price.boost > 1f) sb.Append($"\n<color=#ffd070>{Boost(bo, bo.Price)}</color>");
         else if (t.owner is DrillSystem.Drill db && db.Price.boost > 1f) sb.Append($"\n<color=#ffd070>{Boost(db, db.Price)}</color>");
         else if (t.owner is DrillSystem.Drill dr && dr.Electric) sb.Append($"\n<color=#ffd070>Ток: {PowerSystem.Watts(dr.Wants * dr.Power)} из {PowerSystem.Watts(dr.Price.watts)}</color>");
 
+        if (!t.goods && t.owner != null) sb.Append(Signal(t.owner));
         void Line(string s) => sb.Append($"\n<color=#ccc>{s}</color>");
         if (rich) Line(p.hotT < 1e8f ? $"Плавится: {MaterialDB.RichMeltT:0}°C → {MaterialDB.Names[p.hotTo]}" : "Огонь её не берёт");
         else
@@ -185,10 +201,14 @@ public class BlockTip
             {
                 Line($"Загорается: {p.igniteT:0}°C, жар до {p.flameT:0}°C");
                 if (p.ash > 0f) Line(MaterialDB.AshLine(p));
+                if (p.charT > 0f) Line(MaterialDB.CharLine(p));
                 if (solid && t.temp >= p.igniteT && !t.Is(FluidSim.ProbeBurning)) sb.Append($"\n<color={Bad}>Не горит: нет воздуха</color>");
             }
         }
+        if (solid && !MaterialDB.IsPowder(t.mat)) Line($"Теплопроводность: {p.conductivity:0.##} ({BuildUI.Conductivity(p.conductivity)})");
+        if (t.mat == Mat.Spring && Springs?.At(seenWorld) is Springs.Spring sp) Line(sp.About);
         Line($"Теплоёмкость: {p.heatCap:0.#}");
+        if (t.owner == null && !t.goods && !t.Is(FluidSim.ProbeBuilt) && MaterialDB.Grade[t.mat] > 0) Line(MaterialDB.Grade[t.mat] >= MaterialDB.NoDrill ? "Бур его не берёт" : $"Чтобы бурить, {DrillSystem.Needs(t.mat)}");
         return sb.ToString();
     }
 
@@ -203,6 +223,8 @@ public class BlockTip
         if (t.Is(FluidSim.ProbeRich)) return Not("Киркой не добыть, нужен бур");
         if (MaterialDB.IsLiquid(t.mat)) return tools.Ups.Liquids ? Can("Можно захватить (G)") : Not("Захватить (G) можно после улучшения «Захват жидкостей» (U)");
         if (!MaterialDB.IsSolid(t.mat)) return Not("Захватить нельзя");
+        if (MaterialDB.Grade[t.mat] >= MaterialDB.NoDrill) return Not("Киркой не взять");
+        if (MaterialDB.Grade[t.mat] > tools.PickGrade) return Not($"Киркой не взять: {tools.Ups.PickNeeds(t.mat)}");
         return MaterialDB.MineHits[t.mat] > 0 ? Can("Можно собрать (Q)") : Not("Киркой не добыть");
     }
 

@@ -7,7 +7,7 @@ public partial class BuildUI
     public Vector2? WireFrom => wireFrom;
 
     /// The section or a thing of it is open: wires shine through everything, clamps are shown.
-    public bool Electric => WiringItem || (Selected != null && (Selected.kind == BuildCatalog.Kind.Accumulator || Selected.kind == BuildCatalog.Kind.Pump || Selected.kind == BuildCatalog.Kind.Well))
+    public bool Electric => WiringItem || (Selected != null && (Selected.kind == BuildCatalog.Kind.Accumulator || Selected.kind == BuildCatalog.Kind.Pump || Selected.kind == BuildCatalog.Kind.Well || Selected.kind == BuildCatalog.Kind.Cooler))
         || (OpenCategory >= 0 && OpenCategory != PrintsCategory && BuildCatalog.Categories[OpenCategory].items.Exists(i => i.kind == BuildCatalog.Kind.Wire));
 
     Vector2Int PolePos(Vector2 world) => Current.PoleAt(world)?.pos ?? BlockAt(world, PowerSystem.PoleW, PowerSystem.PoleH);
@@ -180,6 +180,14 @@ public partial class BuildUI
         }
         if (Selected.kind == BuildCatalog.Kind.Dynamo)
         {
+            // every place it can go to
+            float glow = 0.55f + 0.25f * Mathf.Sin(Time.unscaledTime * 4f);
+            foreach (var o in sim.Wheels.List)
+            {
+                if (o.dynamo == Material || o.dynamo != 0 && Material != Mat.Steel) continue;
+                Gfx.Ring(o.center, Mathf.Max(o.hub + 2.5f, 5f), 0.9f, new Color(0.35f, 1f, 0.4f, glow));
+                Gfx.Ring(o.center, o.radius + 1f, 0.35f, new Color(0.35f, 1f, 0.4f, glow * 0.6f));
+            }
             var w = AxleNear(hoverWorld);
             var c = w?.center ?? hoverWorld;
             PowerSystem.DrawDynamo(c, w?.hub ?? 3f, w?.angle ?? 0f, Material, 0f, w == null ? 0.35f : 0.7f);
