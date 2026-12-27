@@ -191,6 +191,9 @@ public class BlockTip
         else if (t.owner is Machine mm && mm.mirrors != null) sb.Append($"\n<color=#ccc>{tools.Machines.MirrorStatus(mm)}</color>");
         else if (t.owner is Machine km && km.cooler != null) sb.Append($"\n<color=#ccc>{tools.Machines.CoolerStatus(km)}\nХолодная сторона {km.cooler.cold:0} °C, горячая {km.cooler.hot:0} °C</color>");
         else if (t.owner is Machine gm && gm.gate != null) sb.Append($"\n<color=#ccc>{MachineSystem.GateStatus(gm)}</color>\n<color={Good}>Можно тянуть мышью</color>");
+        else if (t.owner is Machine wt && wt.wind != null) sb.Append($"\n<color=#ccc>{tools.Machines.WindStatus(wt)}</color>\n<color=#ffd070>Отдаёт: {PowerSystem.Watts(wt.wind.watts)}</color>");
+        else if (t.owner is Machine kn && kn.knife != null) sb.Append($"\n<color=#ccc>{tools.Machines.KnifeStatus(kn)}</color>\n<color={Good}>Клик по ручке — {(kn.knife.on ? "выключить" : "включить")}</color>");
+        else if (t.owner is Machine er && er.electrode != null) sb.Append($"\n<color=#ccc>{tools.Machines.ElectrodeStatus(er)}</color>");
         else if (t.owner is Machine bo && bo.Price.boost > 1f) sb.Append($"\n<color=#ffd070>{Boost(bo, bo.Price)}</color>");
         else if (t.owner is DrillSystem.Drill db && db.Price.boost > 1f) sb.Append($"\n<color=#ffd070>{Boost(db, db.Price)}</color>");
         else if (t.owner is DrillSystem.Drill dr && dr.Electric) sb.Append($"\n<color=#ffd070>Ток: {PowerSystem.Watts(dr.Wants * dr.Power)} из {PowerSystem.Watts(dr.Price.watts)}</color>");

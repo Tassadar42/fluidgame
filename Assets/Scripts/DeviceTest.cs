@@ -11,7 +11,7 @@ public partial class SandboxApp
     bool sunTest, coolTest, gateTest;
     string sunLog = "", coolLog = "", gateLog = "";
 
-    void DevFill(int cx, int cy, int w, int h, int mat) { const int C = FluidSim.Cube; sim.FillRect(new RectInt(cx * C, cy * C, w * C, h * C), mat); }
+    void DevFill(int cx, int cy, int w, int h, int mat) { const int C = FluidSim.Cube; sim.FillRect(new RectInt(cx * C, cy * C, w * C, h * C), mat, MaterialDB.IsPowder(mat)); }
     void DevSee(float cx, float cy, float zoom) { ppc = zoom; camPos = new Vector2(cx, cy) * FluidSim.Cube - new Vector2(Screen.width, Screen.height) * 0.5f / ppc; }
     static RectInt DevAt(int cx, int cy, int w, int h) => new RectInt(cx - LogiAt.x, cy - LogiAt.y, w, h);
     /// An open vessel with `deep` rows of water in it; x, y: its inside.

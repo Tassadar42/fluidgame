@@ -49,6 +49,7 @@ public partial class PowerSystem
     public class Net
     {
         public readonly List<WheelSystem.Wheel> dynamos = new List<WheelSystem.Wheel>();
+        public readonly List<Machine> winds = new List<Machine>();
         public readonly List<Machine> cells = new List<Machine>();
         public readonly List<IPowered> users = new List<IPowered>();
         public readonly List<Wire> wires = new List<Wire>();
@@ -86,7 +87,7 @@ public partial class PowerSystem
     public static Vector2 DrillClamp(Vector2Int pos, int w) => new Vector2(pos.x + w + 0.5f, pos.y + DrillSystem.Floor + 0.5f) * C;
     public static Vector2 MachineClamp(MachineKind kind, Vector2Int origin) { var s = MachineSystem.CubesOf(kind); return new Vector2(origin.x + s.x * 0.5f, origin.y + s.y) * C; }
     public static Vector2 PoleClamp(Vector2Int pos) => new Vector2(pos.x + PoleW * 0.5f, pos.y + PoleH - 0.2f) * C;
-    public static bool Wired(MachineKind kind, int mat) => kind == MachineKind.Accumulator || MachineSystem.PriceOf(kind, mat).watts > 0f;
+    public static bool Wired(MachineKind kind, int mat) => kind == MachineKind.Accumulator || kind == MachineKind.WindTurbine || MachineSystem.PriceOf(kind, mat).watts > 0f;
 
     /// Where a thing takes wires; null: it has nothing to do with current.
     public static Vector2? ClampOf(object o) => o switch
@@ -213,6 +214,7 @@ public partial class PowerSystem
             {
                 var o = queue.Dequeue();
                 if (o is WheelSystem.Wheel w) net.dynamos.Add(w);
+                else if (o is Machine t && t.wind != null) net.winds.Add(t);
                 else if (o is Machine m && m.kind == MachineKind.Accumulator) net.cells.Add(m);
                 else if (o is IPowered u) net.users.Add(u);
                 foreach (var l in links[o])
@@ -236,6 +238,7 @@ public partial class PowerSystem
         float alone = Free() ? 1f : 0f;
         foreach (var d in drills.List) d.Power = alone;
         foreach (var m in machines.List) m.Power = alone;
+        foreach (var m in machines.List) if (m.wind != null) m.wind.watts = 0f;
         foreach (var u in Pipes.Pumps) u.Power = alone;
         foreach (var w in sim.Wheels.List) { w.watts = w.could = 0f; w.drag = w.held ? HoldDrag : 0f; }
         foreach (var n in Nets)
@@ -252,6 +255,7 @@ public partial class PowerSystem
     {
         n.could = n.asked = n.stored = 0f;
         foreach (var w in n.dynamos) { w.could = w.held ? 0f : CouldMake(w); n.could += w.could; }
+        foreach (var t in n.winds) n.could += t.wind.could;
         foreach (var u in n.users) n.asked += u.Wants;
         int live = 0;
         foreach (var c in n.cells) if (!c.Off) { n.stored += c.charge; live++; }       // one switched off by a signal keeps what it has
@@ -259,6 +263,7 @@ public partial class PowerSystem
         float space = Mathf.Max(0f, n.room - n.stored), load = n.could > 0f ? Mathf.Min(1f, (n.asked + space / dt) / n.could) : 0f;
         n.made = n.could * load;
         foreach (var w in n.dynamos) if (!w.held) { { float part = Part(w); w.drag = sim.Wheels.Friction * Brake * part * part * load; } w.watts = w.could * load; w.dynamoLoad = load; }
+        foreach (var t in n.winds) t.wind.watts = t.wind.could * load;
         n.used = Mathf.Min(n.asked, n.made + n.stored / dt);
         float share = n.Share, more = (n.made - n.used) * dt;
         foreach (var u in n.users) u.Power = share;
@@ -423,6 +428,7 @@ public partial class PowerSystem
         foreach (var m in machines.List)
         {
             if (m.kind == MachineKind.Accumulator) Tag(m.Center, Joules(m.charge), NetOf(m)?.color ?? none, 0f);
+            else if (m.wind != null) Tag(m.Center, NetOf(m) == null ? "не подключено" : $"+{Watts(m.wind.watts)} из {m.wind.could:0}", NetOf(m)?.color ?? none, 0f);
             else if (m.Price.watts > 0f) Tag(m.Center, Takes(m, m.Price), NetOf(m)?.color ?? (m.Price.boost > 1f ? idle : none), 0f);
         }
         foreach (var u in Pipes.Pumps) Tag(PipeSystem.Clamp(u.at), $"−{Watts(u.Wants * u.Power)}", NetOf(u)?.color ?? none, 14f);

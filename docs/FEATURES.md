@@ -9,7 +9,7 @@
 |---|---|
 | кубик, маленький блок | куб сетки = 2×2 единицы (`FluidSim.Cube`) |
 | строительный блок, блок, квадрат | форма 4×4 куба (`BuildCatalog.N`); сетки у стройки нет, позиции — в кубах |
-| прилипание | `BuildUI.Snap` (C): `FindAnchor`/`SnapEnd` для линий, `SnapPos` для форм и механизмов (`BuildLine.cs`) |
+| прилипание | `BuildUI.Snap` (C): `FindAnchor`/`SnapEnd` для линий, `SnapPos` для форм и механизмов (`BuildLine.cs`): механизм сдвигается только к порту, ленте или соседу |
 | вплотную, впритык, без ленты, «бур не отдаёт в разделитель» | `Docking.cs`: `FindDocks` (кто с кем), `HandOver` (из машины в машину), `Reach` + `PortK` `\|128` (из чаши); как встаёт призрак — `Docks`, `SnapTurned` (`BuildLine.cs`); `-docktest` |
 | вести стену прямо, мышь косит | `BuildUI.PaintShape`: ось — `AxisOf`, закрепляется после `LockAfter` блоков; Shift — свободно |
 | подсветка входов и выходов (выбрана лента или платформа) | `BuildUI.DrawTargets`/`DrawTarget`; места — `MS.Feet`, `MS.Cup`, `ValveSystem.Outlet` |
@@ -25,7 +25,7 @@
 | чертёж | `Blueprint`, `Blueprints.cs`: `Capture`, `PrintBlocked`, `PlacePrint` |
 | бревно, доска, щебень, слиток, зола (пепел) | сыпучий куб-порошок (`Solid\|Powder`): падает, едет по ленте, лежит на складе. 1 куб = 1 штука |
 | дерево, камень (о постройке) | твёрдый материал; платят за него сыпучим `MaterialDB.ItemOf`: дерево — брёвнами, камень — щебнем, железо, медь, олово, бронза — слитками |
-| захват, крюк, подобрать | `PlayerTools.Tool.Grab` (G); вместимость — `Upgrades.HandCapacity`; жидкости — `GrabFluidK`/`DropFluidK`; отпускание — `PlayerTools.Release`, `LetGo` |
+| захват, крюк, подобрать | `PlayerTools.Tool.Grab` (G); радиус — `GrabRadius`; вместимость — `Upgrades.HandCapacity`; жидкости — `GrabFluidK`/`DropFluidK`; отпускание — `PlayerTools.Release`, `LetGo` |
 | груз застрял на крюке, выгружается сам | `PlayerTools.Linger` (задержка `LingerRest`, повтор `LingerRetry`) |
 | сбор, долбёжка, копать, кирка/топор | `Tool.Mine` (Q): удары по **природному** и по застывшему расплаву; что во что рассыпается — `Mine(...)` в конце `MaterialDB.Build` |
 | разбор, снести | `Tool.Deconstruct` (X): только **построенное**, с возвратом цены |
@@ -44,8 +44,8 @@
 | эффективность 50 %/75 % | `Option.speed` постройки в `BC`; у лент — `beltSpeed` материала |
 | бойлер, котёл, паровой двигатель | стартовая сцена `ScenePresets.SteamEngine` |
 | плавильня | **не здание**: постройка игрока из камня, клапанов, лент и желобов, плавит физикой. Пример — `App.SmeltTest` |
-| литейная машина, выплавка/формовка слитков | `MachineKind.Caster` |
-| стекло, плавить песок, стеклянные слитки | `Mat.MoltenGlass`, `GlassIngot`, `Glass` (`Materials.cs`), температура — `GlassMelts`; отливка — `Recipes.Caster`; вид — `MAT_GLASS` в `BlockPaint` (`ren`) |
+| литейная машина, выплавка/формовка слитков | `MachineKind.Caster`; что лить — `ChooseMelt`, что берёт чаша — `CastMask`, `CupRoom`, `AddMelt`; рисунок — `DrawCaster`, панель — `CasterPanel` (`MachineSystem.cs`) |
+| стекло, плавить песок, стеклянные слитки | `Mat.MoltenGlass`, `GlassIngot`, `Glass` (`Materials.cs`), плавится при `GlassMelts`, застывает при `GlassSets`; отливка — `Recipes.Caster`; вид — `MAT_GLASS` в `BlockPaint` (`ren`) |
 | дробилка, шредер, измельчитель | `MachineKind.Crusher` (`Crusher.cs`) |
 | лесник, машина для деревьев, лебёдка | `MachineKind.Planter` (`Planter.cs`), дерево — `TreeGrowth` (`Trees.cs`) |
 | скорость роста деревьев | `Upgrades.Growth` (узел `growth`), применяется в `Planter.cs` |
@@ -67,11 +67,11 @@
 | расплав, плавленая медь | частицы `Mat.Molten*` |
 | тонет, всплывает, плавает, плотность | сыпучее — `PowderFree`/`PowderRises`/`Lift` (`PowderK`), жидкости — `LayerLift`, `LayerStir` (`CalcForces`); сама плотность — `mass` в `Materials.cs`; `-densitytest` |
 | давление, напор, струя из дыры, столб воды | само выходит из SPH (`PressureOf`, `CalcForces`); предел — `HeadLimit` (`FluidSim.cs`, кубов высоты) → `JetSpeed`; напор в трубах — отдельно, `Hydraulics.cs`; `-flowtest` |
-| вязкость, густота, «тяжело расцепляется», мазут, нефть | `viscosity` в `Materials.cs`; прилипание к полу — `WallGrip` (`Integrate`); в смеси с чужой жидкостью слабеет — `wOther` (`CalcForces`) |
+| вязкость, густота, «тяжело расцепляется», мазут, нефть, расплавы | `viscosity` в `Materials.cs`, у всех расплавов общая — `MeltViscosity`; скорость за клапаном — `ValveRun` (`Integrate`); прилипание к полу — `WallGrip` (`Integrate`); в смеси с чужой жидкостью слабеет — `wOther` (`CalcForces`) |
 | плескучесть, брызги, инертность тяжёлого | `Heft`, `HeftFrom` (`CalcForces`): у быстрого потока трение растёт со скоростью и с `mass` сверх 1 |
 | струя из клапана, вес расплава | пропуск — `ValveRoom` (`Integrate`); вес — `gravity` (`MeltGravity`) в `Materials.cs` |
 | загорается издалека, теплоизоляция | воздух — `AirCond`, `AirAmbient` (`FluidSim.cs`); стены — `conductivity` (камень 1,3, базальт 0,3); `-heattest` |
-| вместимость склада, каменный склад | `MachineSystem.CapacityOf`; цены — строка `Storage` в `BuildCatalog`; «не поместится» — `BuildUI` |
+| вместимость склада, каменный и металлические склады | `MachineSystem.CapacityOf`, из чего бывают — `StorageMats`; цены — строка `Storage` в `BuildCatalog`; «не поместится» — `BuildUI` |
 | бронзовый лом | `Mat.BronzeScrap`: только из разбитой застывшей бронзы, в мире его нет |
 | бронза, сплав, пропорция 3:1 | `Alloy` в `MaterialDB.BuildReactions`; перемешивание — `MeltStir` (`CalcForces`) |
 | железо | `Mat.Metal` (id старый), расплав `Mat.MoltenMetal`; слова «металл» в интерфейсе нет |
@@ -82,7 +82,7 @@
 | земля сыпучая, осыпается | `Mat.Dirt` — порошок в `Materials.cs`; чтобы новый мир не тёк — `WorldGen.Gentle` (склоны), `Shore` (камень у пещер); вид плотного грунта — `ren`; `-earthtest` |
 | лава под землёй, озёра лавы | `lava` в `world.json`, `WorldGen.Magma`, `LavaList`; почему не стынет — `FluidSim.HotGround`; `-lavatest` |
 | случайный мир, сид, зерно | `seed` в `world.json` (0 — случайный), `ScenePresets.Seed`, `-seed <n>`; тесты всегда берут `TestSeed` = 1234; `-seedtest <n>` |
-| дождь, туча, стена дождя | `Weather.cs` (когда, где, сколько), `RainK` (`sim`, капли), `RainOver`/`SkyColor` (`ren`, вид) |
+| дождь, туча, стена дождя | `Weather.cs` (когда, где, сколько), первый — `rain.firstMinutes` в `world.json`, `RainK` (`sim`, капли), `RainOver`/`SkyColor` (`ren`, вид) |
 | песок под землёй, карман песка | `pockets` в `world.json`, `WorldGen.Fill` |
 | песок на дне, пляж | `lakes.sand` в `world.json`, `WorldGen.SandAt`/`Bed` |
 | озеро, пруд | `WorldGen.Dig` (чаша в низине), вода — `ScenePresets.FillLakes` |
@@ -121,7 +121,7 @@
 | Обугливание без воздуха: с какой температуры, как быстро, сколько угля | `CharFrom`, `CharGain`, `Char(ref m, секунды)` (`Materials.cs`); само правило — `Smoulder` в `BurnK` (`sim`); проверка — `-chartest` и `-columntest` вместе |
 | Сколько ударов, что высыпается | `Mine(id, hits, loose, sound)`; сколько штук — поле `yield` |
 | Новый сыпучий ресурс | id в `Mat`, строка таблицы, затем `MachineSystem.StorageItems` (склад), `ValveSystem.Loose` (фильтр), `App.Palette` (кисть) |
-| Руда → расплав → застывший металл → слиток | `hotT/hotTo`, `coldT/coldTo/coldLatent`; слитки — в конце `Build` |
+| Руда → расплав → застывший металл → слиток | `hotT/hotTo`, `coldT/coldTo/coldLatent`; когда расплав ложится твёрдым — `SetSpeed`, `SetCold` (`HeatApply`); слитки — в конце `Build` |
 | Реакции жидкостей (сплавы, лава + вода) | `MaterialDB.BuildReactions` |
 | На какой глубине какая руда, размер жил, доля богатых | `Assets/StreamingAssets/world.json` — без сборки, «Новый мир» |
 | Новый ресурс в земле | материал в `Materials.cs`, строка в `ores` файла `world.json` (`material` — имя из `Mat`) |
@@ -195,7 +195,6 @@
 | Что значит провод по умолчанию (включает, у турбины тормозит) | `Connect`; несколько проводов в одно место — `Goes` |
 
 ## Электричество
-## Электричество
 | Что | Где |
 |---|---|
 | Мощность динамо, сталь против железа, тормоз под нагрузкой | `PowerSystem`: `Gain`, `SteelGain`, `Brake`, `Rated` |
@@ -205,9 +204,19 @@
 | Цена из двух материалов | `Price2` (`BC`), в площадке — `also`/`alsoNeed`; менять только главный — `Site.half` |
 | Вид «Ток», подписи | `PowerSystem.DrawNets`; провода поверх всего — `FluidRenderer.BackOver` |
 
+| Ветряк, сила ветра, ветер в дождь, простор | `Wind.cs`: `WindWatts`, `WindAt` (сам ветер), `RainWind`, `WindMost`, `HeightShare`, `LookAround` (лучи); рисунок — там же; `-windtest` |
+| Рубильник, кабели, «проводимость», короткое замыкание | `Arcs.cs`: обход проводящих кубов по копии мира раз в `LookEvery`; что проводит — флаг `Conducts` (`Materials.cs`) |
+| Дуга: длина, жар, ток | `ArcReach` (6 кубов), `ArcHeat`, `ArcT`, `ArcWatts` (`Arcs.cs`); тепло — ядро `ArcK` (`sim`), ванна с бокситом — `ARC_BATH` |
+| Электроды, аноды: сколько служат, откуда берут новый кусок | `RodLasts`, `Feed` (`Arcs.cs`) |
+| Боксит → алюминий под током | `arcTo` в `MatProps`, шанс — `ArcMelt`, радиус — `ArcRadius`; `-arctest`, `-alutest` |
+
 ## Вода, нефть, трубы
 | Что | Где |
 |---|---|
+| Мазут второй раз в колонну, кокс, масло | `Refinery.cs`: `Again` (что выходит), `MazutBoil`, `BoilOf`, `ColumnPorts` (выход кокса); `-mazuttest` |
+| «Этанол», этилен: из чего, с какой температуры, как быстро | `CrackFrom`, `CrackRate`, `Cracks(…)`, `BuildReactions` (`Materials.cs`); вспышка — `fireT` |
+| Пластик: окно температур, скорость, тепло | `SetFrom`, `SetUpTo`, поля `setSeconds`, `setHeat`; правило — в `HeatApply` (`sim`); `-plastictest` |
+| Газы в трубах, факел, газ в ёмкость | `PipeSystem.Gases`, `GasRise`, `GasFull` |
 | Где лежат подземная вода и нефть, сколько в них | `world.json` → `deposits`; генерация — `WorldGen.DepositList`, остаток — `Deposits` |
 | Скважина: скорость бурения и подачи, цена штанги, доля воды в нефти | `Wells.cs`: `UpdateWell`, `WellRate`, `RodCubes`, `WaterFirst`/`WaterLast` |
 | Труба: скорость, цена, высота подъёма насоса, ток | `PipeSystem`: `Rate`, `CubesPerIngot`, `PumpLift`, `PumpWatts` |
@@ -221,6 +230,7 @@
 | Скважина слабее с глубиной | `MachineSystem.WellPace`, `WellFull` (`Wells.cs`) |
 | Новый вход или выход трубы у механизма | `FluidPort` в `LayoutFluids` (`Wells.cs`), бак — `Fluid` |
 | Колонна: температуры, доли, скорость | `Refinery.cs`: `ColumnWarm`/`ColumnBest`/`ColumnHot`, `Shares`, `ColumnRate`, `BoilHeat` |
+| Кокс → графит | `GraphiteFrom` (`Materials.cs`), то же правило обугливания `Smoulder` |
 | Горелка: мощность, топливо, пламя | `BurnerPower`, `Fuels`; нагрев — `FlameK` (`sim`), жар огня под котлом — `BoilerGlow` |
 | Новое жидкое топливо | строка в `MaterialDB`, `Fuels`, `PipeSystem.Liquids`, `ValveSystem.Liquids` |
 

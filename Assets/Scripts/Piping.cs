@@ -195,10 +195,10 @@ public partial class BuildUI
         if (Pipes.Pumps.Exists(u => (u.at - at).sqrMagnitude < 4)) { Flash("Вентиль: здесь стоит насос"); return false; }
         if (paid == null && Sites.List.Exists(s => s.order == OrderKind.Tap && s.behind && (s.Center - (Vector2)at * FluidSim.Cube).sqrMagnitude < 1f)) { Flash("Здесь уже идёт стройка"); return false; }
         var o = BuildCatalog.OptionOf(BuildCatalog.Kind.Tap, Mat.Copper);
-        mask &= PipeSystem.AllLiquids;
+        mask &= PipeSystem.AllFluids;
         var site = new Site { name = "Вентиль", cubes = new RectInt(at.x - 1, at.y - 1, 2, 2), cell = (x, y) => true, behind = true, spill = (Vector2)at * FluidSim.Cube };
         site.order = OrderKind.Tap;
-        site.write = w => { w.Write(at); w.WriteMask(mask, PipeSystem.AllLiquids); w.Write(hand); };
+        site.write = w => { w.Write(at); w.WriteMask(mask, PipeSystem.AllFluids); w.Write(hand); };
         site.ready = () => Pipes.PipeOver(at) != null;
         site.alive = () => PipeOrOrder(at);
         bool free = Free;

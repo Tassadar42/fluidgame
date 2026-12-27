@@ -237,7 +237,8 @@ public partial class SandboxApp
         [Mat.Copper] = 'C', [Mat.CopperOre] = 'c', [Mat.Tin] = 'T', [Mat.TinOre] = 't', [Mat.IronVein] = 'F', [Mat.IronOre] = 'f', [Mat.Coal] = 'K', [Mat.CoalLump] = 'k', [Mat.Charcoal] = 'h', [Mat.Ash] = 'a', [Mat.Planks] = 'p',
         [Mat.GoldVein] = 'G', [Mat.GoldOre] = 'g', [Mat.Slate] = 'S', [Mat.Granite] = 'N', [Mat.Quartzite] = 'Q', [Mat.Obsidian] = 'O', [Mat.Metal] = 'M', [Mat.Bronze] = 'b', [Mat.Steel] = 'X', [Mat.Gold] = 'U', [Mat.Glass] = 'x',
         [Mat.WaterSand] = 'w', [Mat.OilRock] = 'o', [Mat.Spring] = '^', [Mat.Sapling] = 'y', [Mat.BasaltGravel] = ':', [Mat.SlateRubble] = ':', [Mat.GraniteRubble] = ':', [Mat.QuartziteRubble] = ':', [Mat.ObsidianRubble] = ':',
-        [Mat.CopperIngot] = 'i', [Mat.TinIngot] = 'i', [Mat.BronzeIngot] = 'i', [Mat.IronIngot] = 'i', [Mat.SteelIngot] = 'i', [Mat.GoldIngot] = 'i', [Mat.GlassIngot] = 'i',
+        [Mat.CopperIngot] = 'i', [Mat.TinIngot] = 'i', [Mat.BronzeIngot] = 'i', [Mat.IronIngot] = 'i', [Mat.SteelIngot] = 'i', [Mat.GoldIngot] = 'i', [Mat.GlassIngot] = 'i', [Mat.AluminiumIngot] = 'i',
+        [Mat.BauxiteVein] = 'A', [Mat.SetBauxite] = 'A', [Mat.Bauxite] = 'e', [Mat.Aluminium] = 'I', [Mat.Coke] = 'j', [Mat.Graphite] = 'q', [Mat.CokeRod] = 'J', [Mat.GraphiteRod] = 'J', [Mat.Plastic] = 'z',
     };
 
     /// map left bottom width height [step]: cubes as letters, only those that are on the screen and not in the dark ('?').

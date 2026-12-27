@@ -34,12 +34,12 @@ public partial class SandboxApp
                 }
                 return $"{far}/{deep}";
             }
-            string ores = $"cu={Near(Mat.Copper, out int cuFar, out int cuDeep)} sn={Near(Mat.Tin, out int snFar, out _)} coal={Near(Mat.Coal, out int coFar, out _)}";
+            string ores = $"cu={Near(Mat.Copper, out int cuFar, out int cuDeep)} sn={Near(Mat.Tin, out int snFar, out _)} coal={Near(Mat.Coal, out int coFar, out _)} al={Near(Mat.BauxiteVein, out int alFar, out _)}";
             int trees = 0;
             for (int x = home - 200; x < home + 200; x++) if (w.mats[(w.top[x] + 1) * W + x] == Mat.Wood) trees++;
             int lakes = w.LakeList.Count, lake = lakes == 0 ? 9999 : w.LakeList.Min(l => Mathf.Min(Mathf.Abs(l.x0 - home), Mathf.Abs(l.x1 - home)));
             int oil = w.DepositList.Count(d => d.liquid == Mat.Oil), water = w.DepositList.Count(d => d.liquid == Mat.Water);
-            string why = (cuFar > 150 || cuDeep > 60 ? " медь" : "") + (snFar > 400 ? " олово" : "") + (coFar > 400 ? " уголь" : "") + (trees < 8 ? " деревья" : "")
+            string why = (cuFar > 150 || cuDeep > 60 ? " медь" : "") + (snFar > 400 ? " олово" : "") + (coFar > 400 ? " уголь" : "") + (alFar > 600 ? " боксит" : "") + (trees < 8 ? " деревья" : "")
                 + (lakes < WorldConfig.Current.lakes.count ? " озёра" : "") + (lake > 700 ? " вода" : "") + (oil == 0 || water == 0 ? " залежи" : "") + (w.LavaList.Count < WorldConfig.Current.lava.count ? " лава" : "");
             if (why != "") bad++;
             lines.Add($"seed={seed} {ores} treeCubes={trees} lakes={lakes}@{lake} springs={w.SpringList.Count} oil={oil} water={water} lava={w.LavaList.Count} ms={ms}{(why == "" ? "" : " BAD:" + why)}");

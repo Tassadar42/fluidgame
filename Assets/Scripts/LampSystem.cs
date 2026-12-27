@@ -114,7 +114,7 @@ public partial class LampSystem
     {
         int n = 0;
         foreach (var l in List) if (l.Lit) upload[n++] = new Vector4(l.pos.x, l.pos.y, l.Fuel.reach, Heat);
-        rods = machines.RodsDown + 10000 * machines.FlamesLit;
+        rods = machines.RodsDown + 10000 * (machines.FlamesLit + 100 * machines.ArcsLit);
         eyes.Clear();
         if (rods > 0) { machines.FlameEyes(eyes); machines.RodEyes(eyes); }
         for (int i = 0; i < eyes.Count && n < upload.Length; i++) upload[n++] = eyes[i];

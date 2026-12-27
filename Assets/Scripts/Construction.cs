@@ -256,6 +256,8 @@ public partial class Market
         new Demand { mat = Mat.BronzeIngot, rate = 60, price = 12, closed = true },
         new Demand { mat = Mat.SteelIngot, rate = 60, price = 20, closed = true },
         new Demand { mat = Mat.GoldIngot, rate = 30, price = 40, closed = true },
+        new Demand { mat = Mat.Plastic, rate = 30, price = 60, closed = true },
+        new Demand { mat = Mat.AluminiumIngot, rate = 60, price = 35, closed = true },
     };
 
     /// In the order of `spent`; a new milestone is a new line.
@@ -271,7 +273,10 @@ public partial class Market
         new Milestone { spent = 2500, mat = Mat.SteelIngot, name = "Сталь", text = "Можно отправлять стальные слитки: 60 в минуту, по 20 монет", reach = d => d.open = true },
         new Milestone { spent = 3500, mat = Mat.BronzeIngot, name = "Бронза ×2", text = "Лимит бронзовых слитков удваивается: 120 в минуту", reach = d => d.perMinute *= 2 },
         new Milestone { spent = 5000, mat = Mat.GoldIngot, name = "Золото", text = "Можно отправлять золотые слитки: 30 в минуту, по 40 монет", reach = d => d.open = true },
+        new Milestone { spent = 6500, mat = Mat.Plastic, name = "Пластик", text = "Можно отправлять пластик: 30 в минуту, по 60 монет", reach = d => d.open = true },
         new Milestone { spent = 8000, mat = Mat.SteelIngot, name = "Сталь ×2", text = "Лимит стальных слитков удваивается: 120 в минуту", reach = d => d.perMinute *= 2 },
+        new Milestone { spent = 10000, mat = Mat.AluminiumIngot, name = "Алюминий", text = "Можно отправлять алюминиевые слитки: 60 в минуту, по 35 монет", reach = d => d.open = true },
+        new Milestone { spent = 13000, mat = Mat.Plastic, name = "Пластик ×2", text = "Лимит пластика удваивается: 60 в минуту", reach = d => d.perMinute *= 2 },
     };
 
     public int Coins, Spent;

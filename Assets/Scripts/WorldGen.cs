@@ -273,10 +273,11 @@ public class WorldGen
         long ground = 0;
         for (int x = 0; x < W; x++) ground += top[x];
         int count = Mathf.RoundToInt(o.perArea * ground / 10000f);
-        int every = cfg.rich.every, firstRich = every > 0 ? rng.Next(every) : -1;
+        double every = cfg.rich.every, due = rng.NextDouble() * every;   // due: which vein is the next rich one
         for (int i = 0; i < count; i++)
         {
-            bool rich = every > 0 && i % every == firstRich;
+            bool rich = every > 0 && i >= Math.Floor(due);
+            if (rich) due += every;
             int size = rng.Next(o.minSize, o.maxSize + 1);
             for (int tries = 0; tries < 30; tries++)
             {

@@ -144,7 +144,7 @@ public class FluidRenderer : IDisposable
         changed |= Grow(ref flowTex, fieldW, fieldH, RenderTextureFormat.RGHalf);
         changed |= Grow(ref glowA, cellsW / GlowCells, cellsH / GlowCells, RenderTextureFormat.ARGBHalf);
         changed |= Grow(ref glowB, cellsW / GlowCells, cellsH / GlowCells, RenderTextureFormat.ARGBHalf);
-        changed |= Grow(ref gasRaw, cellsW / 2, cellsH / 2, RenderTextureFormat.RGHalf);
+        changed |= Grow(ref gasRaw, cellsW / 2, cellsH / 2, RenderTextureFormat.ARGBHalf);
         bool lightChanged = Grow(ref lightSrc, lightW, lightH, RenderTextureFormat.ARGBHalf);
         var lit = lightA;
         if (lightA == null || lightA.width < lightW || lightA.height < lightH)      // zoomed out: the light goes on from what there was
@@ -156,7 +156,7 @@ public class FluidRenderer : IDisposable
         lightChanged |= Grow(ref lightB, lightW, lightH, RenderTextureFormat.ARGBHalf);
         changed |= lightChanged;
         changed |= GrowBuffer(ref acc, fluidTex.width * fluidTex.height * AccStride);
-        changed |= GrowBuffer(ref accGas, gasRaw.width * gasRaw.height);
+        changed |= GrowBuffer(ref accGas, gasRaw.width * gasRaw.height * 4);
         if (!changed) return;
 
         foreach (int k in allKernels)
@@ -200,7 +200,7 @@ public class FluidRenderer : IDisposable
     {
         (gasTex, gasOld) = (gasOld, gasTex);
         (airTex, airOld) = (airOld, airTex);
-        Grow(ref gasTex, w, h, RenderTextureFormat.RHalf);
+        Grow(ref gasTex, w, h, RenderTextureFormat.ARGBHalf);
         Grow(ref airTex, w, h, RenderTextureFormat.ARGBHalf);
         double passed = GameClock.Exact - gasAt;
         bool goesOn = gasOld != null && passed >= 0 && passed < 0.5;

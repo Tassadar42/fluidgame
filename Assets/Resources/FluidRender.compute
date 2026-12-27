@@ -48,10 +48,10 @@ StructuredBuffer<float4> AirPartR;  // particles of a cube: how full, their velo
 RWStructuredBuffer<int> Acc;
 RWStructuredBuffer<int> AccGas;
 
-RWTexture2D<float> GasTex;
-RWTexture2D<float2> GasRaw;     // gas of this frame alone, 1 where the cube is open
-Texture2D<float2> GasRawR;
-Texture2D<float> GasOldR;       // GasTex and AirTex of the frame before
+RWTexture2D<float4> GasTex;        // how dense the gas is, then what light of it the coloured gases swallow (see Splat)
+RWTexture2D<float4> GasRaw;     // gas of this frame alone; x < 0: a solid cube
+Texture2D<float4> GasRawR;
+Texture2D<float4> GasOldR;       // GasTex and AirTex of the frame before
 RWTexture2D<float4> AirTex;     // smoothed air: velocity (cubes/s), temperature, weight; the first three times the weight
 Texture2D<float4> AirTexR;
 Texture2D<float4> AirOldR;
@@ -60,7 +60,7 @@ RWTexture2D<float4> ExtraTex;   // rgb emission
 RWTexture2D<float4> TempTex;    // x temperature, y total weight, z opacity, w granular fraction
 RWTexture2D<float2> FlowTex;    // mean liquid velocity (cells/s)
 Texture2D<float4> BlockArt;
-Texture2D<float> GasTexR;
+Texture2D<float4> GasTexR;
 Texture2D<float4> FluidTexR;
 Texture2D<float4> ExtraTexR;
 Texture2D<float4> TempTexR;
@@ -323,13 +323,19 @@ void Splat(uint3 tid : SV_DispatchThreadID)
         float2 gp = lp * 0.5;
         int2 glo = int2(floor(gp - GasRadius)), ghi = int2(floor(gp + GasRadius));
         float ginv = 1.0 / (GasRadius * GasRadius);
+        // steam is white; of a gas with a colour goes along what it takes from white, so that a mixture has the colours mixed
+        float3 dye = max(max(m.color.r, m.color.g), m.color.b) - m.color.rgb;
+        bool dyed = any(dye > 0.1);
         for (int gy = glo.y; gy <= ghi.y; gy++)
         for (int gx = glo.x; gx <= ghi.x; gx++)
         {
             if (gx < 0 || gy < 0 || gx >= GasW || gy >= GasH) continue;
             float2 d = float2(gx, gy) + 0.5 - gp;
             float q = 1.0 - dot(d, d) * ginv;
-            if (q > 0) InterlockedAdd(AccGas[gy * GasW + gx], (int)(q * q * FPW));
+            if (q <= 0) continue;
+            int at = (gy * GasW + gx) * 4;
+            InterlockedAdd(AccGas[at], (int)(q * q * FPW));
+            [branch] if (dyed) for (int k = 0; k < 3; k++) InterlockedAdd(AccGas[at + 1 + k], (int)(q * q * dye[k] * FPW));
         }
         return;
     }
@@ -402,11 +408,11 @@ void ResolveField(uint3 tid : SV_DispatchThreadID)
 void ResolveGas(uint3 tid : SV_DispatchThreadID)
 {
     if (tid.x >= (uint)GasW || tid.y >= (uint)GasH) return;
-    uint i = tid.y * (uint)GasW + tid.x;
+    uint i = (tid.y * (uint)GasW + tid.x) * 4;
     int2 c = FieldOrigin + int2(tid.xy) * 2;
-    float open = InGrid(c) && CellMat[CellIndex(c)] == 0 ? 1.0 : 0.0;
-    GasRaw[tid.xy] = float2(AccGas[i] / FPW * open, open);
-    AccGas[i] = 0;
+    bool open = InGrid(c) && CellMat[CellIndex(c)] == 0;
+    GasRaw[tid.xy] = open ? float4(AccGas[i], AccGas[i + 1], AccGas[i + 2], AccGas[i + 3]) / FPW : float4(-1, 0, 0, 0);
+    for (uint k = 0; k < 4; k++) AccGas[i + k] = 0;
 }
 
 // ---------------------------------------------------------------- air and steam, smoothed for the eye
@@ -465,14 +471,18 @@ void GasSmooth(uint3 tid : SV_DispatchThreadID)
     int2 t = int2(tid.xy), o;
     bool was = WasThere(t, o);
     if (was && GasMix <= 0.0) { GasTex[t] = GasOldR[o]; return; }
-    float2 s = 0;
+    float4 s = 0;
+    float ws = 0;
     for (int y = -2; y <= 2; y++)
     for (int x = -2; x <= 2; x++)
     {
         int2 n = clamp(t + int2(x, y), int2(0, 0), int2(GasW - 1, GasH - 1));
-        s += GasRawR[n] * exp(-(x * x + y * y) / 2.5);
+        float4 r = GasRawR[n];
+        float w = r.x < 0.0 ? 0.0 : exp(-(x * x + y * y) / 2.5);
+        s += r * w;
+        ws += w;
     }
-    float d = s.y > 0.0 ? s.x / s.y : 0.0;      // the mean over open cubes: steam does not fade along walls
+    float4 d = ws > 0.0 ? s / ws : 0.0;      // the mean over open cubes: steam does not fade along walls
     if (was)
     {
         // the old steam is looked up where it came from, so a fast plume stays sharp
@@ -480,7 +490,7 @@ void GasSmooth(uint3 tid : SV_DispatchThreadID)
         float2 from = float2(o) + 0.5 - (air.w > 0.05 ? air.xy / air.w : 0.0) * GasStep;
         d = lerp(GasOldR.SampleLevel(sampler_linear_clamp, OldUV(from), 0), d, GasMix);
     }
-    GasTex[t] = d < 0.01 ? 0.0 : d;
+    GasTex[t] = d.x < 0.01 ? 0.0 : d;
 }
 
 // The smoothed air at a point: velocity (cubes/s), temperature, weight 0..1. Cubic B-spline, cubes do not show.
@@ -611,7 +621,7 @@ void LightPrep(uint3 tid : SV_DispatchThreadID)
         float liq = smoothstep(LiqLo, LiqHi, f.a);
         emit = e.rgb * liq;
         trans = lerp(0.97, lerp(0.55, 0.93, 1.0 - op), liq);
-        float gas = inField ? GasTexR.SampleLevel(sampler_linear_clamp, GasUV(float2(c) + 0.5), 0) : 0;
+        float gas = inField ? GasTexR.SampleLevel(sampler_linear_clamp, GasUV(float2(c) + 0.5), 0).x : 0;
         trans *= lerp(1.0, 0.95, saturate(gas * 0.04));  // steam scatters a little
         if (c.y > SkyMax[c.x]) emit = max(emit, float3(0.8, 0.88, 1.0) * SkyLight * RainShade(c.x));
     }
@@ -652,8 +662,7 @@ void LightStep(uint3 tid : SV_DispatchThreadID)
 // ---------------------------------------------------------------- scene pass (opaque world)
 // One 16 px design grid per cube. Broad facets span cube boundaries.
 // Only exposed edges receive ink; details fade before they alias at distant zoom.
-#define MAT_IRON_VEIN 36
-bool IsIngot(uint m) { return (m >= MAT_IRON_INGOT && m <= MAT_BRONZE_INGOT) || m == MAT_STEEL_INGOT || m == MAT_GOLD_INGOT || m == MAT_GLASS_INGOT; }
+bool IsIngot(uint m) { return (m >= MAT_IRON_INGOT && m <= MAT_BRONZE_INGOT) || m == MAT_STEEL_INGOT || m == MAT_GOLD_INGOT || m == MAT_GLASS_INGOT || m == MAT_ALUMINIUM_INGOT; }
 // Staggered, clipped stone faces and short inclusions in soil.
 // One hash per stamp controls its cut, position and tone. No height-field normals.
 float Strata(float2 w, bool soil)
@@ -747,10 +756,11 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
         if (built) baseColor *= float3(1.26,1.34,1.22) * (uv.y < 0.075 ? 0.68 : uv.y > 0.88 ? 1.12 : 1);
         return baseColor * lerp(1.0,k,detail);
     }
-    if ((!built && (m == MAT_COPPER || m == MAT_TIN || m == MAT_IRON_VEIN || m == MAT_GOLD_VEIN || m == MAT_COAL)) ||
+    if ((!built && (m == MAT_COPPER || m == MAT_TIN || m == MAT_IRON_VEIN || m == MAT_GOLD_VEIN || m == MAT_COAL || m == MAT_BAUXITE_VEIN)) ||
         m == MAT_LEAVES || m == MAT_LITTER || m == MAT_SAND || m == MAT_ASH ||
         IsRubble(m) ||
-        m == MAT_COPPER_ORE || m == MAT_TIN_ORE || m == MAT_IRON_ORE || m == MAT_GOLD_ORE || m == MAT_BRONZE_SCRAP || m == MAT_STEEL_SCRAP || m == MAT_COAL_LUMP || m == MAT_CHARCOAL)
+        m == MAT_COPPER_ORE || m == MAT_TIN_ORE || m == MAT_IRON_ORE || m == MAT_GOLD_ORE || m == MAT_BRONZE_SCRAP || m == MAT_STEEL_SCRAP || m == MAT_COAL_LUMP || m == MAT_CHARCOAL ||
+        m == MAT_COKE || m == MAT_GRAPHITE || m == MAT_PLASTIC || m == MAT_BAUXITE)
     {
         int2 at = int2(floor(w * 8.0)) & 63;
         at.y += int(m) * 64;
@@ -812,7 +822,7 @@ int ValveCubes(int2 c, int2 dir, uint f)
 float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, float Ambient)
 {
     MatProps mp = Mats[m];
-    bool metallic = (m == MAT_METAL || m == MAT_COPPER || m == MAT_TIN || m == MAT_BRONZE || m == MAT_STEEL);
+    bool metallic = (m == MAT_METAL || m == MAT_COPPER || m == MAT_TIN || m == MAT_BRONZE || m == MAT_STEEL || m == MAT_ALUMINIUM);
     uint cf = InGrid(c) ? CellFlags[CellIndex(c)] : 0u;
     bool shiny = (metallic && (cf & CELL_BUILT) != 0u) || IsIngot(m) || m == MAT_GLASS;
     int slope = InGrid(c) ? SlopeOf(c >> 1) : 0;
@@ -1285,7 +1295,8 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
     float4 e = ExtraTexR.SampleLevel(sampler_linear_clamp, fuv, 0);
     float4 tt = TempTexR.SampleLevel(sampler_linear_clamp, fuv, 0);
     float4 air = m == 0 && inside ? AirAt(world) : float4(0, 0, AMBIENT_T, 0);
-    float gasD = GasTexR.SampleLevel(sampler_linear_clamp, GasUV(world), 0);
+    float4 gas4 = GasTexR.SampleLevel(sampler_linear_clamp, GasUV(world), 0);
+    float gasD = gas4.x;
     float2 wn; float wt; uint wm;
     float wheel = WheelShade(world, wn, wt, wm);
     float alpha = (m == 0 && inside && wheel <= 0) ? smoothstep(LiqLo, LiqHi, f.a) : 0;
@@ -1412,16 +1423,16 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
     {
         float2 gt = GasInv;
         float2 guv = GasUV(world);
-        float gl = GasTexR.SampleLevel(sampler_linear_clamp, guv - float2(gt.x, 0), 0);
-        float gr = GasTexR.SampleLevel(sampler_linear_clamp, guv + float2(gt.x, 0), 0);
-        float gd = GasTexR.SampleLevel(sampler_linear_clamp, guv - float2(0, gt.y), 0);
-        float gu = GasTexR.SampleLevel(sampler_linear_clamp, guv + float2(0, gt.y), 0);
+        float gl = GasTexR.SampleLevel(sampler_linear_clamp, guv - float2(gt.x, 0), 0).x;
+        float gr = GasTexR.SampleLevel(sampler_linear_clamp, guv + float2(gt.x, 0), 0).x;
+        float gd = GasTexR.SampleLevel(sampler_linear_clamp, guv - float2(0, gt.y), 0).x;
+        float gu = GasTexR.SampleLevel(sampler_linear_clamp, guv + float2(0, gt.y), 0).x;
         float2 gg = float2(gr - gl, gu - gd);
         float2 gn = -gg / (length(gg) + 0.5 + gasD * 0.12);        // relief at the edge of a cloud, not inside of it
         float2 ld = LightDir(world);
         float lit = saturate(0.5 + dot(gn, normalize(float2(-0.3, 1.0))) * 0.3 + dot(gn, ld) * 0.35);
         float wisp = 0.85 + 0.3 * FBM2(world * 0.18 + float2(0, -Time * 0.6));
-        float3 steam = (Ambient * 1.4 + L * 1.1) * lerp(0.5, 1.15, lit) * wisp;
+        float3 steam = (Ambient * 1.4 + L * 1.1) * lerp(0.5, 1.15, lit) * wisp * ToLin(saturate(1.0 - gas4.yzw / max(gasD, 1e-3)));
         col = lerp(col, steam, fog * 0.7);   // dense steam stays slightly see-through
     }
 

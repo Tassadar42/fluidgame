@@ -28,7 +28,7 @@ public partial class PlayerTools
 
     public const float HitInterval = 0.2f;     // 5 hits per second of the game
     public const float DamageForget = 60f;     // seconds without hits before a cube heals
-    public const float GrabRadius = 5f;        // world units
+    public const float GrabRadius = 1.5f * FluidSim.Cube;        // world units: little enough to take a few pieces off a heap
     public const float IgniteInterval = 0.15f; // heat tool: ~7 strikes per second of the game
     public const float IgniteRadius = 3f;      // world units: about 3 x 3 cubes
 
@@ -796,7 +796,7 @@ public partial class PlayerTools
             foreach (var p in MachineSystem.Parts(hm.kind, hm.origin)) Gfx.Frame(MachineSystem.GuiRect(p), new Color(0.4f, 1f, 0.5f, 0.9f), 2f);
             Hint(Liquid ? (hm.kind == MachineKind.Caster ? "Отпустите — вылить в чашу" : "Жидкость сюда не нальёшь")
                 : hm.kind == MachineKind.Storage ? "Отпустите — положить на склад" : hm.kind == MachineKind.Launcher ? "Отпустите — погрузить: улетит со следующим выстрелом" : hm.kind == MachineKind.Caster ? "Литейная машина принимает только расплав"
-                : hm.kind == MachineKind.Accumulator ? "Аккумулятор хранит только заряд" : hm.well != null ? "Скважина берёт слитки со складов сама" : hm.mirrors != null || hm.cooler != null || hm.gate != null ? "Сюда класть нечего" : hm.column != null || hm.burner != null ? "Сюда — только трубой" : hm.kind == MachineKind.Splitter || hm.kind == MachineKind.Crossing ? $"{MachineSystem.NameOf(hm.kind)} берёт груз только с ленты" : $"Отпустите — положить: {MachineSystem.NameOf(hm.kind).ToLowerInvariant()}", false);
+                : hm.kind == MachineKind.Accumulator ? "Аккумулятор хранит только заряд" : hm.well != null ? "Скважина берёт слитки со складов сама" : hm.electrode != null ? "Электрод берёт куски со складов сам" : hm.mirrors != null || hm.cooler != null || hm.gate != null || hm.wind != null || hm.knife != null ? "Сюда класть нечего" : hm.column != null || hm.burner != null ? "Сюда — только трубой" : hm.kind == MachineKind.Splitter || hm.kind == MachineKind.Crossing ? $"{MachineSystem.NameOf(hm.kind)} берёт груз только с ленты" : $"Отпустите — положить: {MachineSystem.NameOf(hm.kind).ToLowerInvariant()}", false);
         }
         if (hs == null && !overUI && Current == Tool.Deconstruct)
         {

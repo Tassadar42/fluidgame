@@ -91,12 +91,12 @@ public partial class PipeSystem
             if (!n.port.output)
                 return h > n.at.y ? Share(h - n.at.y, 0.5f) * Mathf.Clamp01((n.port.cap - t.Total) / fifth) : 0f;
             if (t.Total == 0) return 0f;
-            float top = n.at.y + n.port.head + (t.First == Mat.OilGas ? GasRise : 0f);
+            float top = n.at.y + n.port.head + (MaterialDB.IsGas(t.First) ? GasRise : 0f);
             return h < top ? -Share(top - h, 0.5f) * n.arms.Count * Mathf.Clamp01(t.Total / fifth) : 0f;
         }
         if (!n.Mouth || n.shutIn) return 0f;
         float over = h - n.level;
-        if (n.wet) over = Mathf.Sign(over) * Mathf.Max(0f, Mathf.Abs(over) - StillLevel);
+        if (n.wet && !n.gas) over = Mathf.Sign(over) * Mathf.Max(0f, Mathf.Abs(over) - StillLevel);
         if (over > 0f) return over / (over + MouthLoss) * n.take;
         return n.wet && InletMask(n) != 0ul ? over / (MouthLoss - over) * n.give * MouthWide : 0f;
     }

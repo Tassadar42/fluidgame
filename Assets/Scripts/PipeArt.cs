@@ -89,7 +89,7 @@ public partial class PipeSystem : ISaved
     {
         if (Event.current.type != EventType.Repaint) return;
         foreach (var u in Pumps) DrawPump(u.at, u.pipe, u.busy && u.Runs ? u.Power : 0f, 1f, u.back);
-        foreach (var t in Taps) DrawTap(t.at, t.Closed, t.mask != AllLiquids, 1f);
+        foreach (var t in Taps) DrawTap(t.at, t.Closed, t.mask != AllFluids, 1f);
         if (plan)
         {
             foreach (var p in Pipes)
@@ -197,7 +197,7 @@ public partial class PipeSystem : ISaved
         string why = null;
         if (!t.Closed && go <= 0.5f && Nodes.TryGetValue(t.at, out var node)) foreach (var (p, _) in node.arms) why ??= Why(p);
         return (t.Closed ? $"<color=#ff8060>Закрыт{(t.shut ? " сигналом" : "")}</color>" : go > 0.5f ? $"Открыт, идёт {Fluid.Cubes(go)} куб./с" : "Открыт")
-            + (t.mask == AllLiquids ? "" : pass.Count == 0 ? "\n<color=#ffc060>Не пропускает ничего</color>" : $"\nПропускает: {string.Join(", ", pass)}")
+            + (t.mask == AllFluids ? "" : pass.Count == 0 ? "\n<color=#ffc060>Не пропускает ничего</color>" : $"\nПропускает: {string.Join(", ", pass)}")
             + (why == null ? "" : $"\n<color=#ffc060>{why}</color>");
     }
 
@@ -217,7 +217,7 @@ public partial class PipeSystem : ISaved
         if (SelectedTap != null && Taps.Contains(SelectedTap)) { DrawTapPanel(SelectedTap, title, small); return; }
         bool inlet = p.from.Mouth || p.to.Mouth;
         var pumps = Pumps.FindAll(u => u.pipe == p);
-        float h = inlet ? 226f : 142f;
+        float h = inlet ? 252f : 142f;
         var top = Ui.ToUi(new Vector2((p.a.x + p.b.x) * 0.5f, Mathf.Max(p.a.y, p.b.y)) * C);
         var r = Panel = Ui.Clamp(new Rect(top.x - 180, top.y - h - 14, 360, h));
         Gfx.Fill(r, new Color(0.08f, 0.08f, 0.1f, 0.94f));
@@ -229,10 +229,10 @@ public partial class PipeSystem : ISaved
             float y = r.y + 96;
             GUI.Label(new Rect(r.x + 10, y, 200, 20), "<b>Свободный конец забирает:</b>", small);
             y += 22;
-            ulong mask = Filters.TryGetValue(p.from.Mouth ? p.a : p.b, out ulong chosen) ? chosen : AllLiquids, now = Choose(r.x + 10, y, mask);
+            ulong mask = Filters.TryGetValue(p.from.Mouth ? p.a : p.b, out ulong chosen) ? chosen : AllFluids, now = Choose(r.x + 10, y, mask);
             if (now != mask)
                 foreach (var n in new[] { p.from, p.to })
-                    if (n.Mouth) { if (now == AllLiquids) Filters.Remove(n.at); else Filters[n.at] = now; }
+                    if (n.Mouth) { if (now == AllFluids) Filters.Remove(n.at); else Filters[n.at] = now; }
         }
         if (pumps.Count > 0 && GUI.Button(new Rect(r.x + 10, r.yMax - 34, 170, 26), "Развернуть насос")) foreach (var u in pumps) u.back = !u.back;
         if (GUI.Button(new Rect(r.xMax - 110, r.yMax - 34, 100, 26), "Закрыть")) Selected = null;
@@ -262,7 +262,7 @@ public partial class PipeSystem : ISaved
 
     void DrawTapPanel(Tap t, GUIStyle title, GUIStyle small)
     {
-        const float H = 196f;
+        const float H = 222f;
         var top = Ui.ToUi(new Vector2(t.at.x, t.at.y + 2) * C);
         var r = Panel = Ui.Clamp(new Rect(top.x - 180, top.y - H - 14, 360, H));
         Gfx.Fill(r, new Color(0.08f, 0.08f, 0.1f, 0.94f));
@@ -292,11 +292,11 @@ public partial class PipeSystem : ISaved
         w.Write(Pumps.Count);
         foreach (var u in Pumps) { w.Write(u.at); w.Write(u.back); }
         w.Write(Taps.Count);
-        foreach (var t in Taps) { w.Write(t.at); w.WriteMask(t.mask, AllLiquids); w.Write(t.hand); }
+        foreach (var t in Taps) { w.Write(t.at); w.WriteMask(t.mask, AllFluids); w.Write(t.hand); }
         w.Write(Nodes.Count);
         foreach (var n in Nodes.Values) { w.Write(n.at); w.Write(n.head); n.hold.Write(w); }
         w.Write(Filters.Count);
-        foreach (var f in Filters) { w.Write(f.Key); w.WriteMask(f.Value, AllLiquids); }
+        foreach (var f in Filters) { w.Write(f.Key); w.WriteMask(f.Value, AllFluids); }
         w.Write(loose.Count);
         foreach (var l in loose) { w.Write(l.cubes.position); w.Write(l.cubes.size); l.what.Write(w); }
         w.Write(Taken); w.Write(Given);
@@ -313,14 +313,14 @@ public partial class PipeSystem : ISaved
             Pipes.Add(p);
         }
         for (int n = r.ReadInt32(); n > 0; n--) AddPump(r.ReadVector2Int(), r.Version >= 2 && r.ReadBoolean());
-        for (int n = r.Version >= 2 ? r.ReadInt32() : 0; n > 0; n--) Taps.Add(new Tap { at = r.ReadVector2Int(), mask = r.ReadMask(AllLiquids), hand = r.ReadBoolean() });
+        for (int n = r.Version >= 2 ? r.ReadInt32() : 0; n > 0; n--) Taps.Add(new Tap { at = r.ReadVector2Int(), mask = r.ReadMask(AllFluids), hand = r.ReadBoolean() });
         for (int n = r.Version >= 2 ? r.ReadInt32() : 0; n > 0; n--)
         {
             var at = r.ReadVector2Int();
             var node = Nodes[at] = new Node { at = at, level = at.y, head = r.ReadSingle() };       // Rebuild takes it over
             node.hold.Read(r);
         }
-        for (int n = r.ReadInt32(); n > 0; n--) { var at = r.ReadVector2Int(); Filters[at] = r.ReadMask(AllLiquids); }
+        for (int n = r.ReadInt32(); n > 0; n--) { var at = r.ReadVector2Int(); Filters[at] = r.ReadMask(AllFluids); }
         for (int n = r.ReadInt32(); n > 0; n--)
         {
             var l = new Loose { cubes = new RectInt(r.ReadVector2Int(), r.ReadVector2Int()), what = new Fluid() };

@@ -175,7 +175,7 @@ public partial class SandboxApp
         float Melted(int solid) => sim.MatCount[solid] + sim.MatCount[sim.MatTable[solid].hotTo] / FluidSim.PartPerCube;
         var pots = new (string name, int mat, int price)[]
         {
-            ("wall", Mat.Metal, BuildCatalog.CubePrice(64)), ("sawmill", Mat.Copper, 5), ("drill", Mat.Bronze, 20), ("crossing", Mat.Steel, 3),
+            ("wall", Mat.Metal, BuildCatalog.CubePrice(64)), ("sawmill", Mat.Copper, 5), ("drill", Mat.Bronze, 20), ("crossing", Mat.Steel, 4),
             ("wheel", Mat.Tin, BuildUI.TurbinePrice(20f)), ("valve", Mat.Basalt, BuildUI.ValvePrice), ("natural", Mat.Gold, 16),
         };
         for (int i = 0; i < pots.Length; i++) Basin(i * 28, 22, 14);

@@ -44,7 +44,7 @@ public static class Recipes
         Cast("Медь", Mat.MoltenCopper, Mat.CopperIngot), Cast("Олово", Mat.MoltenTin, Mat.TinIngot),
         Cast("Бронза", Mat.MoltenBronze, Mat.BronzeIngot), Cast("Железо", Mat.MoltenMetal, Mat.IronIngot),
         Cast("Сталь", Mat.MoltenSteel, Mat.SteelIngot), Cast("Золото", Mat.MoltenGold, Mat.GoldIngot),
-        Cast("Стекло", Mat.MoltenGlass, Mat.GlassIngot),
+        Cast("Стекло", Mat.MoltenGlass, Mat.GlassIngot), Cast("Алюминий", Mat.MoltenAluminium, Mat.AluminiumIngot),
     };
 
     /// Crusher: one piece at a time, all of these at once; what is not here passes through as it is. Ingots go back to what
@@ -64,11 +64,14 @@ public static class Recipes
     static Recipe Cast(string name, int melt, int ingot) =>
         new Recipe { name = name, inMat = new[] { melt }, inCount = new[] { 1 }, outMat = new[] { ingot }, outCount = new[] { 1 }, seconds = 1f };
 
+    /// What a melt is cast into, null: not into ingots.
+    public static Recipe CastOf(int melt) => Array.Find(Caster, r => r.inMat[0] == melt);
+
     public static Recipe[] Of(MachineKind k) => k == MachineKind.Sawmill ? Sawmill : k == MachineKind.Nursery ? Nursery : k == MachineKind.Caster ? Caster : null;
 }
 
 /// The numbers are in saved games: new kinds go to the end.
-public enum MachineKind { Storage, Sawmill, Launcher, Caster, Nursery, Planter, Splitter, Crossing, Doser, Accumulator, Well, Column, Burner, Crusher, Mirrors, Cooler, CoolerSide, Gate }
+public enum MachineKind { Storage, Sawmill, Launcher, Caster, Nursery, Planter, Splitter, Crossing, Doser, Accumulator, Well, Column, Burner, Crusher, Mirrors, Cooler, CoolerSide, Gate, WindTurbine, Knife, Electrode }
 
 /// A port is one cube of a machine's wall. An input takes loose cubes lying right outside it (a belt brings
 /// them there), an output puts cubes there one by one (a belt carries them off). See PortK in FluidSim.compute.
@@ -100,7 +103,9 @@ public class Machine : IPowered
     public float progress;
     public int crafted;
     public int byBelt;              // cubes that came in through its ports
-    public float melt;                                   // casting machine: taken in liquid short of a whole cube
+    public float[] melts;                                // casting machine: taken in liquid short of a whole cube, of each melt
+    public readonly int[] moulds = new int[MachineSystem.Moulds];        // ... and what its last castings were of, for the picture
+    public bool lid;                                     // ... out of an old save, open over the chain: MachineSystem.Update closes it
     public readonly Body body = new Body();
     public int pending;                                  // port passes in flight (their results not read yet)
     public int asking;                                   // inputs asked in them: each may bring a piece
@@ -118,11 +123,14 @@ public class Machine : IPowered
     public Mirrors mirrors;
     public Cooler cooler;
     public Gate gate;
+    public WindTurbine wind;
+    public Knife knife;
+    public Electrode electrode;
     public bool Off;                                     // told to stand still by a signal (SignalSystem)
     public readonly List<FluidPort> fluids = new List<FluidPort>();      // where pipes join it
     public float charge;                                 // accumulator: joules
     public float Power { get; set; }                     // see IPowered
-    public float Wants => Price.watts > 0f && site == null && !Off && (well == null || well.busy) && (!Crafts || crafting) ? Price.watts : 0f;
+    public float Wants => knife != null ? (site == null ? MachineSystem.KnifeWants(this) : 0f) : Price.watts > 0f && site == null && !Off && (well == null || well.busy) && (!Crafts || crafting) ? Price.watts : 0f;
     /// Crafting: its material and the current it gets.
     public float Pace => Price.speed * Price.Rate(Power);
     public Site site;                                    // being rebuilt from another material: stands still, keeps everything
@@ -151,7 +159,7 @@ public class Machine : IPowered
 
 /// Storages, sawmills and launchers: machines with contents on the CPU and ports in their walls.
 /// - Storage: 6 x 4 build tiles (twice the drill each way), its wall a ring one tile thick around a hollow.
-///   A stone one packs goods 10x denser than its inside would hold loose, a wooden one 5x (CapacityOf). Ports only in the side walls: outputs bottom
+///   A stone one packs goods 10x denser than its inside would hold loose, a wooden one 5x, metal up to 70x (CapacityOf). Ports only in the side walls: outputs bottom
 ///   left and top right, inputs top left and bottom right; R at placement mirrors left and right (top stays
 ///   top). Every port has a filter, everything ticked at first. An output works only onto a belt that runs away
 ///   from the storage: without one nothing falls out, whatever its filter says.
@@ -178,19 +186,20 @@ public partial class MachineSystem
     public const int StorageW = 6, StorageH = 4, BenchW = 6, BenchH = 2, SawW = 4, SawH = 1, NurseryH = 2;   // build tiles
     public const int Pack = 10;
     public const float TileUnits = N * Cube;
-    /// What a storage holds: a stone one (or of anything else that stands up to fire) this much, a wooden one half of it.
+    /// What a stone storage holds; one of anything else so many times that.
     public const int StorageCapacity = (StorageW - 2) * (StorageH - 2) * N * N * Pack;
-    public static int CapacityOf(int mat) => mat == Mat.Wood ? StorageCapacity / 2 : StorageCapacity;
+    public static int CapacityOf(int mat) => mat == Mat.Wood ? StorageCapacity / 2 : StorageCapacity * (mat == Mat.Copper ? 2 : mat == Mat.Bronze || mat == Mat.Metal ? 3 : mat == Mat.Steel ? 5 : mat == Mat.Aluminium ? 7 : 1);
+    public static readonly int[] StorageMats = { Mat.Wood, Mat.Stone, Mat.Copper, Mat.Bronze, Mat.Metal, Mat.Steel, Mat.Aluminium };
 
     /// What a storage keeps: loose cubes (what belts carry and the hook holds).
-    public static readonly int[] StorageItems = { Mat.Sand, Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.GraniteRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Logs, Mat.Planks, Mat.Litter, Mat.CoalLump, Mat.Charcoal, Mat.CopperOre, Mat.TinOre, Mat.IronOre, Mat.BronzeScrap, Mat.GoldOre, Mat.SteelScrap, Mat.IronIngot, Mat.CopperIngot, Mat.TinIngot, Mat.BronzeIngot, Mat.SteelIngot, Mat.GoldIngot, Mat.GlassIngot, Mat.Ash, Mat.Sapling };
+    public static readonly int[] StorageItems = { Mat.Sand, Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.GraniteRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Logs, Mat.Planks, Mat.Litter, Mat.CoalLump, Mat.Charcoal, Mat.Coke, Mat.Graphite, Mat.CopperOre, Mat.TinOre, Mat.IronOre, Mat.Bauxite, Mat.BronzeScrap, Mat.GoldOre, Mat.SteelScrap, Mat.IronIngot, Mat.CopperIngot, Mat.TinIngot, Mat.BronzeIngot, Mat.SteelIngot, Mat.GoldIngot, Mat.AluminiumIngot, Mat.GlassIngot, Mat.Plastic, Mat.Ash, Mat.Sapling };
     public static readonly ulong ItemsMask = MaskOf(StorageItems);
 
     public static ulong MaskOf(int[] mats) { ulong m = 0; foreach (int i in mats) m |= 1ul << i; return m; }
     static bool Has(ulong mask, int m) => m < 64 && ((mask >> m) & 1ul) != 0;
 
 
-    static readonly string[] KindNames = { "Склад", "Лесопилка", "Пушка доставки", "Литейная машина", "Питомник", "Лесник", "Разделитель", "Перекрёсток", "Дозатор", "Аккумулятор", "Скважина", "Нефтяная колонна", "Горелка", "Дробилка", "Массив зеркал", "Охладитель", "Охладитель", "Заслонка" };
+    static readonly string[] KindNames = { "Склад", "Лесопилка", "Пушка доставки", "Литейная машина", "Питомник", "Лесник", "Разделитель", "Перекрёсток", "Дозатор", "Аккумулятор", "Скважина", "Нефтяная колонна", "Горелка", "Дробилка", "Массив зеркал", "Охладитель", "Охладитель", "Заслонка", "Ветряк", "Рубильник", "Электрод" };
     public static string NameOf(MachineKind k) => KindNames[(int)k];
     // Russian endings: the name as an object, and whether it is feminine
     public static string ObjectOf(MachineKind k) => k == MachineKind.Sawmill ? "лесопилку" : k == MachineKind.Caster ? "литейную машину" : k == MachineKind.Launcher ? "пушку доставки" : k == MachineKind.Well ? "скважину" : k == MachineKind.Column ? "нефтяную колонну" : k == MachineKind.Burner ? "горелку" : k == MachineKind.Crusher ? "дробилку" : k == MachineKind.Gate ? "заслонку" : NameOf(k).ToLowerInvariant();
@@ -204,11 +213,12 @@ public partial class MachineSystem
         : k == MachineKind.Column ? new Vector2Int(ColumnW, ColumnH) : k == MachineKind.Burner ? new Vector2Int(BurnerW, BurnerH)
         : k == MachineKind.Crusher ? new Vector2Int(CrusherSide, CrusherSide) : k == MachineKind.Mirrors ? new Vector2Int(MirrorsW, MirrorsH)
         : k == MachineKind.Cooler ? new Vector2Int(CoolerL, CoolerT) : k == MachineKind.CoolerSide ? new Vector2Int(CoolerT, CoolerL) : k == MachineKind.Gate ? new Vector2Int(N, N)
+        : k == MachineKind.WindTurbine ? new Vector2Int(WindW, WindH) : k == MachineKind.Knife ? new Vector2Int(KnifeW, KnifeH) : k == MachineKind.Electrode ? new Vector2Int(RodW, RodH)
         : k == MachineKind.Launcher ? new Vector2Int(StorageW * N, LauncherH) : k == MachineKind.Sawmill ? new Vector2Int(SawW, SawH) * N
         : k == MachineKind.Nursery ? new Vector2Int(SawW, NurseryH) * N : k == MachineKind.Caster ? new Vector2Int(BenchW, BenchH) * N : new Vector2Int(StorageW, StorageH) * N;
 
     // by MachineKind
-    static readonly BuildCatalog.Kind[] CatalogKinds = { BuildCatalog.Kind.Storage, BuildCatalog.Kind.Sawmill, BuildCatalog.Kind.Launcher, BuildCatalog.Kind.Caster, BuildCatalog.Kind.Nursery, BuildCatalog.Kind.Planter, BuildCatalog.Kind.Splitter, BuildCatalog.Kind.Crossing, BuildCatalog.Kind.Doser, BuildCatalog.Kind.Accumulator, BuildCatalog.Kind.Well, BuildCatalog.Kind.Column, BuildCatalog.Kind.Burner, BuildCatalog.Kind.Crusher, BuildCatalog.Kind.Mirrors, BuildCatalog.Kind.Cooler, BuildCatalog.Kind.Cooler, BuildCatalog.Kind.Gate };
+    static readonly BuildCatalog.Kind[] CatalogKinds = { BuildCatalog.Kind.Storage, BuildCatalog.Kind.Sawmill, BuildCatalog.Kind.Launcher, BuildCatalog.Kind.Caster, BuildCatalog.Kind.Nursery, BuildCatalog.Kind.Planter, BuildCatalog.Kind.Splitter, BuildCatalog.Kind.Crossing, BuildCatalog.Kind.Doser, BuildCatalog.Kind.Accumulator, BuildCatalog.Kind.Well, BuildCatalog.Kind.Column, BuildCatalog.Kind.Burner, BuildCatalog.Kind.Crusher, BuildCatalog.Kind.Mirrors, BuildCatalog.Kind.Cooler, BuildCatalog.Kind.Cooler, BuildCatalog.Kind.Gate, BuildCatalog.Kind.WindTurbine, BuildCatalog.Kind.Knife, BuildCatalog.Kind.Electrode };
     public static BuildCatalog.Kind CatalogKind(MachineKind k) => CatalogKinds[(int)k];
     public static bool IsMachine(BuildCatalog.Kind k) => Array.IndexOf(CatalogKinds, k) >= 0;
     public static MachineKind KindOf(BuildCatalog.Kind k) => (MachineKind)Array.IndexOf(CatalogKinds, k);
@@ -224,12 +234,13 @@ public partial class MachineSystem
         {
             if (mirrored) x = BenchW * N - 1 - x;
             if (y < N) return x < 2 * N || x >= (BenchW - 1) * N || y >= N - 2;
-            return (x == 0 && y == N) || x == 6 || x == 7 || x >= (BenchW - 1) * N;
+            return (x == 0 && y == N) || x >= 6;       // closed over the chain: what spills over the cup runs off on top
         }
         if (k == MachineKind.Planter) return x == 0 || x == PlanterW - 1 || y == PlanterBase - 1;       // open below for the winch, a bowl on top
         if (k == MachineKind.Splitter) return x == 0 || y == 0 || x == SplitterSide - 1 || y == SplitterSide - 1;
         if (k == MachineKind.Doser) return x == 0 || y == 0 || x == DoserW - 1 || y == DoserH - 1;
-        if (k == MachineKind.Accumulator || k == MachineKind.Burner || k == MachineKind.Gate || IsCooler(k)) return true;
+        if (k == MachineKind.Accumulator || k == MachineKind.Burner || k == MachineKind.Gate || k == MachineKind.WindTurbine || k == MachineKind.Knife || IsCooler(k)) return true;
+        if (k == MachineKind.Electrode) return RodBody(x, y);
         if (k == MachineKind.Mirrors) return y == 0;
         if (k == MachineKind.Column) return ColumnBody(x, y);
         if (k == MachineKind.Crusher) return CrusherBody(x, y);
@@ -260,6 +271,7 @@ public partial class MachineSystem
         (StorageW * N - 1, 1, 3, false), (StorageW * N - 1, (StorageH - 1) * N + 1, 3, true),
     };
     static readonly (int x, int y, int dir, bool output)[] SawPorts = { (0, 1, 1, false), (SawW * N - 1, 1, 3, true) };
+    public const int Moulds = 6;
     static readonly (int x, int y, int dir, bool output)[] CasterPorts = { (BenchW * N - 1, 1, 3, true) };
     static readonly (int x, int y, int dir, bool output)[] PlanterPorts = { (0, 1, 1, false), (PlanterW - 1, PlanterBase, 3, true), (0, 3, 1, false) };      // both inlets take the same: saplings, ash
     static readonly (int x, int y, int dir, bool output)[] SplitterPorts = { (0, 1, 1, false), (SplitterSide - 1, 1, 3, true), (SplitterSide - 1, SplitterSide - 1, 3, true) };
@@ -268,7 +280,7 @@ public partial class MachineSystem
 
     static (int x, int y, int dir, bool output)[] PortsOf(MachineKind k, int turn) =>
         k == MachineKind.Crossing ? CrossPorts[turn & 3] : (k == MachineKind.Sawmill || k == MachineKind.Nursery) ? SawPorts : k == MachineKind.Caster ? CasterPorts
-        : k == MachineKind.Planter ? PlanterPorts : k == MachineKind.Splitter ? SplitterPorts : k == MachineKind.Doser ? DoserPorts : k == MachineKind.Crusher ? CrusherPorts : k == MachineKind.Accumulator || k == MachineKind.Well || k == MachineKind.Column || k == MachineKind.Burner || k == MachineKind.Mirrors || k == MachineKind.Gate || IsCooler(k) ? NoPorts : StoragePorts;
+        : k == MachineKind.Planter ? PlanterPorts : k == MachineKind.Splitter ? SplitterPorts : k == MachineKind.Doser ? DoserPorts : k == MachineKind.Crusher ? CrusherPorts : k == MachineKind.Column ? ColumnPorts : k == MachineKind.Accumulator || k == MachineKind.Well || k == MachineKind.Burner || k == MachineKind.Mirrors || k == MachineKind.Gate || k == MachineKind.WindTurbine || k == MachineKind.Knife || k == MachineKind.Electrode || IsCooler(k) ? NoPorts : StoragePorts;
 
     /// Height of the belt that serves a port, local cubes.
     static int Foot(MachineKind k, int y) => k == MachineKind.Splitter && y > 1 ? y : y - 1;
@@ -335,6 +347,7 @@ public partial class MachineSystem
         m.ports.AddRange(LayoutPorts(kind, origin, turn));
         foreach (var p in m.ports) p.mask = kind == MachineKind.Storage || (kind == MachineKind.Splitter && p.output) ? ItemsMask : 0ul;
         if (kind == MachineKind.Planter) { m.planter = new Planter { claw = ClawHome(m) }; m.planter.target = m.planter.claw; }
+        if (kind == MachineKind.Caster) m.melts = new float[Mat.Count];
         if (kind == MachineKind.Splitter) m.splitter = new Splitter();
         if (kind == MachineKind.Crossing) m.splitter = new Splitter { room = CrossRoom };
         if (kind == MachineKind.Doser) m.doser = new Doser();
@@ -345,6 +358,9 @@ public partial class MachineSystem
         if (kind == MachineKind.Mirrors) m.mirrors = new Mirrors();
         if (IsCooler(kind)) m.cooler = new Cooler();
         if (kind == MachineKind.Gate) m.gate = new Gate();
+        if (kind == MachineKind.WindTurbine) m.wind = new WindTurbine { angle = origin.x * 0.7f };
+        if (kind == MachineKind.Knife) m.knife = new Knife();
+        if (kind == MachineKind.Electrode) m.electrode = new Electrode();
         LayoutFluids(m);
         m.recipe = Recipes.Of(kind)?[0];
         return m;
@@ -372,11 +388,12 @@ public partial class MachineSystem
         // Non-valve cells can use the low nibble of the valve id for the visual panel origin.
         // a column has a ring of brick over its boiler, else the whole tower would have to be heated through
         bool brick = m.kind == MachineKind.Column && cy - m.origin.y == BrickY;
+        bool holder = m.kind == MachineKind.Electrode && cy - m.origin.y >= RodLong;
         ulong plates = 0;
         if (m.cooler != null)
             for (int b = 0; b < N * N; b++) if (OnPlate(m.kind, cx - m.origin.x + b % N, cy - m.origin.y + b / N)) plates |= 1ul << b;
         if (plates != 0) sim.BuildShape(cx, cy, N, mask & plates, m.mat, BuildCatalog.HousingFlags(m.origin) | (int)FluidSim.FlagRich /* CELL_PLATE */, paid);
-        sim.BuildShape(cx, cy, N, mask & ~belt & ~plates, brick ? Mat.Stone : m.mat, BuildCatalog.HousingFlags(m.origin), paid);
+        sim.BuildShape(cx, cy, N, mask & ~belt & ~plates, brick ? Mat.Stone : holder ? Mat.Metal : m.mat, BuildCatalog.HousingFlags(m.origin), paid);
     }
 
     /// Puts the cubes back that its body has lost. What set or lies in their place falls out on top, metal as its ore or scrap.
@@ -549,7 +566,7 @@ public partial class MachineSystem
             m.stock[mat] = m.output[mat] = 0;
             if (n <= 0) continue;
             int loose = mat;
-            if (!MaterialDB.IsPowder(mat)) loose = m.recipe.outMat[0];   // melt in the cup sets into ingots
+            if (!MaterialDB.IsPowder(mat)) loose = Recipes.CastOf(mat).outMat[0];   // melt in the cup sets into ingots
             DropAt(m.Center, loose, n, 0f, 8, DebrisTemp(loose, fire));
         }
     }
@@ -639,9 +656,10 @@ public partial class MachineSystem
             if (m.kind == MachineKind.Caster) { why = "Литейная машина принимает только расплав: из жёлоба или сверху в чашу"; return 0; }
             if (m.splitter != null) { why = $"{NameOf(m.kind)} берёт груз только с ленты"; return 0; }
             if (m.kind == MachineKind.Accumulator) { why = "Аккумулятор хранит только заряд"; return 0; }
-            if (m.column != null) { why = "Нефть в колонну приходит по трубе"; return 0; }
+            if (m.column != null) { why = "Нефть и мазут в колонну приходят по трубе"; return 0; }
             if (m.burner != null) { why = "Топливо в горелку приходит по трубе"; return 0; }
-            if (m.mirrors != null || m.cooler != null || m.gate != null) { why = $"{NameOf(m.kind)}: класть внутрь нечего"; return 0; }
+            if (m.mirrors != null || m.cooler != null || m.gate != null || m.wind != null || m.knife != null) { why = $"{NameOf(m.kind)}: класть внутрь нечего"; return 0; }
+            if (m.electrode != null) { why = "Электрод берёт куски со складов сам"; return 0; }
             if (m.well != null) { why = "Скважина берёт железные слитки со складов сама"; return 0; }
             if (m.kind == MachineKind.Planter)
             {
@@ -678,8 +696,8 @@ public partial class MachineSystem
     {
         why = null;
         if (m.kind != MachineKind.Caster) { why = $"{NameOf(m.kind)}: жидкость сюда не нальёшь"; return 0; }
-        if (!m.recipe.Uses(mat)) { why = $"Литейная машина настроена на «{m.recipe.name}» и берёт только: {InputNames(m.recipe)}"; return 0; }
-        int room = Mathf.FloorToInt((m.InCap(mat) - m.stock[mat] - m.melt) * FluidSim.PartPerCube), take = Mathf.Clamp(room, 0, parts);
+        if (Recipes.CastOf(mat) == null) { why = $"Литейная машина льёт слитки только из этого: {CastNames}"; return 0; }
+        int room = CupRoom(m), take = Mathf.Clamp(room, 0, parts);
         AddMelt(m, mat, take);
         if (take < parts) why = "Чаша полна — часть осталась в захвате";
         return take;
@@ -687,10 +705,36 @@ public partial class MachineSystem
 
     static void AddMelt(Machine m, int mat, int parts)
     {
-        m.melt += parts / FluidSim.PartPerCube;
-        int whole = Mathf.FloorToInt(m.melt + 1e-3f);
+        m.melts[mat] += parts / FluidSim.PartPerCube;
+        int whole = Mathf.FloorToInt(m.melts[mat] + 1e-3f);
         m.stock[mat] += whole;
-        m.melt = Mathf.Max(0f, m.melt - whole);
+        m.melts[mat] = Mathf.Max(0f, m.melts[mat] - whole);
+    }
+
+    static readonly ulong CastMask = MaskOf(Array.ConvertAll(Recipes.Caster, r => r.inMat[0])), IngotMask = MaskOf(Array.ConvertAll(Recipes.Caster, r => r.outMat[0]));
+    static string CastNames => string.Join(", ", Array.ConvertAll(Recipes.Caster, r => r.name.ToLowerInvariant()));
+
+    /// Cubes of a melt in the cup.
+    public static float InCup(Machine m, int mat) => m.stock[mat] + m.melts[mat];
+
+    /// Particles the cup still has room for: all melts share it.
+    static int CupRoom(Machine m)
+    {
+        float room = Pack;
+        foreach (var r in Recipes.Caster) room -= InCup(m, r.inMat[0]);
+        return Mathf.Max(0, Mathf.FloorToInt(room * FluidSim.PartPerCube));
+    }
+
+    /// Between two castings: it goes on with the same melt while there is a whole cube of it, then takes the one there is most
+    /// of. Rests of less than a cube are thrown away then, or they would fill the cup in time.
+    static void ChooseMelt(Machine m)
+    {
+        if (m.stock[m.recipe.inMat[0]] > 0) return;
+        Recipe most = null;
+        foreach (var r in Recipes.Caster) if (m.stock[r.inMat[0]] > (most == null ? 0 : m.stock[most.inMat[0]])) most = r;
+        if (most == null) return;
+        m.recipe = most;
+        foreach (var r in Recipes.Caster) if (m.stock[r.inMat[0]] == 0) m.melts[r.inMat[0]] = 0f;
     }
 
     static string InputNames(Recipe r)
@@ -703,13 +747,11 @@ public partial class MachineSystem
     /// New recipe: a craft under way gives its inputs back, inputs the new recipe does not use fall out on top.
     public void SetRecipe(Machine m, Recipe r)
     {
-        if (m.recipe == r) return;
+        if (m.recipe == r || m.kind == MachineKind.Caster) return;       // that one chooses by itself
         ReturnCraft(m);
-        var old = m.recipe;
         m.recipe = r;
-        m.melt = 0f;
         for (int mat = 1; mat < Mat.Count; mat++)
-            if (m.stock[mat] > 0 && (r == null || !r.Uses(mat))) { DropAt(m.Above, MaterialDB.IsPowder(mat) ? mat : old.outMat[0], m.stock[mat]); m.stock[mat] = 0; }
+            if (m.stock[mat] > 0 && (r == null || !r.Uses(mat))) { DropAt(m.Above, mat, m.stock[mat]); m.stock[mat] = 0; }
     }
 
     static void ReturnCraft(Machine m)
@@ -726,9 +768,11 @@ public partial class MachineSystem
     {
         if (Market.Tick(dt)) Fire();
         StepShots(dt);
+        foreach (var m in List) if (m.lid && m.site == null) { m.lid = false; Mend(m); }
         foreach (var m in List)
         {
             if (m.site != null || (m.Off && m.burner == null)) continue;
+            if (m.electrode != null) Lacks(m, Alerts.Kind.Arc);
             if (m.Crafts) Craft(m, dt * m.Pace);
             else if (m.kind == MachineKind.Planter) StepPlanter(m, dt);
             else if (m.splitter != null) StepSplitter(m, dt);
@@ -742,6 +786,8 @@ public partial class MachineSystem
         RunMirrors(dt);
         RunCoolers(dt);
         RunGates();
+        UpdateWind(dt);
+        RunArcs(dt);
         if (drops.Count > 0)
         {
             var list = drops.ToArray();
@@ -788,8 +834,8 @@ public partial class MachineSystem
         {
             var m = mc;
             if (m.kind != MachineKind.Caster || m.site != null) continue;
-            int mat = m.recipe.inMat[0], room = Mathf.FloorToInt((m.InCap(mat) - m.stock[mat] - m.melt) * FluidSim.PartPerCube);
-            if (room > 0) Intakes.Ask(Cup(m.origin, m.mirrored), 1ul << mat, room, 1e9f, (got, n, temp) => { if (List.Contains(m) && m.recipe.inMat[0] == got) AddMelt(m, got, n); });
+            int room = CupRoom(m);
+            if (room > 0) Intakes.Ask(Cup(m.origin, m.mirrored), CastMask, room, 1e9f, (got, n, temp) => { if (List.Contains(m)) AddMelt(m, got, n); });
         }
     }
 
@@ -806,10 +852,12 @@ public partial class MachineSystem
             m.progress = 0f;
             m.crafted++;
         }
+        if (m.kind == MachineKind.Caster) { ChooseMelt(m); r = m.recipe; }
         for (int i = 0; i < r.inMat.Length; i++) if (m.stock[r.inMat[i]] < r.inCount[i]) return;
         for (int i = 0; i < r.outMat.Length; i++) if (m.output[r.outMat[i]] + r.outCount[i] > m.OutCap(r.outMat[i])) return;
         for (int i = 0; i < r.inMat.Length; i++) m.stock[r.inMat[i]] -= r.inCount[i];
         m.crafting = true;
+        if (m.kind == MachineKind.Caster) m.moulds[m.crafted % Moulds] = r.outMat[0];
     }
 
     /// Input of a crafting machine: what the recipe needs and has room for.
@@ -953,7 +1001,7 @@ public partial class MachineSystem
         if (r == null) return "Рецепт не выбран";
         if (m.crafting) return $"Работает: {Mathf.FloorToInt(m.progress / r.seconds * 100f)}%" + (m.Price.watts <= 0f || m.Power > 0.98f ? "" : m.Power < PowerSystem.Dead ? ", без тока" : $", тока {m.Power * 100f:0}%");
         for (int i = 0; i < r.inMat.Length; i++)
-            if (m.stock[r.inMat[i]] < r.inCount[i]) return $"Ждёт: {MaterialDB.Names[r.inMat[i]]}";
+            if (m.stock[r.inMat[i]] < r.inCount[i]) return m.kind == MachineKind.Caster ? "Ждёт расплав" : $"Ждёт: {MaterialDB.Names[r.inMat[i]]}";
         return "Выход полон: продукцию нужно увозить";
     }
 
@@ -973,7 +1021,7 @@ public partial class MachineSystem
         if (center == null) center = new GUIStyle(small) { alignment = TextAnchor.MiddleCenter, wordWrap = false };
         foreach (var m in List)
         {
-            if (m.kind != MachineKind.Splitter && m.kind != MachineKind.Crossing && m.doser == null && m.kind != MachineKind.Accumulator && m.mirrors == null && m.cooler == null && m.gate == null)       // these draw themselves
+            if (m.kind != MachineKind.Splitter && m.kind != MachineKind.Crossing && m.doser == null && m.kind != MachineKind.Accumulator && m.mirrors == null && m.cooler == null && m.gate == null && m.wind == null && m.knife == null && m.electrode == null)       // these draw themselves
             {
                 var origin = m.origin * Cube;
                 var end = origin + m.Size * Cube;
@@ -997,11 +1045,15 @@ public partial class MachineSystem
             else if (m.mirrors != null) DrawMirrors(m, m == hover || m == Selected);
             else if (m.cooler != null) DrawCooler(m);
             else if (m.gate != null) DrawGate(m, m == hover || m == Selected);
+            else if (m.wind != null) DrawWind(m);
+            else if (m.knife != null) DrawKnife(m, m == hover || m == Selected);
+            else if (m.electrode != null) DrawElectrode(m);
             else if (m.kind == MachineKind.Sawmill) DrawSawmill(m);
             else DrawNursery(m);
             foreach (var p in m.ports) if (m.kind != MachineKind.Splitter || !p.output) DrawPort(p, m.site == null && (m.kind == MachineKind.Storage ? p.mask != 0 && (!p.output || p.belt) : m.crusher != null ? p.belt : m.kind == MachineKind.Crossing ? m.splitter.open[LaneOf(m, p)] : m.doser != null ? m.doser.Set && (!p.output || m.doser.open) : m.kind != MachineKind.Launcher || LauncherOpen), 1f);
             if (m == hover || m == Selected) foreach (var p in Parts(m.kind, m.origin)) Gfx.Frame(GuiRect(p), Gold, 2f);
         }
+        DrawArcs();
         DrawShots();
     }
 
@@ -1187,41 +1239,56 @@ public partial class MachineSystem
         int inMat = r.inMat[0], outMat = r.outMat[0];
         float hotT = sim.MatTable[outMat].hotT;
         Color metal = MatColor(outMat), melt = GlowColor(MatColor(inMat), hotT + 100f);
-        // the melt taken in, seen in the cup
-        float fill = Mathf.Clamp01((m.stock[inMat] + m.melt) / Mathf.Max(1, m.InCap(inMat)));
-        if (fill > 0) Gfx.Fill(R(1f * C, 4f * C, 6f * C, (4f + 3.4f * fill) * C), melt);
+        // the melts taken in, seen in the cup, the one being cast at the bottom
+        float full = 0f;
+        void Layer(int mat)
+        {
+            float part = Mathf.Min(InCup(m, mat) / Pack, 1f - full);
+            if (part <= 0f) return;
+            Gfx.Fill(R(1f * C, (4f + 3.4f * full) * C, 6f * C, (4f + 3.4f * (full + part)) * C), GlowColor(MatColor(mat), sim.MatTable[mat].coldT + 150f));
+            full += part;
+        }
+        Layer(inMat);
+        foreach (var o in Recipes.Caster) if (o != r) Layer(o.inMat[0]);
+        // a window in the body, the chain runs behind it
+        Gfx.Fill(R(8f * C, 4f * C, 20f * C, 7.2f * C), new Color(0.055f, 0.075f, 0.105f));
         // chain with moulds
         float x0 = 8f * C, x1 = 20f * C, y = 4f * C + 0.9f;
-        const int moulds = 6;
-        float pitch = (x1 - x0) / moulds, u = m.crafting ? Mathf.Clamp01(m.progress / r.seconds) : 0f;
+        float pitch = (x1 - x0) / Moulds, u = m.crafting ? Mathf.Clamp01(m.progress / r.seconds) : 0f;
         Gfx.Fill(R(x0, 4f * C, x1, 4f * C + 0.8f), new Color(0.09f, 0.13f, 0.19f));
         for (float x = x0 + Mathf.Repeat(u * pitch, 1.6f); x < x1 - 0.4f; x += 1.6f) Gfx.Fill(R(x, 4f * C + 0.15f, x + 0.7f, 4f * C + 0.65f), SteelCol);
         int poured = m.crafted + (m.crafting ? 1 : 0);
-        for (int k = 0; k < moulds; k++)
+        for (int k = 0; k < Moulds; k++)
         {
             float x = x0 + (k + (m.crafting ? u : 1f)) * pitch - pitch;      // the first mould slides in from under the spout
             float a = Mathf.Max(x + 0.4f, x0), b = Mathf.Min(x + pitch - 0.4f, x1);
             if (b <= a) continue;
             Gfx.Fill(R(a, y, b, y + 2.6f), new Color(0.17f, 0.21f, 0.28f));
-            if (k < poured && b - a > 1.2f) Gfx.Fill(R(a + 0.5f, y + 0.7f, b - 0.5f, y + 2.6f), GlowColor(metal, Mathf.Lerp(hotT, HotShare * hotT, (k + u) / moulds)));
+            if (k >= poured || b - a <= 1.2f) continue;
+            int of = m.moulds[(poured - 1 - k) % Moulds];
+            float melts = of != 0 ? sim.MatTable[of].hotT : hotT;
+            Gfx.Fill(R(a + 0.5f, y + 0.7f, b - 0.5f, y + 2.6f), GlowColor(of != 0 ? MatColor(of) : metal, Mathf.Lerp(melts, HotShare * melts, (k + u) / Moulds)));
         }
         // spout from the cup over the first mould, and the stream while pouring
         Gfx.Fill(R(6f * C, 6.2f * C, 9.2f * C, 6.7f * C), new Color(0.24f, 0.29f, 0.37f));
         if (m.crafting && u < 0.6f) Gfx.Fill(R(8.6f * C, y + 1.4f, 9f * C, 6.2f * C), melt);
         // ingots waiting for the output
         int outN = m.output[outMat];
-        float top = BenchH * T;
-        if (outN > 0)
+        float top = BenchH * T, heap = top;
+        foreach (var o in Recipes.Caster)
         {
-            float h = Mathf.Clamp01(outN / (float)Mathf.Max(1, m.OutCap(outMat))) * 5f + 0.6f;
-            Gfx.Fill(R(W - T + 0.8f, top, W - 0.8f, top + h), GlowColor(metal, HotShare * hotT));
-            for (float v = top + 0.8f; v < top + h; v += 0.8f) Gfx.Fill(R(W - T + 0.8f, v - 0.08f, W - 0.8f, v), new Color(0, 0, 0, 0.35f));
+            int n = m.output[o.outMat[0]];
+            if (n == 0) continue;
+            float h = Mathf.Min(n * 0.5f, top + 5.5f - heap);
+            if (h > 0f) Gfx.Fill(R(W - T + 0.8f, heap, W - 0.8f, heap + h), GlowColor(MatColor(o.outMat[0]), HotShare * sim.MatTable[o.outMat[0]].hotT));
+            heap += h;
         }
+        for (float v = top + 0.5f; v < heap; v += 0.5f) Gfx.Fill(R(W - T + 0.8f, v - 0.08f, W - 0.8f, v), new Color(0, 0, 0, 0.35f));
         var bar = R(T, top + 5.5f, W - T, top + 6.3f);
         Gfx.Fill(bar, new Color(0, 0, 0, 0.6f));
         if (u > 0) Gfx.Fill(R(T, top + 5.5f, T + (W - 2f * T) * u, top + 6.3f), new Color(1f, 0.8f, 0.3f, 0.9f));
         if (Gfx.Ppc < 2.5f || InfoMode) return;
-        string txt = $"{MaterialDB.Names[inMat]} {m.stock[inMat]}/{m.InCap(inMat)}  →  {MaterialDB.Names[outMat]} {outN}/{m.OutCap(outMat)}";
+        string txt = m.crafted == 0 && !m.crafting && full <= 0f ? "Ждёт расплав" : $"{MaterialDB.Names[inMat]} {m.stock[inMat]}/{m.InCap(inMat)}  →  {MaterialDB.Names[outMat]} {outN}/{m.OutCap(outMat)}";
         var w = center.CalcSize(new GUIContent(txt)).x;
         var tr = new Rect(bar.center.x - w * 0.5f, bar.y - 20, w, 18);
         Gfx.Fill(new Rect(tr.x - 4, tr.y + 1, w + 8, 16), new Color(0, 0, 0, 0.55f));
@@ -1275,6 +1342,9 @@ public partial class MachineSystem
         else if (m.mirrors != null) MirrorsPanel(m, title, small);
         else if (m.cooler != null) CoolerPanel(m, title, small);
         else if (m.gate != null) GatePanel(m, title, small);
+        else if (m.wind != null) WindPanel(m, title, small);
+        else if (m.knife != null) KnifePanel(m, title, small);
+        else if (m.electrode != null) ElectrodePanel(m, title, small);
         else BenchPanel(m, title, small);
     }
 
@@ -1296,7 +1366,7 @@ public partial class MachineSystem
         float bw = (W - 28) / 3f;
         GUI.Label(new Rect(r.x + 10, r.y + 6, r.width - 20, 22), $"<b>Склад</b> · {MaterialDB.Names[m.mat]}", title);
         float y = r.y + 30;
-        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), $"Заполнено: <b>{m.Total}</b> из {m.Capacity}{(m.mat == Mat.Wood ? "  <color=#aaa>(каменный вмещает вдвое больше)</color>" : "")}", small);
+        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), $"Заполнено: <b>{m.Total}</b> из {m.Capacity}{(m.mat == Mat.Wood || m.mat == Mat.Stone ? "  <color=#aaa>(металлический вмещает больше)</color>" : "")}", small);
         y += 22;
         if (have.Count == 0) GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), "<color=#aaa>Пусто</color>", small);
         for (int k = 0; k < have.Count; k++)
@@ -1314,7 +1384,8 @@ public partial class MachineSystem
         for (int k = 0; k < m.ports.Count; k++)
         {
             var p = m.ports[k];
-            var b = new Rect(r.x + 10 + (k % 2) * (pw + 4), y + (k / 2) * 28, pw, 24);
+            // each button where its port is in the wall
+            var b = new Rect(r.x + 10 + (p.dir == 1 ? 0 : 1) * (pw + 4), y + (p.cube.y - m.origin.y < N ? 1 : 0) * 28, pw, 24);
             string state = p.mask == 0 ? "закрыт" : (p.mask & ItemsMask) == ItemsMask ? "всё" : $"{Bits(p.mask)} мат.";
             var prev = GUI.backgroundColor;
             var col = p.mask == 0 ? ClosedCol : p.output ? OutCol : InCol;
@@ -1352,15 +1423,45 @@ public partial class MachineSystem
 
     static int Bits(ulong v) { int c = 0; while (v != 0) { c += (int)(v & 1ul); v >>= 1; } return c; }
 
+    /// What is in the cup and what is ready; there is nothing to set.
+    void CasterPanel(Machine m, GUIStyle title, GUIStyle small)
+    {
+        const float W = 420f;
+        var rows = Array.FindAll(Recipes.Caster, o => InCup(m, o.inMat[0]) > 0f || m.output[o.outMat[0]] > 0 || (m.crafting && o == m.recipe));
+        float h = 30 + 22 + 40 + 22 + Mathf.Max(1, rows.Length) * 24 + 44 + 16, all = 0f;
+        foreach (var o in Recipes.Caster) all += InCup(m, o.inMat[0]);
+        var r = PanelRect(m, W, h);
+        GUI.Label(new Rect(r.x + 10, r.y + 6, r.width - 20, 22), $"<b>{NameOf(m.kind)}</b> · {MaterialDB.Names[m.mat]}, скорость {m.Price.speed * 100f:0}%", title);
+        float y = r.y + 30;
+        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), $"Состояние: <b>{BenchStatus(m)}</b>   сделано: {m.crafted}", small);
+        y += 22;
+        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 52), $"<color=#aaa>Льёт то, что в чаше: {CastNames}. Остаток меньше куба пропадает, когда начинается другой расплав.</color>", small);
+        y += 56;
+        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), $"В чаше <b>{all:0.0}</b> из {Pack} кубов", small);
+        GUI.Label(new Rect(r.x + 230, y, r.width - 240, 20), "Готово слитков", small);
+        y += 22;
+        if (rows.Length == 0) GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), "<color=#aaa>Пусто</color>", small);
+        foreach (var o in rows)
+        {
+            bool now = o == m.recipe && m.crafting;
+            Swatch(new Rect(r.x + 10, y, 200, 18), MatColor(o.inMat[0]));
+            GUI.Label(new Rect(r.x + 30, y, 200, 20), $"{(now ? "<color=#ffd070>" : "")}{o.name} <b>{InCup(m, o.inMat[0]):0.0}</b>{(now ? "  льётся</color>" : "")}", small);
+            GUI.Label(new Rect(r.x + 230, y, r.width - 240, 20), $"<b>{m.output[o.outMat[0]]}</b> / {o.outCount[0] * Pack}", small);
+            y += 24;
+        }
+        if (GUI.Button(new Rect(r.xMax - 110, r.yMax - 34, 100, 26), "Закрыть")) Selected = null;
+    }
+
     void BenchPanel(Machine m, GUIStyle title, GUIStyle small)
     {
+        if (m.kind == MachineKind.Caster) { CasterPanel(m, title, small); return; }
         const float W = 420f;
         var list = Recipes.Of(m.kind);
         float h = 30 + 22 + list.Length * 30 + 8 + 22 + 22 + 22 + 44;
         var r = PanelRect(m, W, h);
         GUI.Label(new Rect(r.x + 10, r.y + 6, r.width - 20, 22), $"<b>{NameOf(m.kind)}</b> · {MaterialDB.Names[m.mat]}, скорость {m.Price.speed * 100f:0}{(m.Price.boost > 1f ? $"→{m.Price.speed * m.Price.boost * 100f:0}" : "")}%", title);
         float y = r.y + 30;
-        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), m.kind == MachineKind.Caster ? "Что отливать — клик выбирает:" : "Рецепт — клик выбирает:", small);
+        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), "Рецепт — клик выбирает:", small);
         y += 22;
         foreach (var rec in list)
         {

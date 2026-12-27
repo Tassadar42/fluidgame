@@ -78,7 +78,8 @@ public partial class PipeSystem
         public float head;                      // how high the liquid would rise from here (world cubes)
         public float outflow, due;              // particles a second into the world or a machine (less than nothing: out of it)
         // a free end
-        public bool known, wet, shutIn;         // looked at; stands in liquid; no free cube around it
+        public bool known, wet, shutIn;         // looked at; stands in liquid or gas; no free cube around it
+        public bool gas, sky;                   // it is gas; nothing over it up to the clouds
         public float level;                     // of the liquid it stands in
         public float give = 1f, take = 1f;      // what the world gives and takes of what was asked for
         public bool asked;                      // an intake is under way
@@ -106,7 +107,7 @@ public partial class PipeSystem
     public class Tap
     {
         public Vector2Int at;
-        public ulong mask = AllLiquids;         // what it lets through
+        public ulong mask = AllFluids;         // what it lets through
         public bool hand, shut;                 // closed by the player, by a signal
         public bool Closed => hand || shut;
     }
@@ -126,7 +127,10 @@ public partial class PipeSystem
     public long Taken, Given;                   // particles through the free ends since the start (tests)
 
     /// Cold liquids: what a filter can choose from.
-    public static readonly int[] Liquids = { Mat.Water, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.Mazut };
+    public static readonly int[] Liquids = { Mat.Water, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.LubeOil, Mat.Mazut, Mat.OilGas, Mat.Ethylene };     // to choose from
+    /// Steam is not for pipes: it would have to turn into water in them.
+    public const ulong Gases = 1ul << Mat.OilGas | 1ul << Mat.Ethylene;
+    public static ulong AllFluids => AllLiquids | Gases;
     public static ulong AllLiquids { get { if (all == 0) for (int m = 1; m < Mat.Count; m++) if (MaterialDB.IsLiquid(m)) all |= 1ul << m; return all; } }
     static ulong all;
 
@@ -297,7 +301,7 @@ public partial class PipeSystem
             n = Nodes[at] = new Node { at = at, head = at.y, level = at.y };
             if (!old.TryGetValue(at, out var was)) return n;
             foreach (var b in was.hold.bits) n.hold.Put(b.mat, b.n, b.temp);
-            n.head = was.head; n.known = was.known; n.wet = was.wet; n.shutIn = was.shutIn; n.level = was.level; n.give = was.give; n.take = was.take; n.flare = was.flare; n.asked = was.asked;
+            n.head = was.head; n.known = was.known; n.wet = was.wet; n.shutIn = was.shutIn; n.gas = was.gas; n.sky = was.sky; n.level = was.level; n.give = was.give; n.take = was.take; n.flare = was.flare; n.asked = was.asked;
             old.Remove(at);
             return n;
         }
@@ -382,17 +386,17 @@ public partial class PipeSystem
     }
 
     readonly List<Node> lookedAt = new List<Node>();
-    readonly List<Vector2Int> looks = new List<Vector2Int>();
+    readonly List<(Vector2Int at, ulong gases)> looks = new List<(Vector2Int, ulong)>();
 
     /// How high the liquid stands around every free end (LevelK).
     void Look()
     {
         if (looking) return;
         lookedAt.Clear(); looks.Clear();
-        foreach (var n in order) if (n.Mouth && looks.Count < FluidSim.MaxLevels - 1) { lookedAt.Add(n); looks.Add(n.at); }
+        foreach (var n in order) if (n.Mouth && looks.Count < FluidSim.MaxLevels - 1) { lookedAt.Add(n); ulong gases = InletMask(n) & Gases; looks.Add((n.at, gases != 0ul ? gases : Gases)); }
         AskSkins();
         var asked = scout;
-        if (asked != null && Time.unscaledTime - scoutAsked < 1f) looks.Add(asked.Value); else asked = null;
+        if (asked != null && Time.unscaledTime - scoutAsked < 1f) looks.Add((asked.Value, 0ul)); else asked = null;
         if (looks.Count == 0) return;
         looking = true;
         int g = gen;
@@ -405,7 +409,12 @@ public partial class PipeSystem
             for (int i = 0; i < lookedAt.Count; i++)
             {
                 var n = lookedAt[i];
-                bool wet = r[i].y > 0.5f;
+                // gas in a closed space presses into the pipe, or back out of it, as if it stood so high there
+                float gas = r[i].w > 0.01f ? r[i].w : 0f;
+                if (gas > 0f) r[i].x = n.at.y + GasRise * gas;
+                bool wet = r[i].y > 0.5f || gas > 0f;
+                n.sky = r[i].w < -0.5f;
+                n.gas = gas > 0f;
                 n.shutIn = r[i].y < -0.5f;
                 n.level = !wet ? n.at.y : n.known && n.wet && Mathf.Abs(r[i].x - n.level) < 4f ? Mathf.Lerp(n.level, r[i].x, 0.35f) : r[i].x;
                 n.wet = wet;
@@ -446,7 +455,7 @@ public partial class PipeSystem
     }
 
     /// What a free end takes out of the world: the player's choice and what the net has a use for.
-    ulong InletMask(Node n) => (Filters.TryGetValue(n.at, out ulong chosen) ? chosen : AllLiquids) & n.Pass & (n.accept.Length > 0 ? n.accept[0] : ulong.MaxValue);
+    ulong InletMask(Node n) => (Filters.TryGetValue(n.at, out ulong chosen) ? chosen : AllFluids) & n.Pass & (n.accept.Length > 0 ? n.accept[0] : ulong.MaxValue);
 
     /// Into the world: free ends, machines without a pipe, what was spilt.
     void Spout()
@@ -456,7 +465,7 @@ public partial class PipeSystem
         spoutDone.Clear();
         void Ask(RectInt c, int mat, float temp, int n, Action<int> done, Vector2 vel = default)
         {
-            spouts[count++] = new FluidSim.SpoutGpu { x0 = c.xMin, y0 = c.yMin, x1 = c.xMax - 1, y1 = c.yMax - 1, mat = mat, count = (uint)n, temp = temp, full = SpoutFull, vx = vel.x, vy = vel.y };
+            spouts[count++] = new FluidSim.SpoutGpu { x0 = c.xMin, y0 = c.yMin, x1 = c.xMax - 1, y1 = c.yMax - 1, mat = mat, count = (uint)n, temp = temp, full = MaterialDB.IsGas(mat) ? GasFull : SpoutFull, vx = vel.x, vy = vel.y };
             spoutDone.Add(done);
         }
         for (int i = loose.Count - 1; i >= 0 && count < FluidSim.MaxSpouts; i--)
@@ -464,7 +473,7 @@ public partial class PipeSystem
             var l = loose[i];
             if (l.what.Total == 0) { loose.RemoveAt(i); continue; }
             int n = l.what.Take(64, out int mat, out float temp);
-            if (mat == Mat.OilGas) continue;                                // gone with the wind
+            if (MaterialDB.IsGas(mat)) continue;                                // gone with the wind
             Ask(l.cubes, mat, temp, n, put => { l.what.Return(mat, n - put, temp); if (put == 0) l.cubes = new RectInt(l.cubes.x - 1, l.cubes.y - 1, Mathf.Min(24, l.cubes.width + 2), Mathf.Min(24, l.cubes.height + 2)); });
         }
         if (!full)
@@ -481,7 +490,7 @@ public partial class PipeSystem
                 var n = order[(i + spoutTurn) % order.Count];
                 if (!n.Mouth || n.Shut || n.outflow < 0f || n.hold.Total == 0) continue;
                 int k = n.hold.TakeOf(ulong.MaxValue, SpoutMost, out int mat, out float temp);
-                if (mat == Mat.OilGas) { n.flare = GameClock.Now; Given += k; Flare(n.at, k); continue; }
+                if (MaterialDB.IsGas(mat) && n.sky) { n.flare = GameClock.Now; Given += k; Flare(n.at, k); continue; }
                 Leaving += k;
                 Ask(End(n.at), mat, temp, k, put =>
                 {
@@ -525,8 +534,10 @@ public partial class PipeSystem
 
     /// How full a cube may be made (1: as liquid at rest). A little more, else a tank could not be filled from below.
     public static float SpoutFull = 1.15f;
+    /// Gas comes with pressure and pushes its way in among the steam of a boiling tank.
+    const float GasFull = 2.5f;
 
-    /// Gas has no particles: at an open end it burns.
+    /// Gas at an end under the open sky burns; under a roof it comes out as particles.
     void Flare(Vector2Int at, int n) => sim.Heat((Vector2)at * C + new Vector2(0f, 3f), 3f, 40f * n);
 
     /// On its way out of an end, not seen in the world yet.

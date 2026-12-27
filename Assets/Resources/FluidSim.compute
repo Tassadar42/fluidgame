@@ -72,6 +72,7 @@
 #pragma kernel RainK
 #pragma kernel RestGrid
 #pragma kernel CopyBlockK
+#pragma kernel ArcK
 #pragma kernel WheelK
 
 #include "SimCommon.hlsl"
@@ -85,6 +86,8 @@
 #define FP_V 64.0                         // particle velocity sums (fixed point)
 #define HASH_BITS 8                       // bucket table = 256 x 256, wrapped over the world
 #define HASH_MASK 255
+#define FIRE_RATE 3.0                     // 1/s: how fast liquids and gases above their fireT burn away
+#define FIRE_T 1900.0
 #define TILE 16                           // heat and air are simulated only in active 16x16-cube tiles
 
 RWStructuredBuffer<Particle> Particles;
@@ -160,12 +163,16 @@ StructuredBuffer<Spout> SpoutList;
 struct Flame { int x0, x1, y; float heat, temp; };      // see FlameK
 StructuredBuffer<Flame> FlameList;
 RWStructuredBuffer<uint> SpoutResult;
-StructuredBuffer<int2> LevelList;       // free ends of pipes (corner of cubes), see LevelK
-RWStructuredBuffer<float3> LevelResult;
+StructuredBuffer<int4> LevelList;       // free ends of pipes: corner of cubes, mask of the gases they would take; see LevelK
+RWStructuredBuffer<float4> LevelResult;
 struct Ray { int x0, x1, y; float heat; float2 to; float limit; };      // see SunK
 StructuredBuffer<Ray> RayList;
 RWStructuredBuffer<uint2> RayResult;    // per ray: the cube it ends on + 1, its columns in the sun | its material << 8 | its temperature << 16
 struct Cooler { int4 cold, hot; float heat, own, span, coldest, hottest; };    // see CoolK
+struct Arc { int ax, ay, bx, by; float heat, limit, melt, radius; };      // see ArcK
+StructuredBuffer<Arc> ArcList;
+RWStructuredBuffer<float> ArcResult;    // per arc: the hottest it touches
+int ArcCount;
 StructuredBuffer<Cooler> CoolList;
 RWStructuredBuffer<float4> CoolResult;  // per cooler: the two plates' temperatures, heat moved
 struct Bolt { int2 at, dir; int mode; uint mat, flags; };      // see GateK
@@ -198,6 +205,9 @@ float JetSpeed;           // units/s: pressure drives nothing faster (FluidSim.H
 float WallGrip;           // how thick liquids cling to walls and floors, times the square of their viscosity
 float Heft;               // how much a liquid heavier than water thickens when it moves faster than HeftFrom (units/s; in full from twice that), see CalcForces
 float HeftFrom;
+float ValveRun;           // units/s: a liquid of viscosity 1 leaves a valve no faster, a thick one slower by as much as it is thicker
+float SetCold;            // a melt so many degrees under its setting point sets even where it runs fast
+float SetSpeed;           // units/s: a melt slower than this lies still and may set
 float K_SpikyPow2, K_SpikyPow3, K_DSpikyPow2, K_DSpikyPow3, K_Poly6;
 float MaxSpeed;
 float ParticleRadius;
@@ -278,6 +288,7 @@ uint SpringCount;
 float2 ProbePos;
 
 static const int2 N4[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
+static const int2 N5[5] = { int2(0, 0), int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
 static const int2 N8[8] = { int2(0, 1), int2(1, 0), int2(-1, 0), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
 
 // ---------------------------------------------------------------- helpers
@@ -601,8 +612,8 @@ void CalcDensity(uint3 tid : SV_DispatchThreadID)
             if (pend == 0 && j != id)
             {
                 float2 rx = Reactions[p.mat * MAT_COUNT + q.mat];
-                if (rx.x > 0.5 && d < ReactDist && Rand01(id * 7919u + j * 104729u + FrameSeed) < rx.y)
-                    pend = (uint)(rx.x + 0.5);
+                [branch] if (rx.x > 0.5 && d < ReactDist && Rand01(id * 7919u + j * 104729u + FrameSeed) < rx.y)
+                    if (p.temp >= Mats[p.mat].reactT && q.temp >= Mats[q.mat].reactT) pend = (uint)(rx.x + 0.5);
             }
         }
     }
@@ -797,7 +808,9 @@ void Integrate(uint3 tid : SV_DispatchThreadID)
                     {
                         np += float2(qe - qb) * 2.0;          // same place inside the cube, beyond the body
                         float vd = dot(v, float2(d));
-                        if (vd < 2.0) v += float2(d) * (2.0 - vd);   // leaves the valve moving away from it
+                        // leaves the valve moving away from it; a thick liquid has lost its speed on the walls inside
+                        float run = (gas || grain) ? maxV : max(2.0, ValveRun / max(m.viscosity, 1.0));
+                        v += float2(d) * (clamp(vd, 2.0, run) - vd);
                         through = true;
                     }
                 }
@@ -861,7 +874,11 @@ void Integrate(uint3 tid : SV_DispatchThreadID)
     }
 
     uint pend = Pending[id];
-    if (pend != 0) p.mat = pend;
+    if (pend != 0)
+    {
+        if (Rand01(id * 1361u + FrameSeed + 61u) >= m.reactKeep) { Kill(id, p); return; }
+        p.mat = pend;
+    }
     p.pos = pos;
     p.vel = v;
     Particles[id] = p;
@@ -1277,6 +1294,7 @@ float Drying(float2 p, float t)
     warm *= warm;
     return lerp(min(warm, 1.0), min(warm, 10.0), sky * sky) * touch * 0.25 / (1.0 + d * d * d);
 }
+#define ARC_COOLS 150.0
 #define EVAP_TURNS 64.0      // a particle is looked at once in so many frames, with the chance of all of them at once
 
 [numthreads(THREADS, 1, 1)]
@@ -1335,6 +1353,69 @@ void HeatApply(uint3 tid : SV_DispatchThreadID)
         }
     }
 
+    // Too hot a liquid or gas catches fire: there is air in every tank. It is gone, its heat goes to the cubes around, no hotter
+    // than a flame; that sets off the rest
+    [branch] if (m.fireT > 0 && p.temp > m.fireT && Rand01(id * 1091u + FrameSeed + 23u) < FIRE_RATE * FrameTime)
+    {
+        for (int f = 0; f < 5; f++)
+        {
+            int2 fc = (pc >> 1) + N5[f];
+            if (!InCubes(fc)) continue;
+            uint j = (uint)CubeIndex(fc);
+            float4 at = HeatCellR[j];
+            InterlockedAdd(HeatAccum[j * 8 + 7], (int)(min(0.2 * m.fireHeat, max(FIRE_T - at.z, 0.0) * at.x) * FP_C));
+        }
+        Latent[id] = 0;
+        Kill(id, p);
+        return;
+    }
+
+    // A gas that sets into loose cubes (ethylene: plastic) by chance where there is enough of it and hardly anything else:
+    // among steam and gas it does not (in life water spoils it too). As when a melt freezes, one of PartPerCube particles makes the cube. All around get equally warmer: the walls take most,
+    // and nothing gets much hotter than the gas may be, or the granules, which hardly conduct, would catch fire
+    #define SET_OVER 50.0
+    [branch] if (m.setTo != 0 && p.temp > m.setFrom && p.temp < m.setUpTo)
+    {
+        uint sb = BucketIndex(pc >> 1), first = BucketStart[sb], end = min(first + min(BucketCount[sb], 32u), Counters[0]);
+        float same = 0;
+        [loop] for (uint j = first; j < end; j++) same += Particles[j].mat == p.mat ? 1.0 : -3.0;
+        float dense = saturate(same / (PartPerCube * m.restScale) * 2.0 - 1.0);
+        if (Rand01(id * 1741u + FrameSeed + 71u) * m.setSeconds < dense * FrameTime)
+        {
+            if (Rand01(id * 461u + FrameSeed + 7u) < 1.0 / PartPerCube)
+            {
+                uint had;
+                InterlockedCompareExchange(CellMat[i], 0u, (uint)m.setTo, had);
+                if (had == 0u) CellTemp[i] = p.temp;
+            }
+            float all = 0;
+            int s;
+            for (s = 0; s < 5; s++) if (InCubes((pc >> 1) + N5[s])) all += HeatCellR[CubeIndex((pc >> 1) + N5[s])].x;
+            for (s = 0; s < 5; s++)
+            {
+                if (!InCubes((pc >> 1) + N5[s])) continue;
+                uint k = (uint)CubeIndex((pc >> 1) + N5[s]);
+                InterlockedAdd(HeatAccum[k * 8 + 7], (int)(HeatCellR[k].x * clamp(m.setUpTo + SET_OVER - HeatCellR[k].z, 0.0, m.setHeat / max(all, 0.01)) * FP_C));
+            }
+            Latent[id] = 0;
+            Kill(id, p);
+            return;
+        }
+    }
+
+    // the arc of a coal electrode takes the oxygen out of what melted ore is around it
+    [branch] if (m.arcTo != 0)
+        for (int a = 0; a < ArcCount; a++)
+        {
+            Arc arc = ArcList[a];
+            float2 d = p.pos - (float2(arc.bx, arc.by) + 0.5) * 2.0;
+            if (dot(d, d) > arc.radius * arc.radius || Rand01(id * 1429u + FrameSeed + 61u * (uint)a) >= arc.melt * FrameTime) continue;
+            p.mat = (uint)m.arcTo;
+            m = Mats[p.mat];
+            p.temp = max(p.temp - ARC_COOLS, min(p.temp, m.coldT + 60.0));
+            break;
+        }
+
     // a melt that dissolves cubes (iron and coal give steel): see Dissolve in MaterialDB
     [branch] if (Reactions[p.mat * MAT_COUNT].x > 0.5)
     {
@@ -1381,9 +1462,11 @@ void HeatApply(uint3 tid : SV_DispatchThreadID)
     }
     else if (m.coldTo != 0 && (p.temp < m.coldT || store < 0))
     {
-        if (p.temp < m.coldT) { store -= m.coldT - p.temp; p.temp = m.coldT; }
+        // once all of its latent heat is out it cools on like anything else. Kept at its setting point until it found a place
+        // to set, ten cubes of glass that steam kept afloat boiled away a lake
+        if (p.temp < m.coldT) { float d = min(m.coldT - p.temp, max(m.coldLatent + store, 0.0)); store -= d; p.temp += d; }
         else { float d = min(-store, p.temp - m.coldT); store += d; p.temp -= d; }
-        if (store <= -m.coldLatent)
+        if (store <= -0.9999 * m.coldLatent)
         {
             MatProps t = Mats[m.coldTo];
             if (t.flags & FLAG_SOLID)
@@ -1391,15 +1474,15 @@ void HeatApply(uint3 tid : SV_DispatchThreadID)
                 // a whole cube needs PartPerCube particles: each freezing particle leaves and makes
                 // the cube with probability 1/PartPerCube. Only on something solid: a drop falling past a wall
                 // stays liquid until it lands, or a trickle would build a pillar in mid-air; and only when it lies still, so that
-                // a stream gets down its trough. But not for ever: drops that hot air keeps shaking gave heat without end
+                // a stream gets down its trough, unless it has grown really cold
                 int2 bed = (pc >> 1) - int2(0, 1);
-                if ((length(p.vel) < 6.0 || store < -4.0 * m.coldLatent) && (!InCubes(bed) || CellMat[CubeIndex(bed)] != 0) && Rand01(id * 977u + FrameSeed) < 0.15)
+                if ((length(p.vel) < SetSpeed || p.temp < m.coldT - SetCold) && (!InCubes(bed) || CellMat[CubeIndex(bed)] != 0) && Rand01(id * 977u + FrameSeed) < 0.15)
                 {
                     if (Rand01(id * 461u + FrameSeed + 7u) < 1.0 / PartPerCube)
                     {
                         uint orig;
                         InterlockedCompareExchange(CellMat[i], 0u, (uint)m.coldTo, orig);
-                        if (orig == 0) CellTemp[i] = max(p.temp + store + m.coldLatent, 20.0);
+                        if (orig == 0) CellTemp[i] = max(p.temp, 20.0);
                     }
                     Latent[id] = 0;
                     Kill(id, p);
@@ -1408,7 +1491,6 @@ void HeatApply(uint3 tid : SV_DispatchThreadID)
             }
             else
             {
-                p.temp += store + m.coldLatent;
                 store = 0;
                 // only a share survives: condensing gas merges back (GasExpansion steam -> 1 water),
                 // cooling lava leaves far less slag than its own volume
@@ -2282,7 +2364,8 @@ void SpoutK(uint3 gid : SV_GroupID)
 
 // How high the liquid stands around the free ends of pipes, for the heads in Hydraulics.cs: up from the end as long as four
 // cubes side by side hold liquid that does not fly (a jet or a waterfall is no surface). Under a ceiling it looks for a way
-// around it. Result: height of the surface (cubes); 1 wet, 0 dry, -1 no free cube at the end; temperature of the liquid there.
+// around it. Result: height of the surface (cubes); 1 wet, 0 dry, -1 no free cube at the end; temperature of the liquid there;
+// for a dry end how full of gas it is there (1: as gas at rest), less than nothing: it looks into the open sky.
 // LEVEL_SKIN added to x: only the temperature is asked for (PipeHeat.cs).
 #define LEVEL_SKIN 65536
 #define LEVEL_WET 0.5
@@ -2320,7 +2403,8 @@ int LevelWay(int x, int y, int side)    // along the ceiling to the nearest cube
 [numthreads(1, 1, 1)]
 void LevelK(uint3 gid : SV_GroupID)
 {
-    int2 c = LevelList[gid.x];
+    int2 c = LevelList[gid.x].xy;
+    uint2 gases = (uint2)LevelList[gid.x].zw;
     bool open = false, skin = c.x >= LEVEL_SKIN;
     if (skin) c.x -= LEVEL_SKIN;
     float hot = -1000.0;
@@ -2331,9 +2415,28 @@ void LevelK(uint3 gid : SV_GroupID)
         open = true;
         if (AirPart[CubeIndex(q)].x > 0.3 && frac(AirPart[CubeIndex(q)].w) > 0.001) hot = max(hot, CellTemp[CubeIndex(q)]);
     }
-    if (skin) { LevelResult[gid.x] = float3(0.0, 0.0, hot); return; }
+    if (skin) { LevelResult[gid.x] = float4(0.0, 0.0, hot, 0.0); return; }
     float2 low = LevelRow(c.x, c.y - 1), here = LevelRow(c.x, c.y);
-    if (!open || max(low.x, here.x) < LEVEL_WET) { LevelResult[gid.x] = float3(c.y, open ? 0.0 : -1.0, hot); return; }
+    if (!open || max(low.x, here.x) < LEVEL_WET)
+    {
+        // a wider look than what the end can take: gas is never spread evenly
+        float gas = 0.0, room = 0.0;
+        [loop] for (int g = 0; g < 16; g++)
+        {
+            int2 q = c + int2(g & 3, g >> 2) - 2;
+            if (!InCubes(q) || CellMat[CubeIndex(q)] != 0u) continue;
+            room += PartPerCube;
+            uint b = BucketIndex(q), first = BucketStart[b], end = min(first + min(BucketCount[b], 32u), Counters[0]);
+            [loop] for (uint j = first; j < end; j++)
+            {
+                uint pm = Particles[j].mat;
+                if (pm != 0u && HasMat(gases, pm) && all(BucketOf(Particles[j].pred) == q)) gas += 1.0 / Mats[pm].restScale;
+            }
+        }
+        bool sky = InCubes(c) && c.y * 2 > SkyMaxR[c.x * 2];
+        LevelResult[gid.x] = float4(c.y, open ? 0.0 : -1.0, hot, sky ? -1.0 : gas / max(room, 1.0));
+        return;
+    }
     int x = c.x, y = here.x >= LEVEL_WET ? c.y : c.y - 1;
     float fill = here.x >= LEVEL_WET ? here.x : low.x, over = 0.0;
     [loop] for (int step = 0; step < 512; step++)
@@ -2350,7 +2453,7 @@ void LevelK(uint3 gid : SV_GroupID)
         if (way == 0) break;
         x += way;
     }
-    LevelResult[gid.x] = float3(y + saturate(fill) + over, 1.0, hot);
+    LevelResult[gid.x] = float4(y + saturate(fill) + over, 1.0, hot, 0.0);
 }
 
 // Copies the block BrushMinX/Y, BrushW/H out, so that the CPU reads just that and not whole rows of the world.
@@ -2685,6 +2788,54 @@ void SunK(uint3 gid : SV_GroupID)
         }
     }
     RayResult[gid.x] = uint2(hit, lit | (hit > 0u ? CellMatR[hit - 1u] : 0u) << 8 | (uint)clamp(T, 0.0, 4000.0) << 16);
+}
+
+// Electric arcs (MachineSystem.RunArcs), from the end of a rod or any conductor, a, to the other piece, b: `heat` this tick to
+// what is in the way and around b, nothing over `limit`. Bare air takes little. A rod (melt > 0) keeps most of it off itself.
+// While there is melted ore in it (arcTo) the current goes into taking that apart: the bath keeps at ARC_BATH by itself, and
+// only when hardly any is left does it get hotter and hotter.
+#define ARC_BATH 1050.0
+[numthreads(1, 1, 1)]
+void ArcK(uint3 gid : SV_GroupID)
+{
+    Arc r = ArcList[gid.x];
+    int2 a = int2(r.ax, r.ay), b = int2(r.bx, r.by), lo = min(a, b) - 1, hi = max(a, b) + 1;
+    float2 ab = b - a;
+    float all = 0, most = 0, ore = 0, fluid = 0;
+    // twice over the same cubes: what they weigh together, then to each its part
+    [loop] for (int turn = 0; turn < 2; turn++)
+    [loop] for (int y = lo.y; y <= hi.y; y++)
+    [loop] for (int x = lo.x; x <= hi.x; x++)
+    {
+        int2 q = int2(x, y);
+        if (!InCubes(q)) continue;
+        float along = saturate(dot(q - a, ab) / max(dot(ab, ab), 1.0));
+        float2 off = q - (a + ab * along);
+        if (dot(off, off) > 1.3) continue;
+        uint i = (uint)CubeIndex(q);
+        float4 hc = HeatCellR[i];
+        bool air = CellMatR[i] == 0u && PureAir(hc);
+        float T = CellMatR[i] != 0u ? CellTemp[i] : hc.z;
+        float limit = r.limit;
+        if (turn == 0 && r.melt > 0.0 && !air)
+        {
+            uint c = BucketIndex(q), first = BucketStart[c], end = min(first + min(BucketCount[c], 32u), Counters[0]);
+            [loop] for (uint j = first; j < end; j++)
+            {
+                uint pm = Particles[j].mat;
+                if (pm == 0u || (Mats[pm].flags & FLAG_GAS)) continue;
+                fluid++;
+                if (Mats[pm].arcTo != 0) ore++;
+            }
+        }
+        if (turn == 1) limit = lerp(r.limit, min(r.limit, ARC_BATH), saturate(10.0 * ore / max(fluid, 1.0)));
+        float w = (air ? 0.05 : along < 0.05 && r.melt > 0.0 ? 0.1 : 1.0) / (1.0 + dot(off, off));
+        if (turn == 0) { all += w; if (!air) most = max(most, T); continue; }
+        w *= saturate((limit - T) / 100.0);
+        InterlockedAdd(HeatAccum[i * 8 + 7], (int)(min(r.heat * w / max(all, 0.5), max(limit - T, 0.0) * max(hc.x, 0.1)) * FP_C + 0.5));
+        TileKeep[TileOfCube(q)] = 1;
+    }
+    ArcResult[gid.x] = most;
 }
 
 // Coolers: a pump of heat. Takes it from the cubes of one plate and gives it, and that of the current it eats (`own`), to those

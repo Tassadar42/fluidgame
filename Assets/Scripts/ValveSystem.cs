@@ -183,9 +183,9 @@ public partial class ValveSystem
     }
 
     // materials a filter can let through, by group
-    public static readonly int[] Loose = { Mat.Sand, Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.GraniteRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Logs, Mat.Planks, Mat.Litter, Mat.CoalLump, Mat.Charcoal, Mat.CopperOre, Mat.TinOre, Mat.IronOre, Mat.GoldOre, Mat.BronzeScrap, Mat.SteelScrap, Mat.IronIngot, Mat.CopperIngot, Mat.TinIngot, Mat.BronzeIngot, Mat.SteelIngot, Mat.GoldIngot, Mat.GlassIngot, Mat.Ash, Mat.Slag, Mat.Sapling };
-    public static readonly int[] Liquids = { Mat.Water, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.Mazut, Mat.Lava, Mat.MoltenCopper, Mat.MoltenTin, Mat.MoltenBronze, Mat.MoltenMetal, Mat.MoltenSteel, Mat.MoltenGold, Mat.MoltenGlass };
-    public static readonly int[] Gases = { Mat.Steam };
+    public static readonly int[] Loose = { Mat.Sand, Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.GraniteRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Logs, Mat.Planks, Mat.Litter, Mat.CoalLump, Mat.Charcoal, Mat.Coke, Mat.Graphite, Mat.CopperOre, Mat.TinOre, Mat.IronOre, Mat.GoldOre, Mat.Bauxite, Mat.BronzeScrap, Mat.SteelScrap, Mat.IronIngot, Mat.CopperIngot, Mat.TinIngot, Mat.BronzeIngot, Mat.SteelIngot, Mat.GoldIngot, Mat.AluminiumIngot, Mat.GlassIngot, Mat.Plastic, Mat.Ash, Mat.Slag, Mat.Sapling };
+    public static readonly int[] Liquids = { Mat.Water, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.Mazut, Mat.LubeOil, Mat.Lava, Mat.MoltenCopper, Mat.MoltenTin, Mat.MoltenBronze, Mat.MoltenMetal, Mat.MoltenSteel, Mat.MoltenGold, Mat.MoltenAluminium, Mat.MoltenBauxite, Mat.MoltenGlass };
+    public static readonly int[] Gases = { Mat.Steam, Mat.OilGas, Mat.Ethylene };
 
     public static readonly int[] Filterable = Everything();
 
@@ -213,9 +213,8 @@ public partial class ValveSystem
         var v = Selected;
         if (v == null) { Panel = Rect.zero; return; }
         if (toggle == null) toggle = new GUIStyle(GUI.skin.button) { fontSize = 11, richText = true, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(18, 4, 2, 2) };
-        const float W = 420f, Row = 24f;
-        int rows = v.filter ? (Loose.Length + 2) / 3 + (Liquids.Length + 2) / 3 + (Gases.Length + 2) / 3 : 0;
-        float h = v.filter ? 184f + rows * Row : 120f;
+        float W = 420f, h = v.filter ? 184f + ListHeight(W) : 120f;
+        if (h > Ui.H - 16f) { W = 720f; h = 184f + ListHeight(W); }            // a small screen: wider, not taller
         var anchor = Ui.ToUi(v.Center + new Vector2(0, N * Cube * 0.5f));
         var r = Ui.Clamp(new Rect(anchor.x - W * 0.5f, anchor.y - h - 10f, W, h));
         Panel = r;
@@ -243,10 +242,18 @@ public partial class ValveSystem
         if (GUI.Button(new Rect(r.xMax - 110, r.yMax - 34, 100, 26), "Закрыть")) Selected = null;
     }
 
+    static int Columns(float width) => width > 950f ? 7 : width > 850f ? 6 : width > 650f ? 5 : width > 500f ? 4 : 3;
+    /// Of the buttons of all three groups in a panel so wide.
+    static float ListHeight(float width)
+    {
+        int cols = Columns(width);
+        return 24f * ((Loose.Length + cols - 1) / cols + (Liquids.Length + cols - 1) / cols + (Gases.Length + cols - 1) / cols);
+    }
+
     public float Group(string name, int[] mats, ref ulong mask, Rect r, float y, GUIStyle small, Color[] matColors)
     {
         if (toggle == null) toggle = new GUIStyle(GUI.skin.button) { fontSize = 11, richText = true, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(18, 4, 2, 2) };
-        int cols = r.width > 500f ? 4 : 3;
+        int cols = Columns(r.width);
         GUI.Label(new Rect(r.x + 10, y, 150, 20), $"<b>{name}</b>", small);
         ulong all = 0;
         foreach (int m in mats) all |= 1ul << m;

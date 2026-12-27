@@ -398,6 +398,9 @@ public partial class SignalSystem
         Machine m when m.kind == MachineKind.Storage => new[] { "заполнен, %", "лежит, шт." },
         Machine m when m.kind == MachineKind.Accumulator => new[] { "заряд, %" },
         Machine m when m.gate != null => new[] { "выдвинута, куб." },
+        Machine m when m.wind != null => new[] { "ток, Вт", "ветер, %" },
+        Machine m when m.knife != null => new[] { "дуг", "под дугой, °C", "ток, %" },
+        Machine m when m.electrode != null => new[] { "осталось куска, %" },
         Machine m when m.burner != null => new[] { "топливо, %", "пламя, %", "над ней, °C" },
         Machine m when m.fluids.Count > 0 => new[] { "баки, %", "ток, %" },
         Machine m when m.Price.watts > 0f => new[] { "внутри, шт.", "ток, %" },
@@ -419,6 +422,9 @@ public partial class SignalSystem
             case Machine m when m.kind == MachineKind.Storage: v = k == 0 ? 100f * m.Total / Mathf.Max(1, m.Capacity) : s.item > 0 ? m.stock[s.item] : m.Total; return true;
             case Machine m when m.kind == MachineKind.Accumulator: v = 100f * m.charge / Upgrades.Now.CellRoom; return true;
             case Machine m when m.gate != null: v = m.gate.ext; return true;
+            case Machine m when m.wind != null: v = k == 0 ? m.wind.watts : 100f * m.wind.force; return true;
+            case Machine m when m.knife != null: v = k == 0 ? (m.knife.temp > 21f ? m.knife.arcs.Count : 0) : k == 1 ? m.knife.temp : 100f * m.Power; return true;
+            case Machine m when m.electrode != null: v = m.electrode.empty ? 0f : 100f * Mathf.Max(0f, 1f - m.electrode.worn); return true;
             case Machine m when m.burner != null && k > 0: v = k == 1 ? 100f * m.burner.level : m.burner.temp; return true;
             case Machine m when m.fluids.Count > 0 && k == 0:
             {

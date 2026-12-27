@@ -21,13 +21,13 @@ public partial class SandboxApp : MonoBehaviour
     static readonly string[] ToolNames = { "Кисть", "Сбор", "Нагрев", "Охлажд." };
     static readonly int[] Palette =
     {
-        Mat.Water, Mat.Lava, Mat.Steam, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.Mazut, Mat.Slag,
-        Mat.MoltenCopper, Mat.MoltenTin, Mat.MoltenBronze, Mat.MoltenMetal, Mat.MoltenGlass,
-        Mat.Stone, Mat.Metal, Mat.Basalt, Mat.Copper, Mat.Tin, Mat.Bronze,
+        Mat.Water, Mat.Lava, Mat.Steam, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.LubeOil, Mat.Mazut, Mat.OilGas, Mat.Ethylene, Mat.Slag,
+        Mat.MoltenCopper, Mat.MoltenTin, Mat.MoltenBronze, Mat.MoltenMetal, Mat.MoltenGlass, Mat.MoltenBauxite, Mat.MoltenAluminium,
+        Mat.Stone, Mat.Metal, Mat.Basalt, Mat.Copper, Mat.Tin, Mat.Bronze, Mat.Aluminium,
         Mat.Slate, Mat.Granite, Mat.Quartzite, Mat.Obsidian, Mat.Dirt, Mat.Wood, Mat.Leaves, Mat.Sand,
-        Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.GraniteRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Logs, Mat.Litter, Mat.CopperOre, Mat.TinOre, Mat.IronVein, Mat.IronOre, Mat.BronzeScrap,
-        Mat.Coal, Mat.CoalLump, Mat.Planks,
-        Mat.IronIngot, Mat.CopperIngot, Mat.TinIngot, Mat.BronzeIngot, Mat.Glass, Mat.GlassIngot, Mat.Ash, Mat.Sapling,
+        Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.GraniteRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Logs, Mat.Litter, Mat.CopperOre, Mat.TinOre, Mat.IronVein, Mat.IronOre, Mat.BauxiteVein, Mat.Bauxite, Mat.BronzeScrap,
+        Mat.Coal, Mat.CoalLump, Mat.Coke, Mat.Graphite, Mat.Plastic, Mat.Planks,
+        Mat.IronIngot, Mat.CopperIngot, Mat.TinIngot, Mat.BronzeIngot, Mat.AluminiumIngot, Mat.Glass, Mat.GlassIngot, Mat.Ash, Mat.Sapling,
     };
 
     /// What the debug collect brush has picked up: a natural cube gives its material's yield, a built one 1,
@@ -1834,6 +1834,8 @@ public partial class SandboxApp : MonoBehaviour
         pipes = new PipeSystem(sim, machines, intakes);
         power.Pipes = pipes;
         machines.Pour = pipes.Pour;
+        machines.Raining = () => weather.Raining;
+        machines.Thrown = _ => sfx.Play(GameAudio.Sfx.Place, 0.7f);
         machines.Shade = () => weather.Raining ? new Vector2(weather.Storm.x - weather.Storm.y, weather.Storm.x + weather.Storm.y) : new Vector2(1f, -1f);
         deposits.Spill = (at, mat, n) => { var f = new Fluid(); f.Put(mat, n, sim.GroundTemp((ScenePresets.BaseSurface - at.y) / FluidSim.Cube)); pipes.Pour(at, f); };
         ups = new Upgrades(machines.Market);
@@ -1878,6 +1880,7 @@ public partial class SandboxApp : MonoBehaviour
         crushTest = Given("-crushtest");
         sunTest = Given("-suntest"); coolTest = Given("-cooltest"); gateTest = Given("-gatetest"); signalTest = Given("-signaltest");
         charTest = Given("-chartest");
+        windTest = Given("-windtest"); arcTest = Given("-arctest"); mazutTest = Given("-mazuttest"); plasticTest = Given("-plastictest"); aluTest = Given("-alutest");
         growTest = Given("-growtest");
         jumpTest = Given("-jumptest");
         dockTest = Given("-docktest");
@@ -1891,6 +1894,7 @@ public partial class SandboxApp : MonoBehaviour
         pipeTest = Given("-pipetest");
         vesselTest = Given("-vesseltest");
         flowTest = Given("-flowtest");
+        setTest = Given("-settest");
         wellTest = Given("-welltest");
         oilTest = Given("-oiltest");
         columnTest = Given("-columntest");
@@ -2097,6 +2101,11 @@ public partial class SandboxApp : MonoBehaviour
         if (gateTest) StartCoroutine(GateRun());
         if (signalTest) StartCoroutine(SignalRun());
         if (charTest) StartCoroutine(CharRun());
+        if (windTest) StartCoroutine(WindRun());
+        if (arcTest) StartCoroutine(ArcRun());
+        if (mazutTest) StartCoroutine(MazutRun());
+        if (plasticTest) StartCoroutine(PlasticRun());
+        if (aluTest) StartCoroutine(AluRun());
         if (growTest) StartCoroutine(GrowRun());
         if (jumpTest) StartCoroutine(JumpRun());
         if (dockTest) StartCoroutine(DockRun());
@@ -2111,6 +2120,7 @@ public partial class SandboxApp : MonoBehaviour
         if (pipeTest) StartCoroutine(PipeRun());
         if (vesselTest) StartCoroutine(VesselRun());
         if (flowTest) StartCoroutine(FlowRun());
+        if (setTest) StartCoroutine(SetRun());
         if (wellTest) StartCoroutine(WellRun());
         if (oilTest) StartCoroutine(OilRun());
         if (columnTest) StartCoroutine(ColumnRun());
@@ -2253,6 +2263,7 @@ public partial class SandboxApp : MonoBehaviour
         var seen = new Rect(viewPos, new Vector2(ViewW, ViewH) / ppc);
         power.ToBack(render.Back, seen, over, powerView);
         pipes.ToBack(render.Back, seen);
+        machines.ToBack(render.Back, seen);
         bool told = (build.Signalling || signals.Selected != null || hoverDevice != null || (filming && signals.List.Count > 0)) && !Recording;
         signals.ToBack(render.Back, seen, told || over);
         render.BackOver = over || told ? 0.85f : 0f;
@@ -2433,6 +2444,7 @@ public partial class SandboxApp : MonoBehaviour
             drills.Selected = box == null ? drills.At(world) : null;
             machines.Selected = box == null && drills.Selected == null ? machines.At(world) : null;
             if (machines.Selected?.gate != null && machines.Selected.site == null) { machines.StartDrag(machines.Selected, world); machines.Selected = null; }
+            if (machines.Selected != null && MachineSystem.OnLever(machines.Selected, world)) { machines.Throw(machines.Selected); machines.Selected = null; }
             valves.Selected = box == null && drills.Selected == null && machines.Selected == null ? valves.At(world) : null;
             power.Selected = box == null && drills.Selected == null && machines.Selected == null && valves.Selected == null ? WheelAt(world) : null;
             pipes.Selected = box == null ? PipeAt(world) : null;
@@ -2833,7 +2845,7 @@ public partial class SandboxApp : MonoBehaviour
                     " | fire={0:0} floor={1:0} bed={2:0} trough={3:0}/{4:0} belt={5:0} fuel={6}/{7} ore={8}/{9} mCu={10} cu={11} ingots={12} ingotMax={13} crafted={14} ash={15} valves={16} wood={17} melt={18:0.0} mFe={19} fe={20} mSteel={21} steel={22}\n",
                     smeltT[0], smeltT[1], smeltT[2], smeltT[3], smeltT[4], smeltT[5], sim.MatCount[smeltFuel], smeltLogs, SmeltOreLeft, smeltOre,
                     sim.MatCount[SmeltMelt], sim.MatCount[sim.MatTable[SmeltMelt].coldTo], sim.MatCount[SmeltIngot], sim.MatMaxT[SmeltIngot], testCaster != null ? testCaster.crafted : -1,
-                    sim.MatCount[Mat.Ash], valves.List.Count, sim.MatCount[Mat.Wood], testCaster != null ? testCaster.melt : 0f, sim.MatCount[Mat.MoltenMetal], sim.MatCount[Mat.Metal], sim.MatCount[Mat.MoltenSteel], sim.MatCount[Mat.Steel]);
+                    sim.MatCount[Mat.Ash], valves.List.Count, sim.MatCount[Mat.Wood], testCaster != null ? testCaster.melts[SmeltMelt] : 0f, sim.MatCount[Mat.MoltenMetal], sim.MatCount[Mat.Metal], sim.MatCount[Mat.MoltenSteel], sim.MatCount[Mat.Steel]);
             if (burnTest)
                 line = line.TrimEnd('\n') + $" | destroyed={machines.Destroyed} machines={machines.List.Count} drills={drills.List.Count} wood={sim.MatCount[Mat.Wood]} gravel={sim.MatCount[Mat.Gravel]} ingots={sim.MatCount[Mat.CopperIngot]} ingotMax={sim.MatMaxT[Mat.CopperIngot]} logs={sim.MatCount[Mat.Logs]} ash={sim.MatCount[Mat.Ash]} mCu={sim.MatCount[Mat.MoltenCopper]} cu={sim.MatCount[Mat.Copper]}\n";
             if (storeTest)
@@ -2847,6 +2859,7 @@ public partial class SandboxApp : MonoBehaviour
             if (pipeTest || wellTest) line = line.TrimEnd('\n') + $" | pipe=[{pipeLog}]\n";
             if (vesselTest) line = line.TrimEnd('\n') + $" | vessel=[{vesselLog}]\n";
             if (flowTest) line = line.TrimEnd('\n') + $" | flow=[{flowLog}]\n";
+            if (setTest) line = line.TrimEnd('\n') + $" | set=[{setLog}]\n";
             if (oilTest) line = line.TrimEnd('\n') + $" | oil=[{oilLog}]\n";
             if (columnTest) line = line.TrimEnd('\n') + $" | column=[{columnLog}]\n";
             if (webTest) line = line.TrimEnd('\n') + $" | web=[{webLog}]\n";
@@ -2863,6 +2876,7 @@ public partial class SandboxApp : MonoBehaviour
             if (gateTest) line = line.TrimEnd('\n') + $" | gate=[{gateLog}]\n";
             if (signalTest) line = line.TrimEnd('\n') + $" | signal=[{signalLog}]\n";
             if (charTest) line = line.TrimEnd('\n') + $" | char=[{charLog}]\n";
+            if (windTest || arcTest || mazutTest || plasticTest || aluTest) line = line.TrimEnd('\n') + $" | new=[{windLog}{arcLog}{mazutLog}{plasticLog}{aluLog}]\n";
             if (growTest) line = line.TrimEnd('\n') + $" | grow=[{growLog}]\n";
             if (jumpTest) line = line.TrimEnd('\n') + $" | jump=[{jumpLog}]\n";
             if (dockTest || rockTest || springTest || meltTest || earthTest || lavaTest || radarTest) line = line.TrimEnd('\n') + $" | [{dockLog}{rockLog}{springLog}{meltLog}{earthLog}{lavaLog}{radarLog}]\n";

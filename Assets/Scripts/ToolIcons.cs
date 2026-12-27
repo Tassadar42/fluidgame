@@ -10,7 +10,7 @@ public static class ToolIcons
     public const int S = 24;   // logical icon grid, sampled at 3x for tool and build silhouettes
 
     public static Texture2D FlowArrow, FilterArrow;
-    public static Texture2D Pickaxe, Axe, Shovel, Hook, Wrench, Hammer, Drill, BigDrill, Conveyor, ConveyorDiag, Torch, Valve, ValveFilter, Tap, Crate, Workbench, Sawmill, SawBlade, Launcher, Coin, Lock, Bucket, HotBucket, Blueprint, Info, Menu, Heat, Air, Caster, Trough, TroughDiag, Nursery, Planter, Splitter, Crossing, Doser, Lamp, LampFrame, Disk, Current, NoPower, Dynamo, DynamoRing, RotorIron, RotorSteel, Glow, Accumulator, Pole, Wire, Well, Pipe, Pump, PumpCase, Impeller, Column, Burner, Crusher, Shredder, Mirrors, Cooler, Gate, Radar, RadarEye;
+    public static Texture2D Pickaxe, Axe, Shovel, Hook, Wrench, Hammer, Drill, BigDrill, Conveyor, ConveyorDiag, Torch, Valve, ValveFilter, Tap, Crate, Workbench, Sawmill, SawBlade, Launcher, Coin, Lock, Bucket, HotBucket, Blueprint, Info, Menu, Heat, Air, Caster, Trough, TroughDiag, Nursery, Planter, Splitter, Crossing, Doser, Lamp, LampFrame, Disk, Current, NoPower, Dynamo, DynamoRing, RotorIron, RotorSteel, Glow, Accumulator, Pole, Wire, Well, Pipe, Pump, PumpCase, Impeller, Column, Burner, Crusher, Shredder, Mirrors, Cooler, Gate, Radar, RadarEye, Wind, Knife, Electrode;
     public static Texture2D[] Cracks;   // stages of a breaking block, 32 x 32 over a 4 x 4 cube tile
     static bool ready;
 
@@ -79,6 +79,9 @@ public static class ToolIcons
         Mirrors = MakeMirrors();
         Cooler = MakeCooler();
         Gate = MakeGate();
+        Wind = MakeWind();
+        Knife = MakeKnife();
+        Electrode = MakeElectrode();
         MakeDevices();
         Shredder = MakeShredder();
         Pump = MakePump(true, true);
@@ -102,6 +105,7 @@ public static class ToolIcons
         Of(Alerts.Kind.Battery, Accumulator);
         Of(Alerts.Kind.Well, Well);
         Of(Alerts.Kind.Column, Column);
+        Of(Alerts.Kind.Arc, Electrode);
         Of(Alerts.Kind.Burner, Burner);
         Of(Alerts.Kind.Storm, MakeCloud());
         Of(Alerts.Kind.Income, Coin);
@@ -677,7 +681,7 @@ public static class ToolIcons
                 c.Shape(p => Seg(p, new Vector2(12f, 2f), new Vector2(12f, 14f), 0.9f), WoodDark);
                 c.Shape(p => Mathf.Min(Circle(p, new Vector2(8.2f, 13f), 3.3f), Mathf.Min(Circle(p, new Vector2(15.8f, 13f), 3.3f), Circle(p, new Vector2(12f, 18.5f), 3.6f))), LeafCol);
                 break;
-            case Mat.IronIngot: case Mat.CopperIngot: case Mat.TinIngot: case Mat.BronzeIngot: case Mat.SteelIngot: case Mat.GoldIngot:
+            case Mat.IronIngot: case Mat.CopperIngot: case Mat.TinIngot: case Mat.BronzeIngot: case Mat.SteelIngot: case Mat.GoldIngot: case Mat.AluminiumIngot:
                 c.Shape(p => Poly(p, new[] { new Vector2(2f, 5f), new Vector2(22f, 5f), new Vector2(18.5f, 13f), new Vector2(5.5f, 13f) }), col);
                 c.Shape(p => Poly(p, new[] { new Vector2(5.5f, 13f), new Vector2(18.5f, 13f), new Vector2(20f, 17.5f), new Vector2(8f, 17.5f) }), light);
                 break;
@@ -690,7 +694,7 @@ public static class ToolIcons
                 c.Shape(p => Poly(p, new[] { new Vector2(12.5f, 3f), new Vector2(22f, 4f), new Vector2(20f, 11f), new Vector2(14f, 9.5f) }), col);
                 c.Shape(p => Poly(p, new[] { new Vector2(7f, 12f), new Vector2(15f, 10.5f), new Vector2(17.5f, 17f), new Vector2(10f, 20f) }), light);
                 break;
-            case Mat.CopperOre: case Mat.TinOre: case Mat.IronOre: case Mat.GoldOre:
+            case Mat.CopperOre: case Mat.TinOre: case Mat.IronOre: case Mat.GoldOre: case Mat.Bauxite: case Mat.BauxiteVein:
                 Lump(c, col, dark);
                 c.Shape(p => Poly(p, new[] { new Vector2(5,9), new Vector2(9,16), new Vector2(15,16), new Vector2(10,10) }), light);
                 c.Shape(p => Box(p,15,5,19,8), RockDark);
@@ -698,6 +702,21 @@ public static class ToolIcons
             case Mat.Charcoal:                               // a charred log: its rings still show
                 c.Shape(p => Box(p, 2f, 6f, 19f, 17f), p => Mathf.Repeat(p.y + Mathf.Floor(p.x / 5f) * 1.7f, 4.6f) < 1.1f ? C(0.10f, 0.10f, 0.11f) : C(0.23f, 0.22f, 0.23f));
                 c.Shape(p => Circle(p, new Vector2(18f, 11.5f), 5.4f), p => Mathf.Repeat(Vector2.Distance(p, new Vector2(18f, 11.5f)), 2.4f) < 0.9f ? C(0.16f, 0.15f, 0.16f) : C(0.36f, 0.34f, 0.35f));
+                break;
+            case Mat.Coke:                                   // a porous lump
+                Lump(c, C(0.33f, 0.32f, 0.36f), C(0.17f, 0.16f, 0.19f));
+                foreach (var h in new[] { new Vector2(8f, 8f), new Vector2(13f, 12.5f), new Vector2(8.5f, 14f), new Vector2(15.5f, 7f), new Vector2(12f, 16.5f) }) c.Shape(p => Circle(p, h, 1.5f), C(0.09f, 0.08f, 0.10f));
+                break;
+            case Mat.Graphite:                               // leaves lying on each other
+                for (int k = 0; k < 4; k++) { float y = 3f + k * 4.4f, x = (k & 1) * 2f; bool odd = (k & 1) != 0; c.Shape(p => Poly(p, new[] { new Vector2(2f + x, y), new Vector2(18f + x, y), new Vector2(21.5f + x * 0.4f, y + 3.4f), new Vector2(5f + x, y + 3.4f) }), p => !odd ? dark : p.x < 9f ? light : col); }
+                break;
+            case Mat.CokeRod: case Mat.GraphiteRod:
+                c.Shape(p => Box(p, 7.5f, 5f, 16.5f, 22f), p => p.x < 9.8f ? light : p.x > 14.3f ? dark : col);
+                c.Shape(p => Poly(p, new[] { new Vector2(7.5f, 5f), new Vector2(16.5f, 5f), new Vector2(13.5f, 1.5f), new Vector2(10.5f, 1.5f) }), C(1f, 0.62f, 0.20f));
+                break;
+            case Mat.Plastic:                                // granules
+                foreach (var h in new[] { new Vector2(5f, 5f), new Vector2(11.8f, 4.6f), new Vector2(18.6f, 5f), new Vector2(8.4f, 10.6f), new Vector2(15.4f, 10.6f), new Vector2(12f, 16.6f) })
+                { c.Shape(p => Circle(p, h, 3.2f), p => (p - h).magnitude > 2.3f ? dark : p.x + (h.y - p.y) < h.x - 1.1f ? Color.white : col); }
                 break;
             case Mat.CoalLump: case Mat.Coal:
                 Lump(c, C(0.20f, 0.20f, 0.22f), C(0.11f, 0.11f, 0.12f));
@@ -981,6 +1000,43 @@ public static class ToolIcons
             c.Shape(p => Seg(p, mid - d * 0.92f + Vector2.up * 0.5f, mid + d * 0.92f + Vector2.up * 0.5f, 0.75f), C(0.72f, 0.92f, 0.96f));
         }
         c.Shape(p => Box(p, 1f, 1f, 23f, 3.4f), Steel);
+        return c.Bake();
+    }
+
+    static Texture2D MakeWind()
+    {
+        var c = new Canvas();
+        Color pale = C(0.90f, 0.93f, 0.96f);
+        var hub = new Vector2(12f, 14.5f);
+        c.Shape(p => Poly(p, new[] { new Vector2(10.6f, 2f), new Vector2(13.4f, 2f), new Vector2(12.6f, 14f), new Vector2(11.4f, 14f) }), Steel);
+        c.Shape(p => Box(p, 5f, 1f, 19f, 3.6f), SteelDark);
+        for (int k = 0; k < 3; k++) { float a = Mathf.PI * (0.5f + k * 2f / 3f) + 0.25f; var e = hub + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 8.4f; c.Shape(p => Seg(p, hub, e, 1.15f), pale); }
+        c.Shape(p => Circle(p, hub, 2f), Steel);
+        return c.Bake();
+    }
+
+    static Texture2D MakeKnife()
+    {
+        var c = new Canvas();
+        c.Shape(p => Box(p, 4f, 1.5f, 20f, 22.5f), C(0.86f, 0.84f, 0.78f));
+        foreach (float x in new[] { 8.2f, 15.8f })
+        {
+            c.Shape(p => Box(p, x - 1.5f, 17f, x + 1.5f, 20.8f), CopperCol);
+            c.Shape(p => Box(p, x - 1.5f, 3.4f, x + 1.5f, 6.6f), CopperCol);
+            c.Shape(p => Seg(p, new Vector2(x, 5f), new Vector2(x, 15f), 0.9f), CopperCol);
+        }
+        c.Shape(p => Seg(p, new Vector2(6.8f, 13f), new Vector2(17.2f, 13f), 1.1f), SteelDark);
+        c.Shape(p => Seg(p, new Vector2(12f, 12.4f), new Vector2(12f, 8.2f), 1.5f), C(0.80f, 0.20f, 0.14f));
+        return c.Bake();
+    }
+
+    static Texture2D MakeElectrode()
+    {
+        var c = new Canvas();
+        c.Shape(p => Box(p, 6f, 16f, 18f, 23f), Steel);
+        c.Shape(p => Box(p, 6f, 18.4f, 18f, 20.6f), CopperCol);
+        c.Shape(p => Box(p, 9.4f, 7.5f, 14.6f, 16f), C(0.30f, 0.31f, 0.35f));
+        c.Shape(p => Poly(p, new[] { new Vector2(10f, 8f), new Vector2(14f, 8f), new Vector2(12.6f, 5f), new Vector2(15.4f, 5.4f), new Vector2(9.6f, 0.6f), new Vector2(11.4f, 4f), new Vector2(8.8f, 4f) }), Spark);
         return c.Bake();
     }
 

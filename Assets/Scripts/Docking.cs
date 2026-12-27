@@ -82,12 +82,12 @@ public partial class MachineSystem
     public ulong Accepts(Machine m, Port p) =>
         m.kind == MachineKind.Storage ? p.mask & ItemsMask : m.kind == MachineKind.Crossing ? LooseMask : m.kind == MachineKind.Launcher ? Market.Open
         : m.kind == MachineKind.Splitter ? (LaneMask(m, 0) | LaneMask(m, 1)) & ItemsMask : m.kind == MachineKind.Planter ? PlanterTakes(m)
-        : m.doser != null ? (m.doser.Set ? MaskOf(m.doser.want) & ~1ul : LooseMask) : m.recipe != null ? MaskOf(m.recipe.inMat) : 0ul;
+        : m.doser != null ? (m.doser.Set ? MaskOf(m.doser.want) & ~1ul : LooseMask) : m.recipe != null && m.kind != MachineKind.Caster ? MaskOf(m.recipe.inMat) : 0ul;
 
     /// What may come out of an outlet (a drill's: m is null).
     public ulong Offers(Machine m, Port p) =>
         m == null || m.kind == MachineKind.Planter || m.kind == MachineKind.Crossing || m.doser != null || m.crusher != null ? LooseMask
-        : m.recipe != null ? MaskOf(m.recipe.outMat) : p.mask;
+        : m.kind == MachineKind.Caster ? IngotMask : m.recipe != null ? MaskOf(m.recipe.outMat) : p.mask;
 
     static readonly Dictionary<(MachineKind, int), Machine> ghosts = new Dictionary<(MachineKind, int), Machine>();
 

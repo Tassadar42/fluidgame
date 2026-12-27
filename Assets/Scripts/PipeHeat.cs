@@ -28,7 +28,7 @@ public partial class PipeSystem
             {
                 if (looks.Count >= FluidSim.MaxLevels - 1) { skinTurn--; return; }
                 skins.Add((p, s * one));
-                looks.Add(p.a + step * s + new Vector2Int(FluidSim.LevelSkin, 0));
+                looks.Add((p.a + step * s + new Vector2Int(FluidSim.LevelSkin, 0), 0ul));
             }
         }
     }

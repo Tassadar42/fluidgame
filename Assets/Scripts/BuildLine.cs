@@ -540,7 +540,8 @@ public partial class BuildUI
     }
 
     /// The best place within a few cubes of `raw`: touching as much as possible, overlapping nothing. Over a wall that
-    /// would be replaced it lines up with it instead.
+    /// would be replaced it lines up with it instead. Machines and drills move only to meet a port, a belt or a valve, else
+    /// they stay under the cursor or come out of what is hard: loose ground is no obstacle to build in, so touching drew them down into it.
     Vector2Int SnapPos(BuildCatalog.Item it, int rot, Vector2Int raw)
     {
         var key = (it, rot, raw, view.Stamp);
@@ -558,6 +559,9 @@ public partial class BuildUI
         var shift = drill ? new Vector2Int(-1, 0) : Vector2Int.zero;       // a drill is placed by its shaft
         bool goesOver = GoesOver(it.kind);
         int Over(Vector2Int p) { int c = 0; foreach (var q in o.cubes) if (!Buildable(view.MatAt(p + shift + q)) && !(goesOver && Replaceable(p + q))) c++; return c; }
+        bool heavy = machine || drill;
+        int Buried(Vector2Int p) { int c = 0; foreach (var q in o.cubes) if (MaterialDB.IsGround((int)view.MatAt(p + shift + q))) c++; return c; }
+        int buried = heavy ? Buried(raw) : 0, inTheWay = heavy ? Over(raw) : 0;
         bool replace = !machine && !drill && 2 * Over(raw) >= o.cubes.Count;
         int r = machine || drill ? SnapRadius : ShapeSnapRadius;
         float best = float.MinValue;
@@ -573,9 +577,15 @@ public partial class BuildUI
             else
             {
                 score -= (machine || drill ? 8f : 2f) * over;
-                foreach (var q in o.around) if (!Buildable(view.MatAt(p + shift + q))) score += 1f;
                 links = Links(it, rot, p, o) + Docks(it, rot, p);
                 score += links;
+                if (heavy)
+                {
+                    if (p == raw) { }
+                    else if (links > 0f) { score -= 3f * Mathf.Max(0, Buried(p) - buried); if (score <= 0f) continue; }
+                    else if (over >= inTheWay || Buried(p) > buried) continue;       // out of something hard it still gives way
+                }
+                else foreach (var q in o.around) if (!Buildable(view.MatAt(p + shift + q))) score += 1f;
             }
             if (score > best + 1e-3f) { best = score; at = p; snapScore = over > 0 ? 0f : links; }
         }

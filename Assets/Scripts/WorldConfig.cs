@@ -26,11 +26,11 @@ public class WorldConfig
     /// Pools of lava in a shell of basalt, one somewhere in each of `count` equal parts of the world.
     [Serializable] public class Lava { public int count, minDepth = 130, maxDepth = 420, minWidth = 40, maxWidth = 64; }
     [Serializable] public class Caves { public int crust; public float gaps = 0.1f; }
-    [Serializable] public class Rich { public int every, yield = 1; }
+    [Serializable] public class Rich { public float every; public int yield = 1; }
     [Serializable] public class Lakes { public int count, minWidth = 90, maxWidth = 150, minDepth = 10, maxDepth = 15, sand = 2; }
     /// `rate`: cubes a second, `aura`: cubes around in which water dries up `drying` times as fast, `ground`: cubes it has to hang on to.
     [Serializable] public class Springs { public float rate = 0.5f, aura = 60, drying = 0.1f; public int ground = 400; }
-    [Serializable] public class Rain { public float everyMinutes, minSeconds = 20, maxSeconds = 40, width = 450, depth = 1.5f; public Storm storm = new Storm(); }
+    [Serializable] public class Rain { public float firstMinutes = 30, everyMinutes, minSeconds = 20, maxSeconds = 40, width = 450, depth = 1.5f; public Storm storm = new Storm(); }
     [Serializable] public class Storm { public float chance = 0.1f; public int skipFirst = 5, strikesMin = 2, strikesMax = 5; public float heat = 4000, degrees = 1400, radius = 4.5f, reach = 60, metal = 15; }
     [Serializable] public class Evaporation { public float puddleMinutes = 5, fromDegrees = 10, shallowCubes = 2; }
     [Serializable] public class Ground { public float cubesPerDegree = 2, deepDegrees = 8; }

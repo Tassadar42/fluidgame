@@ -29,8 +29,8 @@ public partial class SandboxApp
 
         // ---- a tank empties through a valve: how fast it leaves, how far and how high it flies (cubes from the valve's far
         // side). "side": onto an open floor; "cup": down into a small full cup, so there is no room behind the valve
-        if (Part("valve")) foreach (var (mat, name) in new[] { (Mat.MoltenCopper, "Cu"), (Mat.MoltenMetal, "Fe"), (Mat.Water, "water") })
-            foreach (var (kind, deep) in new[] { ("side", 3), ("side", 12), ("cup", 8) })
+        if (Part("valve")) foreach (var (mat, name) in new[] { (Mat.MoltenCopper, "Cu"), (Mat.MoltenMetal, "Fe"), (Mat.MoltenSteel, "steel"), (Mat.Water, "water") })
+            foreach (var (kind, deep) in new[] { ("side", 1), ("side", 3), ("side", 12), ("cup", 8) })
             {
                 Floor();
                 bool side = kind == "side";

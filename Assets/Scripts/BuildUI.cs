@@ -21,6 +21,8 @@ public partial class BuildUI
     public int ForceHoverMaterial = -1;   // autotest screenshots: show this material's popup
     bool frozenHover;                     // autotest screenshots: ghost at a fixed point instead of the mouse
 
+    public Vector2Int GhostAt => HoverPos;
+    public void Thaw() { frozenHover = false; }
     public void FreezeHover(Vector2 world) { frozenHover = true; hoverWorld = world; }
     public void RefreshHover()
     {
@@ -47,13 +49,15 @@ public partial class BuildUI
     static bool IsMachine(BuildCatalog.Item it) => MachineSystem.IsMachine(it.kind);
     /// R turns a cooler all the way round: every other time it stands upright.
     MachineKind KindOf(BuildCatalog.Item it) => it.kind == BuildCatalog.Kind.Cooler && (Rotation & 1) == 1 ? MachineKind.CoolerSide : MachineSystem.KindOf(it.kind);
-    static bool Loose(BuildCatalog.Item it) => it.kind == BuildCatalog.Kind.Cooler || it.kind == BuildCatalog.Kind.Gate || it.kind == BuildCatalog.Kind.Mirrors;    // no belt has a say in how it is turned
+    static bool Loose(BuildCatalog.Item it) => it.kind == BuildCatalog.Kind.Cooler || it.kind == BuildCatalog.Kind.Gate || it.kind == BuildCatalog.Kind.Mirrors || Plain(it);    // no belt has a say in how it is turned
+    /// Looks the same both ways: R does nothing.
+    static bool Plain(BuildCatalog.Item it) => it.kind == BuildCatalog.Kind.WindTurbine || it.kind == BuildCatalog.Kind.Knife || it.kind == BuildCatalog.Kind.Electrode;
     public int GateLength = 8;
     /// Storage and sawmill: R mirrors them (left and right swapped).
     public bool Mirrored => (Rotation & 1) == 1;
     /// Machine.turn of the ghost.
     int Turn => autoTurn >= 0 ? autoTurn : Selected.kind == BuildCatalog.Kind.Crossing ? Rotation & 3 : Selected.kind == BuildCatalog.Kind.Gate ? MachineSystem.GateTurn(Rotation, GateLength)
-        : Selected.kind == BuildCatalog.Kind.Cooler ? Rotation >> 1 & 1 : Rotation & 1;
+        : Selected.kind == BuildCatalog.Kind.Cooler ? Rotation >> 1 & 1 : Plain(Selected) ? 0 : Rotation & 1;
     /// The turn of a valve's ghost.
     int ValveTurn => autoTurn >= 0 ? autoTurn : Rotation;
 
@@ -945,7 +949,7 @@ public partial class BuildUI
         // the materials and the stock get as much height as there is over the open section
         float room = (Active ? statusRect.y : itemsRect.y) - 8f - RightTop;
         int rows = Active ? Selected.options.Length : StockRows();
-        optionH = Mathf.Clamp((room - 30f) / Mathf.Max(1, rows), 22f, 44f);
+        optionH = Mathf.Clamp((room - 30f) / Mathf.Max(1, rows), 18f, 44f);
         stockColumns = !Active && 30f + rows * 20f > room ? 2 : 1;
         paletteRect = new Rect(Ui.W - PaletteW - 8, RightTop, PaletteW, 30f + (Active ? rows * optionH : Mathf.CeilToInt(rows / (float)stockColumns) * 20f + 4f));
         coinRect = new Rect(Ui.W - 108, 8, 100, 30);
@@ -1078,6 +1082,9 @@ public partial class BuildUI
                 Gfx.FlowArrow((from + to) * 0.5f, (to - from).normalized, (to - from).magnitude, DirectionColor);
             }
             if (kind == MachineKind.Mirrors) MachineSystem.DrawMirrorField(origin, null, 0.5f, 0.75f);
+            if (kind == MachineKind.WindTurbine) MachineSystem.DrawWindBase(origin, sim.MatTable[Material].color, 0.75f, true);
+            if (kind == MachineKind.Knife) MachineSystem.DrawKnifeBody(origin, 0f, false, 0.75f);
+            if (kind == MachineKind.Electrode) MachineSystem.DrawRod(origin, sim.MatTable[Material].color, 0f, 0.75f);
             if (MachineSystem.IsCooler(kind)) MachineSystem.DrawCoolerBody(kind, origin, mirrored, sim.MatTable[Material].color, 0.5f, 0.7f, 0.75f);
             if (kind == MachineKind.Gate)
             {
@@ -1124,7 +1131,7 @@ public partial class BuildUI
         }
     }
 
-    string TurnText(BuildCatalog.Item it) => it.kind == BuildCatalog.Kind.Crossing ? MachineSystem.CrossName(Turn) : it.kind == BuildCatalog.Kind.Mirrors ? "наводится после постройки"
+    string TurnText(BuildCatalog.Item it) => it.kind == BuildCatalog.Kind.Crossing ? MachineSystem.CrossName(Turn) : it.kind == BuildCatalog.Kind.Mirrors ? "наводится после постройки" : it.kind == BuildCatalog.Kind.WindTurbine ? $"ветер на этой высоте ×{MachineSystem.HeightShare(MachineSystem.HubOf(HoverPos).y):0.00}" : it.kind == BuildCatalog.Kind.Knife ? "кабели — после постройки" : it.kind == BuildCatalog.Kind.Electrode ? "дуга — от нижнего конца"
         : it.kind == BuildCatalog.Kind.Gate ? $"выезжает {ValveSystem.DirName(Rotation)} на {GateLength} куб." : it.kind == BuildCatalog.Kind.Cooler ? MachineSystem.CoolerWay(KindOf(it), Turn == 1) : (Turn & 1) == 1 ? "зеркально" : "обычно";
 
     /// Line from a planter's ghost down to where its tree would stand; returns what is wrong with that place.
@@ -1222,7 +1229,7 @@ public partial class BuildUI
                 var (cube, side, output) = feet[i];
                 var d = new Vector2Int(output ? side : -side, 0);
                 if (!belt)
-                    DrawTarget(MachineSystem.Cup(m.origin, m.mirrored), d, false, m.recipe != null ? $"вход: {MaterialDB.Names[m.recipe.inMat[0]]}" : "вход");
+                    DrawTarget(MachineSystem.Cup(m.origin, m.mirrored), d, false, "вход: расплав");
                 else    // the port with the two cubes of the line next to it; feet go in the order of the ports
                     DrawTarget(new RectInt(cube.x - (side > 0 ? 1 : 2), cube.y, 4, 3), d, output,
                         !output ? "вход" : m.kind == MachineKind.Storage && m.ports[i].mask == 0 ? "выход: фильтр пуст" : "выход");
@@ -1395,7 +1402,7 @@ public partial class BuildUI
                         : it.kind == BuildCatalog.Kind.Wire ? "ЛКМ по двум зажимам, Esc — отпустить провод" : it.kind == BuildCatalog.Kind.Dynamo ? "ЛКМ по оси турбины, Shift+1–2 — ротор" : it.kind == BuildCatalog.Kind.Accumulator ? "ЛКМ — поставить"
                         : it.kind == BuildCatalog.Kind.Pipe ? "Зажать ЛКМ и вести — труба, Shift+1–2 — материал" : it.kind == BuildCatalog.Kind.Pump ? "ЛКМ по трубе, R — в какую сторону качать" : it.kind == BuildCatalog.Kind.Tap ? "ЛКМ по трубе, клик по готовому — настройки"
                         : it.kind == BuildCatalog.Kind.Signal ? "ЛКМ по прибору, потом по тому, чем управлять" : it.kind == BuildCatalog.Kind.Device ? "ЛКМ — поставить, клик по готовому — настройки"
-                        : it.kind == BuildCatalog.Kind.Lamp ? "ЛКМ — повесить, Shift+1–2 — топливо" : it.kind == BuildCatalog.Kind.Turbine ? "[ ] — размер" : IsMachine(it) && it.kind != BuildCatalog.Kind.Launcher ? (it.kind == BuildCatalog.Kind.Crossing ? "R — куда едут потоки" : it.kind == BuildCatalog.Kind.Gate ? "R — куда выезжает, [ ] — длина" : it.kind == BuildCatalog.Kind.Cooler ? "R — повернуть" : it.kind == BuildCatalog.Kind.Mirrors ? "ЛКМ — поставить" : "R — зеркально") + ", Shift+1–9 — материал" : "ЛКМ — поставить";
+                        : it.kind == BuildCatalog.Kind.Lamp ? "ЛКМ — повесить, Shift+1–2 — топливо" : it.kind == BuildCatalog.Kind.Turbine ? "[ ] — размер" : IsMachine(it) && it.kind != BuildCatalog.Kind.Launcher ? (it.kind == BuildCatalog.Kind.Crossing ? "R — куда едут потоки" : it.kind == BuildCatalog.Kind.Gate ? "R — куда выезжает, [ ] — длина" : it.kind == BuildCatalog.Kind.Cooler ? "R — повернуть" : it.kind == BuildCatalog.Kind.Mirrors || Plain(it) ? "ЛКМ — поставить" : "R — зеркально") + ", Shift+1–9 — материал" : "ЛКМ — поставить";
                     if (locked) keys = $"</color><color=#ffb060>Закрыто: откройте в улучшениях (U), весь путь — {Ups.For(it).PathCost} мон.";
                     hoverText = $"<b>{it.name}</b>\n{it.hint}\n<b>Цена:</b> {cost}\n<color=#aaa>{keys}</color>";
                     hoverAnchor = r;
@@ -1416,7 +1423,7 @@ public partial class BuildUI
                 : Selected.kind == BuildCatalog.Kind.Valve
                 ? $"<b>{Selected.name}</b> · {MaterialDB.Names[Material]} · пропускает {ValveSystem.DirName(Rotation)}   <color=#aaa>R / Shift+R — повернуть, ЛКМ — поставить, Esc — отмена</color>"
                 : MachineItem
-                ? $"<b>{Selected.name}</b> · {MaterialDB.Names[Material]} {(Selected.kind == BuildCatalog.Kind.Launcher ? "" : " · " + TurnText(Selected))}   <color=#aaa>{(Selected.kind == BuildCatalog.Kind.Launcher ? "" : Selected.kind == BuildCatalog.Kind.Crossing ? "R — куда едут потоки, " : Selected.kind == BuildCatalog.Kind.Gate ? "R — куда выезжает, [ ] — длина, " : Selected.kind == BuildCatalog.Kind.Cooler ? "R — повернуть, " : Selected.kind == BuildCatalog.Kind.Mirrors ? "" : "R — зеркально, ")}ЛКМ — поставить (курсор — середина{(Selected.kind == BuildCatalog.Kind.Crossing ? "" : " низа")}), Esc — отмена</color>"
+                ? $"<b>{Selected.name}</b> · {MaterialDB.Names[Material]} {(Selected.kind == BuildCatalog.Kind.Launcher ? "" : " · " + TurnText(Selected))}   <color=#aaa>{(Selected.kind == BuildCatalog.Kind.Launcher ? "" : Selected.kind == BuildCatalog.Kind.Crossing ? "R — куда едут потоки, " : Selected.kind == BuildCatalog.Kind.Gate ? "R — куда выезжает, [ ] — длина, " : Selected.kind == BuildCatalog.Kind.Cooler ? "R — повернуть, " : Selected.kind == BuildCatalog.Kind.Mirrors || Plain(Selected) ? "" : "R — зеркально, ")}ЛКМ — поставить (курсор — середина{(Selected.kind == BuildCatalog.Kind.Crossing ? "" : " низа")}), Esc — отмена</color>"
                 : WiringItem ? WiringStatus()
                 : PipingItem ? PipingStatus()
                 : DeviceItem ? $"<b>{Selected.name}</b>   <color=#aaa>ЛКМ — поставить, Esc — отмена; настройки — клик по готовому прибору</color>"
@@ -1460,7 +1467,7 @@ public partial class BuildUI
         {
             var o = Selected.options[i];
             int m = o.mat;
-            var r = new Rect(paletteRect.x + 6, paletteRect.y + 28 + i * optionH, PaletteW - 12, optionH - 4);
+            var r = new Rect(paletteRect.x + 6, paletteRect.y + 28 + i * optionH, PaletteW - 12, optionH - (optionH < 22f ? 2 : 4));
             var prev = GUI.backgroundColor;
             GUI.backgroundColor = Material == m ? new Color(1f, 0.8f, 0.35f) : Color.white;
             if (GUI.Button(r, GUIContent.none)) PickMaterial(m);
@@ -1468,7 +1475,7 @@ public partial class BuildUI
             if (Material == m) Frame(r, Gold, 2f);
             Color c = sim.MatTable[m].color;
             bool tight = optionH < 38f;      // many materials on a small screen: a line each
-            var sw = tight ? new Rect(r.x + 5, r.center.y - 8, 16, 16) : new Rect(r.x + 6, r.center.y - 13, 26, 26);
+            var sw = tight ? new Rect(r.x + 5, r.center.y - Mathf.Min(8f, r.height * 0.5f - 1f), 16, Mathf.Min(16f, r.height - 2f)) : new Rect(r.x + 6, r.center.y - 13, 26, 26);
             Fill(sw, new Color(c.r, c.g, c.b, 1f));
             Frame(sw, new Color(0, 0, 0, 0.5f));
             bool shut = !Free && Ups.Locked(Selected, m);
@@ -1521,7 +1528,7 @@ public partial class BuildUI
         else if (hoverText != null) Ui.Popup(hoverText, hoverAnchor, 270f);
     }
 
-    const string SnapHint = "<b>Прилипание</b>  <color=#aaa>C</color>\nПостройка сама сдвигается на пару кубов туда, где ей место: лента и жёлоб — к порту склада или к концу соседней линии (начнёте вести от конца ленты назад — ляжет так, чтобы подхватить её груз), стена — вплотную к соседней, механизм — на землю и к лентам. Без него всё встаёт ровно под курсор.";
+    const string SnapHint = "<b>Прилипание</b>  <color=#aaa>C</color>\nПостройка сама сдвигается на пару кубов туда, где ей место: лента и жёлоб — к порту склада или к концу соседней линии (начнёте вести от конца ленты назад — ляжет так, чтобы подхватить её груз), стена — вплотную к соседней, механизм — портом к порту, ленте или клапану. Без него всё встаёт ровно под курсор.";
 
     static string ConveyorText(BuildCatalog.Item it, int rot)
     {
@@ -1553,6 +1560,7 @@ public partial class BuildUI
         { Mat.Copper, "Лучший проводник тепла: для теплообменников и котлов." },
         { Mat.Tin, "Легкоплавкий металл: годится как предохранитель, но не для горячих мест." },
         { Mat.Steel, "Железо с углеродом: прочнее, держит намагниченность." },
+        { Mat.Aluminium, "Лёгкий, хорошо проводит тепло и ток, но плавится уже при 660 °C: не для печей." },
         { Mat.Bronze, "Сплав меди и олова: прочный, проводит тепло средне." },
     };
 

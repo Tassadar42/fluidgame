@@ -7,7 +7,7 @@ public partial class BuildUI
     public Vector2? WireFrom => wireFrom;
 
     /// The section or a thing of it is open: wires shine through everything, clamps are shown.
-    public bool Electric => WiringItem || (Selected != null && (Selected.kind == BuildCatalog.Kind.Accumulator || Selected.kind == BuildCatalog.Kind.Pump || Selected.kind == BuildCatalog.Kind.Well || Selected.kind == BuildCatalog.Kind.Cooler))
+    public bool Electric => WiringItem || (Selected != null && (Selected.kind == BuildCatalog.Kind.Accumulator || Selected.kind == BuildCatalog.Kind.Pump || Selected.kind == BuildCatalog.Kind.Well || Selected.kind == BuildCatalog.Kind.Cooler || Selected.kind == BuildCatalog.Kind.WindTurbine || Selected.kind == BuildCatalog.Kind.Knife || Selected.kind == BuildCatalog.Kind.Electrode))
         || (OpenCategory >= 0 && OpenCategory != PrintsCategory && BuildCatalog.Categories[OpenCategory].items.Exists(i => i.kind == BuildCatalog.Kind.Wire));
 
     Vector2Int PolePos(Vector2 world) => Current.PoleAt(world)?.pos ?? BlockAt(world, PowerSystem.PoleW, PowerSystem.PoleH);

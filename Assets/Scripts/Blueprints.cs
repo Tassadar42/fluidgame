@@ -140,7 +140,7 @@ public partial class BuildUI
             foreach (var p in Pipes.Pipes)
             {
                 var from = Vector2Int.Min(p.a, p.b) - Vector2Int.one;
-                if (Take(new RectInt(from, Vector2Int.Max(p.a, p.b) + Vector2Int.one - from))) b.pipes.Add(new Blueprint.PipeAt { a = p.a, b = p.b, mat = p.mat, mask = Pipes.Filters.TryGetValue(p.a, out ulong mask) || Pipes.Filters.TryGetValue(p.b, out mask) ? mask : PipeSystem.AllLiquids });
+                if (Take(new RectInt(from, Vector2Int.Max(p.a, p.b) + Vector2Int.one - from))) b.pipes.Add(new Blueprint.PipeAt { a = p.a, b = p.b, mat = p.mat, mask = Pipes.Filters.TryGetValue(p.a, out ulong mask) || Pipes.Filters.TryGetValue(p.b, out mask) ? mask : PipeSystem.AllFluids });
             }
             foreach (var u in Pipes.Pumps) if (b.pipes.Exists(p => p.a == u.pipe.a && p.b == u.pipe.b)) b.pumps.Add(new Blueprint.PumpAt { at = u.at, back = u.back });
             foreach (var t in Pipes.Taps) if (b.pipes.Exists(p => p.a == t.at || p.b == t.at)) b.taps.Add(new Blueprint.TapAt { at = t.at, mask = t.mask, hand = t.hand });
@@ -385,7 +385,7 @@ public partial class BuildUI
         foreach (var p in b.pipes)
         {
             PlacePipe(o + p.a, o + p.b, p.mat);
-            if (p.mask != PipeSystem.AllLiquids) Pipes.Filters[o + p.a] = Pipes.Filters[o + p.b] = p.mask;
+            if (p.mask != PipeSystem.AllFluids) Pipes.Filters[o + p.a] = Pipes.Filters[o + p.b] = p.mask;
         }
         foreach (var p in b.pumps) PlacePump(o + p.at, p.back);
         foreach (var t in b.taps) PlaceTap(o + t.at, t.mask, t.hand);

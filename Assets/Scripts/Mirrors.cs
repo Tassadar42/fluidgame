@@ -115,7 +115,12 @@ public partial class MachineSystem
             if (o == m || (all && o.mirrors != null && (!o.mirrors.aimed || (had && o.mirrors.aim == from)))) { o.mirrors.aim = cubes; o.mirrors.aimed = true; }
     }
 
-    public void ClickAim(Vector2 world) { if (List.Contains(Aiming)) AimAt(Aiming, AimPoint(world), aimAll); Aiming = null; }
+    public void ClickAim(Vector2 world)
+    {
+        if (Aiming?.knife != null) { if (List.Contains(Aiming)) Fasten(Aiming, aimCable, world); else Aiming = null; return; }
+        if (List.Contains(Aiming)) AimAt(Aiming, AimPoint(world), aimAll);
+        Aiming = null;
+    }
 
     // ------------------------------------------------------------ looks
     static readonly Color Pane = new Color(0.66f, 0.85f, 0.89f), PaneBack = new Color(0.20f, 0.27f, 0.36f), Ray = new Color(1f, 0.93f, 0.66f);
@@ -174,6 +179,7 @@ public partial class MachineSystem
     public void DrawAiming(Vector2 world)
     {
         if (Aiming == null || Event.current.type != EventType.Repaint) return;
+        if (Aiming.knife != null) { DrawFastening(world); return; }
         var to = AimPoint(world) * Cube;
         var from = new Vector2(Aiming.Rect.center.x, Aiming.origin.y + 3f) * Cube;
         Gfx.WorldLine(from, to, 0.6f, new Color(1f, 0.9f, 0.5f, 0.8f));

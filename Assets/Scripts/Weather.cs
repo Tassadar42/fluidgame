@@ -25,13 +25,13 @@ public partial class Weather
 
     public Weather(FluidSim sim) { this.sim = sim; }
 
-    /// New world: clear sky, the first rain is a full pause away.
+    /// New world: clear sky for longer than between two rains.
     public void Reset()
     {
         Raining = false;
         Count = 0;
         ClearStorm();
-        wait = Cfg.everyMinutes * 60f;
+        wait = Cfg.firstMinutes * 60f;
         var e = WorldConfig.Current.evaporation;
         sim.SetEvaporation(e.puddleMinutes, e.fromDegrees, e.shallowCubes);
     }

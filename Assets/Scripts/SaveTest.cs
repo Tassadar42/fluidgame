@@ -109,7 +109,7 @@ public partial class SandboxApp
         machines.Market.Coins = 123;
         machines.Market.Left = 4.2f;                 // the shell is in flight when the game is saved
         var cast = machines.Add(MachineKind.Caster, At(120, 0), 0, Mat.Stone);
-        cast.stock[Mat.MoltenCopper] = 7; cast.melt = 0.4f;
+        cast.stock[Mat.MoltenCopper] = 5; cast.melts[Mat.MoltenCopper] = 0.4f; cast.melts[Mat.MoltenGlass] = 0.3f; cast.stock[Mat.MoltenGlass] = 2;
         var nursery = machines.Add(MachineKind.Nursery, At(150, 0), 0, Mat.Wood);
         nursery.stock[Mat.Litter] = 40;
         var plant = machines.Add(MachineKind.Planter, At(174, 24), 0, Mat.Metal);
@@ -166,6 +166,18 @@ public partial class SandboxApp
         column.fluids[0].tank.Put(Mat.Oil, 90, 60f);
         for (int k = 1; k < column.fluids.Count; k++) column.fluids[k].spills = false;
         machines.Add(MachineKind.Burner, At(382, 0), 0, Mat.Metal).fluids[0].tank.Put(Mat.Diesel, 25, 20f);
+        // wind, a switch that is on with an arc under a worn rod, fuel oil in a second column, ethylene in a box
+        machines.Add(MachineKind.WindTurbine, At(470, 0), 0, Mat.Aluminium);
+        SaveBox(490, 0, 12, 2, Mat.GraphiteRod); SaveBox(488, 21, 16, 2, Mat.Steel);
+        var rod = machines.Add(MachineKind.Electrode, At(494, 5), 0, Mat.GraphiteRod);
+        rod.electrode.worn = 0.25f;
+        var knife = machines.Add(MachineKind.Knife, At(476, 0), 0, Mat.Copper);
+        machines.Attach(knife, 0, At(489, 21)); machines.Attach(knife, 1, At(491, 0));
+        machines.Throw(knife);
+        var again = machines.Add(MachineKind.Column, At(520, 4), 0, Mat.Steel);
+        again.fluids[0].tank.Put(Mat.Mazut, 50, 60f); again.column.Feed = Mat.Mazut; again.column.coke = 3f; again.output[Mat.Coke] = 9;
+        SaveBox(540, 0, 14, 1, Mat.Stone); SaveBox(540, 11, 14, 1, Mat.Stone); SaveBox(540, 1, 1, 10, Mat.Stone); SaveBox(553, 1, 1, 10, Mat.Stone);
+        SaveBox(541, 1, 12, 10, Mat.Ethylene); SaveBox(541, 1, 4, 2, Mat.Plastic);
         // a gate half out, told by a lever; mirrors that look at something, a cooler, ash in the planter
         var gate = machines.Add(MachineKind.Gate, At(404, 6), MachineSystem.GateTurn(1, 10), Mat.Metal);
         machines.AimAt(machines.Add(MachineKind.Mirrors, At(412, 0), 0, Mat.Glass), At(406, 8));
@@ -210,19 +222,22 @@ public partial class SandboxApp
     (string exact, Dictionary<string, float> about) Sum()
     {
         var a = new Dictionary<string, float>();
-        string s = $"coins={machines.Market.Coins} left={machines.Market.Left:0} rains={weather.Count} storm={weather.Thunder}{weather.Waiting} lamps={string.Join("/", lamps.List.Select(l => l.Lit ? "lit" : "out"))}"
-            + $" valves={valves.List.Count} sites={sites.List.Count} machines={machines.List.Count} prints={build.Prints.Count} wires={power.Wires.Count} poles={power.Poles.Count} nets={power.Nets.Count} pipes={pipes.Pipes.Count}+{pipes.Pumps.Count}+{string.Join("/", pipes.Taps.Select(t => $"{t.at.x}:{t.mask}:{t.hand}"))} filters={pipes.Filters.Count} printed={string.Join("/", build.Prints.Select(p => p.pipes.Count + p.pumps.Count + p.taps.Count))} dynamo={sim.Wheels.List.Find(l => l.dynamo != 0)?.dynamo}";
+        string s = $"coins={machines.Market.Coins} rains={weather.Count} storm={weather.Thunder}{weather.Waiting} lamps={string.Join("/", lamps.List.Select(l => l.Lit ? "lit" : "out"))}"
+            + $" valves={valves.List.Count} sites={sites.List.Count} machines={machines.List.Count} prints={build.Prints.Count} wires={power.Wires.Count} poles={power.Poles.Count} nets={power.Nets.Count} pipes={pipes.Pipes.Count}+{pipes.Pumps.Count}+{string.Join("/", pipes.Taps.Select(t => $"{t.at.x}:{t.mask}:{t.hand}"))} filters={pipes.Filters.Count} printed={string.Join("/", build.Prints.Select(p => p.pipes.Count + p.pumps.Count + p.taps.Count))} dynamo={sim.Wheels.List.Find(l => l.dynamo != 0)?.dynamo}"
+            + string.Concat(machines.List.Select(m => m.knife != null ? $" knife={m.knife.on}:{m.knife.at[0]}:{m.knife.at[1]}:{m.knife.arcs.Count}" : m.column != null ? $" feed={m.column.Feed}+{m.output[Mat.Coke]}" : ""));
+        a["left"] = 1000f + machines.Market.Left;        // a second more or less is within reason
         for (int i = 0; i < machines.List.Count; i++)
         {
             var m = machines.List[i];
             if (m.Crafts) s += $" {m.kind}={m.crafted}";
             a[$"{m.kind}{i}"] = m.kind == MachineKind.Accumulator ? m.charge : m.Total;
+            if (m.electrode != null) a["worn"] = m.electrode.worn * 100f;
             if (m.planter != null) a["planted"] = m.planter.planted * 50;      // a tree more or less is within reason
         }
         foreach (var d in drills.List) a["depth"] = d.Depth;
         for (int i = 0; i < lamps.List.Count; i++) a[$"lamp{i}"] = lamps.List[i].left;
         foreach (var m in machines.List) if (m.well != null) { a["well"] = m.well.depth * 10f; a["tank"] = m.fluids[0].tank.Total; }
-        foreach (var m in machines.List) if (m.column != null) { a["made"] = m.column.made; a["distilled"] = m.fluids.Sum(f => f.tank.Total); }
+        foreach (var m in machines.List) if (m.column != null && m.column.made > 0) { a["made"] = m.column.made; a["distilled"] = m.fluids.Sum(f => f.tank.Total); }
         foreach (var m in machines.List) if (m.burner != null) a["burner"] = (float)m.burner.used * FluidSim.PartPerCube;     // not its flame: that goes up and down all the time
         a["piped"] = pipes.InPipes; a["pumped"] = pipes.Taken;
         if (deposits.List.Count > 0) a["spring"] = (float)deposits.List[0].left;

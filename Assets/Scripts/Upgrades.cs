@@ -115,6 +115,9 @@ public partial class Upgrades
         var cell = Add("cell", "Аккумулятор", dynamo, 1, 2f, 2.8f, 300, 1, ToolIcons.Accumulator, "Копит лишний ток и отдаёт, когда его не хватает. Раздел «Электрика».");
         Add("cellRoom", "Ёмкость аккумулятора", cell, 1, 3f, 2.8f, 200, 5, ToolIcons.Accumulator, "Каждый аккумулятор держит больше.", l => PowerSystem.Joules(PowerSystem.CellRoom * (1f + RoomStep * l)));
         Add("mirrors", "Массив зеркал", cell, 1, 3f, 3.6f, 500, 1, ToolIcons.Mirrors, "Собирает солнце в одну точку и греет её без топлива, но медленно. Нужно стекло. Раздел «Тепло».");
+        var arc = Add("arc", "Дуговая печь", cell, 1, 3f, 4.4f, 1500, 1, ToolIcons.Electrode, "Рубильник подводит ток к металлу, между электродом и дном печи горит дуга до 3000 °C. Только так из боксита выходит алюминий. Раздел «Электрика».");
+        Add("aluminium", "Стройка из алюминия", arc, 1, 4f, 3.6f, 600, 1, ToolIcons.Item(Mat.AluminiumIngot), "Стены, турбины и клапаны из алюминия: лёгкий металл, который плавится уже при 660 °C.");
+        Add("wind", "Ветряк", arc, 1, 4f, 4.4f, 1200, 1, ToolIcons.Wind, "Даёт ток от ветра: ни топлива, ни воды. Нужны простор и 40 алюминиевых слитков. Раздел «Электрика».");
         Add("coil", "Обмотка динамо", dynamo, 1, 2f, 3.6f, 200, 5, ToolIcons.Dynamo, "Динамо дают больше тока при том же ходе колеса.", l => $"{100f * (1f + CoilStep * l):0} %");
         Add("rotor", "Магнитный ротор", dynamo, 1, 2f, 4.4f, 1200, 1, ToolIcons.RotorSteel, "Стальной ротор: в полтора раза больше тока. Ставится в готовое динамо, нужна сталь.");
     }
@@ -191,6 +194,8 @@ public partial class Upgrades
                 case Mat.Bronze: return byId["bronze"];
                 case Mat.Metal: return byId["iron"];
                 case Mat.Steel: return byId["steel"];
+                case Mat.Aluminium: return byId["aluminium"];
+                case Mat.CokeRod: case Mat.GraphiteRod: return byId["arc"];
             }
         }
         switch (it.kind)
@@ -210,6 +215,8 @@ public partial class Upgrades
             case BuildCatalog.Kind.Mirrors: return byId["mirrors"];
             case BuildCatalog.Kind.Cooler: return byId["cooler"];
             case BuildCatalog.Kind.Gate: return byId["gate"];
+            case BuildCatalog.Kind.Knife: case BuildCatalog.Kind.Electrode: return byId["arc"];
+            case BuildCatalog.Kind.WindTurbine: return byId["wind"];
             case BuildCatalog.Kind.Signal: return byId["signals"];
             case BuildCatalog.Kind.Device: return byId[SignalSystem.Golden(it.device) ? "logic" : "signals"];
             case BuildCatalog.Kind.Valve: return byId[it.filter ? "valveFilter" : "valve"];

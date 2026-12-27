@@ -6,6 +6,8 @@ using UnityEngine;
 /// - Column: 8 x 32 cubes, a boiler at the bottom that the player heats from below by whatever burns: its bottom are real cubes
 ///   and it reads their temperature. Oil comes by a pipe on one side; gas, petrol, diesel and fuel oil go out on the other,
 ///   the lightest highest, 1 : 2 : 3 : 4. Any outlet that is full stops it. Boiling takes its heat from the bottom.
+///   Fuel oil can go through once more, hotter: petrol, oil to grease with and coke, a third of each. The oil leaves where
+///   diesel does, coke by a port of its own at the bottom. What comes first in the tank is boiled first.
 /// - Burner: 4 x 2 cubes, fuel by a pipe, flames as wide as itself that heat the first solid over them (FlameK).
 ///   It can hold a temperature: under a column it does so by itself.
 public partial class MachineSystem
@@ -14,16 +16,24 @@ public partial class MachineSystem
     /// From the bottom up, as the outlets are: what ten cubes of oil make.
     public static readonly int[] Fractions = { Mat.Mazut, Mat.Diesel, Mat.Petrol, Mat.OilGas };
     public static readonly int[] Shares = { 4, 3, 2, 1 };
+    /// The same of fuel oil, in thirds; the first is coke and no liquid.
+    static readonly int[] Again = { Mat.Coke, Mat.LubeOil, Mat.Petrol, 0 };
+    public struct Boil { public float warm, best, hot; }        // °C: nothing under, all it can from, spoils over
+    static readonly Boil OilBoil = new Boil { warm = ColumnWarm, best = ColumnBest, hot = ColumnHot }, MazutBoil = new Boil { warm = 440f, best = 500f, hot = 580f };
+    public static Boil BoilOf(int feed) => feed == Mat.Mazut ? MazutBoil : OilBoil;
+    /// What the outlet k gives now.
+    public static int Makes(int feed, int k) => feed == Mat.Mazut ? Again[k] : Fractions[k];
     static readonly int[] OutletY = { 4, 12, 20, 28 };
     static readonly float[] OutTemp = { 120f, 90f, 60f, 40f };          // they have warmed the oil that comes in
     public const float ColumnWarm = 340f, ColumnBest = 400f, ColumnHot = 480f, ColumnRate = 4f, SettleSeconds = 10f, BoilHeat = 900f;
-    const int ColumnBatch = 20, ColumnTank = 100, OilTank = 60, FuelTank = 40;
+    const int ColumnBatch = 20, MazutBatch = 21, ColumnTank = 100, OilTank = 60, FuelTank = 40, CokeRoom = 30;
+    static readonly (int x, int y, int dir, bool output)[] ColumnPorts = { (ColumnW - 1, 1, 3, true) };        // coke
     public const float BurnerPower = 12000f;        // heat a second at full flame: as 60 cubes of burning lump coal
     const float BurnerSpan = 40f;                   // the flame goes down over the last degrees before its limit
     public const int LimitAuto = 0, LimitNone = -1;
 
     /// What burns in it: the flame's temperature and the heat of a cube (coal: 40000).
-    public static readonly (int mat, float flame, float heat)[] Fuels = { (Mat.Mazut, 1700f, 44000f), (Mat.OilGas, 1900f, 30000f), (Mat.Petrol, 1950f, 36000f), (Mat.Diesel, 2000f, 40000f) };
+    public static readonly (int mat, float flame, float heat)[] Fuels = { (Mat.Mazut, 1700f, 44000f), (Mat.LubeOil, 1800f, 42000f), (Mat.OilGas, 1900f, 30000f), (Mat.Ethylene, 1950f, 30000f), (Mat.Petrol, 1950f, 36000f), (Mat.Diesel, 2000f, 40000f) };
     static (int mat, float flame, float heat) FuelOf(int mat) => Array.Find(Fuels, f => f.mat == mat);
 
     readonly List<FluidSim.FlameGpu> flames = new List<FluidSim.FlameGpu>();
@@ -35,7 +45,7 @@ public partial class MachineSystem
         int near = m.mirrored ? 3 : 1, far = 4 - near;
         if (m.kind == MachineKind.Column)
         {
-            m.fluids.Add(new FluidPort { at = new Vector2Int(m.origin.x + (m.mirrored ? ColumnW : 0), m.origin.y + 5), dir = near, mask = 1ul << Mat.Oil, cap = OilTank, name = "Нефть" });
+            m.fluids.Add(new FluidPort { at = new Vector2Int(m.origin.x + (m.mirrored ? ColumnW : 0), m.origin.y + 5), dir = near, mask = 1ul << Mat.Oil | 1ul << Mat.Mazut, cap = OilTank, name = "Нефть или мазут" });
             for (int k = 0; k < Fractions.Length; k++)
                 m.fluids.Add(new FluidPort { at = new Vector2Int(m.origin.x + (m.mirrored ? 0 : ColumnW), m.origin.y + OutletY[k]), dir = far, output = true, cap = ColumnTank, head = 5f, name = MaterialDB.Names[Fractions[k]] });
         }
@@ -64,38 +74,52 @@ public partial class MachineSystem
         }
         c.temp = (c.at[0] + c.at[1] + c.at[2]) / 3f;
         var oil = m.fluids[0].tank;
-        bool hot = c.temp >= ColumnWarm;
-        c.over = c.temp > ColumnHot;
+        int feed = c.Feed = oil.First != 0 ? oil.First : c.Feed, have = oil.Of(feed), batch = feed == Mat.Mazut ? MazutBatch : ColumnBatch;
+        string name = MaterialDB.Names[feed].ToLowerInvariant();
+        var b = BoilOf(feed);
+        bool hot = c.temp >= b.warm;
+        c.over = c.temp > b.hot;
         c.settled = Mathf.Clamp(c.settled + (hot && oil.Total > 0 ? dt : hot ? 0f : -dt), 0f, SettleSeconds);
         int full = -1;
-        for (int k = 0; k < Fractions.Length; k++) if (m.fluids[1 + k].tank.Total + ColumnBatch > m.fluids[1 + k].cap) full = k;
-        if (!hot) { c.status = $"Холодная: {c.temp:0} °C, нефть кипит с {ColumnWarm:0}. Грейте дно снизу"; return; }
-        if (full >= 0) { m.lacks = $"Колонна стоит: {MaterialDB.Names[Fractions[full]].ToLowerInvariant()} некуда девать"; c.status = $"<color=#ffc060>{MaterialDB.Names[Fractions[full]]} некуда девать</color>: выход полон, колонна стоит"; return; }
-        if (oil.Total < ColumnBatch && c.budget < 1f) { c.status = "Горячая, ждёт нефти"; return; }
+        for (int k = 0; k < Fractions.Length; k++) if (Full(m, feed, k)) full = k;
+        if (!hot) { c.status = $"Холодная: {c.temp:0} °C, {name} кипит с {b.warm:0}. Грейте дно снизу"; return; }
+        if (full >= 0) { string what = MaterialDB.Names[Makes(feed, full)]; m.lacks = $"Колонна стоит: {what.ToLowerInvariant()} некуда девать"; c.status = $"<color=#ffc060>{what} некуда девать</color>: выход полон, колонна стоит"; return; }
+        if (have < batch && c.budget < 1f) { c.status = "Горячая, ждёт нефти или мазута"; return; }
         if (c.settled < SettleSeconds) { c.status = $"Пары расходятся по тарелкам: {Mathf.CeilToInt(SettleSeconds - c.settled)} с"; return; }
-        float rate = ColumnRate * Mathf.Lerp(0.1f, 1f, (c.temp - ColumnWarm) / (ColumnBest - ColumnWarm));
-        c.budget = Mathf.Min(c.budget + rate * FluidSim.PartPerCube * dt, ColumnBatch * 2f);
+        float rate = ColumnRate * Mathf.Lerp(0.1f, 1f, (c.temp - b.warm) / (b.best - b.warm));
+        c.budget = Mathf.Min(c.budget + rate * FluidSim.PartPerCube * dt, batch * 2f);
         c.boil += rate * BoilHeat * dt;
-        while (c.budget >= ColumnBatch && oil.Total >= ColumnBatch)
+        while (c.budget >= batch && have >= batch)
         {
-            for (int left = ColumnBatch; left > 0;) left -= oil.Take(left, out _, out _);
-            c.budget -= ColumnBatch;
-            // too hot: the light ones crack and half of them ends as fuel oil
-            int rest = ColumnBatch;
+            for (int left = batch; left > 0;) left -= oil.TakeOf(1ul << feed, left, out _, out _);
+            have -= batch;
+            c.budget -= batch;
+            // too hot: the light ones crack and half of them ends as fuel oil, or as coke
+            int rest = batch;
             for (int k = Fractions.Length - 1; k >= 0; k--)
             {
-                int n = k == 0 ? rest : ColumnBatch / 10 * Shares[k] / (c.over ? 2 : 1);
+                int made = Makes(feed, k);
+                if (made == 0) continue;
+                int n = k == 0 ? rest : (feed == Mat.Mazut ? batch / 3 : batch / 10 * Shares[k]) / (c.over ? 2 : 1);
                 rest -= n;
-                m.fluids[1 + k].tank.Put(Fractions[k], n, OutTemp[k]);
+                if (made != Mat.Coke) { m.fluids[1 + k].tank.Put(made, n, OutTemp[k]); continue; }
+                c.coke += n;
+                for (; c.coke >= FluidSim.PartPerCube; c.coke -= FluidSim.PartPerCube) m.output[Mat.Coke]++;
             }
-            c.made += ColumnBatch;
+            c.made += batch;
             c.now = rate;
             c.workedAt = GameClock.Now;
             bool room = true;
-            for (int k = 0; k < Fractions.Length; k++) room &= m.fluids[1 + k].tank.Total + ColumnBatch <= m.fluids[1 + k].cap;
+            for (int k = 0; k < Fractions.Length; k++) room &= !Full(m, feed, k);
             if (!room) break;
         }
-        c.status = c.over ? $"<color=#ff8060>Перегрев: {c.temp:0} °C</color> — лёгкого вдвое меньше, остальное в мазут" : $"Работает: {rate:0.0} куб./с";
+        c.status = c.over ? $"<color=#ff8060>Перегрев: {c.temp:0} °C</color> — лёгкого вдвое меньше, остальное {(feed == Mat.Mazut ? "в кокс" : "в мазут")}" : $"Работает: {name}, {rate:0.0} куб./с";
+    }
+
+    static bool Full(Machine m, int feed, int k)
+    {
+        int what = Makes(feed, k);
+        return what == Mat.Coke ? m.output[Mat.Coke] >= CokeRoom : what != 0 && m.fluids[1 + k].tank.Total + MazutBatch > m.fluids[1 + k].cap;
     }
 
     // ------------------------------------------------------------ the burner
@@ -108,7 +132,8 @@ public partial class MachineSystem
         {
             b.lookAt = GameClock.Now + 1f;
             var over = List.Find(o => o.kind == MachineKind.Column && o.origin.x <= cx && cx < o.origin.x + ColumnW && o.origin.y >= top && o.origin.y <= top + 10);
-            b.auto = over != null ? Mathf.RoundToInt((ColumnBest + ColumnHot) * 0.5f) : LimitNone;
+            var boil = BoilOf(over?.column.Feed ?? 0);
+            b.auto = over != null ? Mathf.RoundToInt((boil.best + boil.hot) * 0.5f) : LimitNone;
             sim.ReadBlock(cx, top, 1, 10, (mats, flags) =>
             {
                 int y = Array.FindIndex(mats, q => q != 0 && !MaterialDB.IsPowder((int)q));      // not the ash that fell on it
@@ -156,6 +181,7 @@ public partial class MachineSystem
     public void FlameEyes(List<Vector4> into)
     {
         foreach (var m in List) if (m.burner != null && m.burner.level > 0.02f) into.Add(new Vector4(m.origin.x + 1, m.origin.y + BurnerH, 26f, 0f));
+        ArcEyes(into);
     }
 
     public int FlamesLit { get { int s = 0; foreach (var m in List) if (m.burner != null && m.burner.level > 0.02f) s++; return s; } }
@@ -171,9 +197,10 @@ public partial class MachineSystem
         float fill = c.settled / SettleSeconds, run = c.rate / ColumnRate;
         // the boiler: oil that bubbles, red-hot bottom
         float oil = Mathf.Clamp01(m.fluids[0].tank.Total / (float)OilTank);
-        Color dark = MatColor(Mat.Oil);
+        Color dark = MatColor(c.Feed);
+        bool warm = c.temp >= BoilOf(c.Feed).warm;
         Gfx.Fill(Gfx.WorldRect(x + 4f, y + 5f, x + 12f, y + 5f + 7f * Mathf.Max(0.06f, oil)), new Color(dark.r, dark.g, dark.b, 0.95f));
-        if (c.temp > ColumnWarm && oil > 0f && Gfx.Ppc > 2f)
+        if (warm && oil > 0f && Gfx.Ppc > 2f)
             for (int k = 0; k < 6; k++)
             {
                 float t = Mathf.Repeat(GameClock.Now * (0.7f + 0.13f * k) + k * 0.37f, 1f), bx = x + 5f + k * 1.2f;
@@ -183,11 +210,14 @@ public partial class MachineSystem
         for (int k = 0; k < Fractions.Length; k++)
         {
             float wy = y + (OutletY[k] - 1) * Cube + (k == 0 ? 8f : 0f), rise = Mathf.Clamp01(fill * 4f - k);
-            Color col = MatColor(Fractions[k]);
+            int made = Makes(c.Feed, k), left = m.fluids[1 + k].tank.First;
+            if (made == Mat.Coke) { DrawCoke(m, x, wy); continue; }
+            if (left != 0) made = left;
+            Color col = made == 0 ? new Color(0.3f, 0.34f, 0.4f) : MatColor(made);
             float level = Mathf.Clamp01(m.fluids[1 + k].tank.Total / (float)ColumnTank);
             Gfx.Fill(Gfx.WorldRect(x + 4f, wy + 0.4f, x + 12f, wy + 0.4f + 4.6f), new Color(col.r, col.g, col.b, 0.16f + 0.22f * rise));
             Gfx.Fill(Gfx.WorldRect(x + 4f, wy + 0.4f, x + 12f, wy + 0.4f + 4.6f * level), new Color(col.r, col.g, col.b, 0.95f));
-            if (run > 0.02f && rise > 0f && Gfx.Ppc > 2f)
+            if (run > 0.02f && rise > 0f && made != 0 && Gfx.Ppc > 2f)
                 for (int d = 0; d < 3; d++)
                 {
                     float t = Mathf.Repeat(GameClock.Now * 0.8f + d * 0.33f + k * 0.21f, 1f);
@@ -197,7 +227,15 @@ public partial class MachineSystem
         // the gauge by the boiler
         float g = Mathf.InverseLerp(0f, 600f, c.temp);
         Gfx.Fill(Gfx.WorldRect(x + 1.0f, y + 5f, x + 2.4f, y + 13f), new Color(0.05f, 0.06f, 0.08f, 0.95f));
-        Gfx.Fill(Gfx.WorldRect(x + 1.3f, y + 5.2f, x + 2.1f, y + 5.2f + 7.6f * g), c.over ? new Color(1f, 0.35f, 0.2f) : c.temp >= ColumnWarm ? new Color(0.45f, 0.95f, 0.45f) : new Color(0.55f, 0.75f, 1f));
+        Gfx.Fill(Gfx.WorldRect(x + 1.3f, y + 5.2f, x + 2.1f, y + 5.2f + 7.6f * g), c.over ? new Color(1f, 0.35f, 0.2f) : warm ? new Color(0.45f, 0.95f, 0.45f) : new Color(0.55f, 0.75f, 1f));
+    }
+
+    /// Coke lies on the lowest tray and goes out below.
+    void DrawCoke(Machine m, float x, float y)
+    {
+        Color col = MatColor(Mat.Coke);
+        int n = Mathf.CeilToInt(m.output[Mat.Coke] / (float)CokeRoom * 16f);
+        for (int k = 0; k < n; k++) Gfx.Fill(Gfx.WorldRect(x + 4.1f + (k % 6) * 1.3f, y + 0.4f + k / 6 * 1.3f, x + 5.3f + (k % 6) * 1.3f, y + 1.6f + k / 6 * 1.3f), new Color(col.r, col.g, col.b, 1f) * (0.9f + 0.25f * (k * 7 % 3)));
     }
 
     void DrawBurner(Machine m)
@@ -218,50 +256,64 @@ public partial class MachineSystem
     void ColumnPanel(Machine m, GUIStyle title, GUIStyle small)
     {
         var c = m.column;
-        var r = PanelRect(m, 400f, 276f);
+        var r = PanelRect(m, 400f, 300f);
+        var w = BoilOf(c.Feed);
+        const float Most = 700f;
         GUI.Label(new Rect(r.x + 10, r.y + 6, r.width - 20, 22), "<b>Нефтяная колонна</b>", title);
         GUI.Label(new Rect(r.x + 10, r.y + 30, r.width - 20, 20), c.status, small);
-        // the thermometer of its bottom, 0..600
+        // the thermometer of its bottom
         var bar = new Rect(r.x + 14, r.y + 62, r.width - 28, 12);
-        float X(float t) => bar.x + bar.width * Mathf.Clamp01(t / 600f);
+        float X(float t) => bar.x + bar.width * Mathf.Clamp01(t / Most);
         Gfx.Fill(bar, new Color(0.25f, 0.32f, 0.42f));
-        Gfx.Fill(new Rect(X(ColumnWarm), bar.y, X(ColumnBest) - X(ColumnWarm), bar.height), new Color(0.35f, 0.55f, 0.30f));
-        Gfx.Fill(new Rect(X(ColumnBest), bar.y, X(ColumnHot) - X(ColumnBest), bar.height), new Color(0.35f, 0.78f, 0.35f));
-        Gfx.Fill(new Rect(X(ColumnHot), bar.y, bar.xMax - X(ColumnHot), bar.height), new Color(0.80f, 0.28f, 0.20f));
+        Gfx.Fill(new Rect(X(w.warm), bar.y, X(w.best) - X(w.warm), bar.height), new Color(0.35f, 0.55f, 0.30f));
+        Gfx.Fill(new Rect(X(w.best), bar.y, X(w.hot) - X(w.best), bar.height), new Color(0.35f, 0.78f, 0.35f));
+        Gfx.Fill(new Rect(X(w.hot), bar.y, bar.xMax - X(w.hot), bar.height), new Color(0.80f, 0.28f, 0.20f));
         Gfx.Frame(bar, new Color(0f, 0f, 0f, 0.8f));
         Gfx.Fill(new Rect(X(c.temp) - 2f, bar.y - 4f, 4f, bar.height + 8f), Color.white);
         GUI.Label(new Rect(Mathf.Clamp(X(c.temp) - 30, bar.x, bar.xMax - 60), bar.y - 19, 60, 16), $"<b>{c.temp:0} °C</b>", Middle(small));
-        foreach (float t in new[] { ColumnWarm, ColumnBest, ColumnHot }) GUI.Label(new Rect(X(t) - 20, bar.yMax + 2, 40, 16), $"<color=#aaa>{t:0}</color>", Middle(small));
+        foreach (float t in new[] { w.warm, w.best, w.hot }) GUI.Label(new Rect(X(t) - 20, bar.yMax + 2, 40, 16), $"<color=#aaa>{t:0}</color>", Middle(small));
         // what is in it: the lightest on top, as in the column
         float y = r.y + 100;
         for (int k = Fractions.Length; k >= 0; k--)
         {
             var f = m.fluids[k];
-            int mat = k == 0 ? Mat.Oil : Fractions[k - 1];
+            // what lies in an outlet, else what is going to
+            int mat = k == 0 ? c.Feed : f.tank.First != 0 ? f.tank.First : Makes(c.Feed, k - 1);
+            if (k == 1 && mat == Mat.Coke) mat = Mat.Mazut;
+            if (mat == 0) mat = Fractions[k - 1];
             Color col = MatColor(mat);
-            if (k == 0) y += 4;
-            GUI.Label(new Rect(r.x + 14, y, 150, 20), k == 0 ? "<b>Нефть</b> на входе" : $"<b>{MaterialDB.Names[mat]}</b> <color=#aaa>{Shares[k - 1] * 10}%</color>", small);
+            if (k == 0)
+            {
+                GUI.Label(new Rect(r.x + 14, y, 150, 20), $"<b>{MaterialDB.Names[Mat.Coke]}</b> <color=#aaa>{(c.Feed == Mat.Mazut ? "33%" : "из мазута")}</color>", small);
+                var box = new Rect(r.x + 160, y + 4, 90, 10);
+                Gfx.Fill(box, new Color(0f, 0f, 0f, 0.6f));
+                Gfx.Fill(new Rect(box.x, box.y, box.width * Mathf.Clamp01(m.output[Mat.Coke] / (float)CokeRoom), box.height), MatColor(Mat.Coke));
+                GUI.Label(new Rect(box.xMax + 8, y, 130, 20), m.output[Mat.Coke] >= CokeRoom ? "<color=#ffc060>полон — нужна лента</color>" : $"{m.output[Mat.Coke]} шт.", small);
+                y += 25;
+            }
+            string share = k == 0 ? "" : mat == Makes(c.Feed, k - 1) ? c.Feed == Mat.Mazut ? "33%" : $"{Shares[k - 1] * 10}%" : "";
+            GUI.Label(new Rect(r.x + 14, y, 150, 20), k == 0 ? $"<b>{MaterialDB.Names[mat]}</b> на входе" : $"<b>{MaterialDB.Names[mat]}</b> <color=#aaa>{share}</color>", small);
             var b = new Rect(r.x + 160, y + 4, 90, 10);
             Gfx.Fill(b, new Color(0f, 0f, 0f, 0.6f));
             Gfx.Fill(new Rect(b.x, b.y, b.width * Mathf.Clamp01(f.tank.Total / (float)f.cap), b.height), col);
-            bool full = k > 0 && f.tank.Total + ColumnBatch > f.cap;
+            bool full = k > 0 && f.tank.Total + MazutBatch > f.cap;
             GUI.Label(new Rect(b.xMax + 8, y, 130, 20), k == 0 ? (f.tank.Total == 0 ? "<color=#ffc060>пусто</color>" : $"{Fluid.Cubes(f.tank.Total)} куб.") : f.blocked != null ? $"<color=#ffc060>{(f.blocked.StartsWith("Труба") ? "труба не течёт" : "слишком горяч")}</color>" : full ? "<color=#ffc060>полон — нужна труба</color>" : $"{Fluid.Cubes(f.tank.Total)} куб.", small);
             y += 21;
         }
-        GUI.Label(new Rect(r.x + 10, r.yMax - 60, r.width - 20, 22), "<color=#aaa>Лишний газ сожжёт открытый конец трубы</color>", small);
+        GUI.Label(new Rect(r.x + 10, r.yMax - 60, r.width - 20, 22), "<color=#aaa>Лишний газ сожжёт открытый конец трубы под небом</color>", small);
         if (GUI.Button(new Rect(r.xMax - 110, r.yMax - 34, 100, 26), "Закрыть")) Selected = null;
     }
 
-    static readonly (string name, int limit)[] Limits = { ("Сама", LimitAuto), ("110 °C", 110), ("430 °C", 430), ("1200 °C", 1200), ("Без предела", LimitNone) };
+    static readonly (string name, int limit)[] Limits = { ("Сама", LimitAuto), ("110 °C", 110), ("200 °C", 200), ("430 °C", 430), ("540 °C", 540), ("1200 °C", 1200), ("Без предела", LimitNone) };
 
     void BurnerPanel(Machine m, GUIStyle title, GUIStyle small)
     {
         var b = m.burner;
-        var r = PanelRect(m, 400f, 168f);
+        var r = PanelRect(m, 500f, 168f);
         GUI.Label(new Rect(r.x + 10, r.y + 6, r.width - 20, 22), "<b>Горелка</b>", title);
         GUI.Label(new Rect(r.x + 10, r.y + 30, r.width - 20, 20), b.status, small);
         int mat = m.fluids[0].tank.First != 0 ? m.fluids[0].tank.First : b.heat > 0f ? b.fuel : 0;
-        GUI.Label(new Rect(r.x + 10, r.y + 50, r.width - 20, 20), mat == 0 ? "<color=#aaa>Топливо: мазут, газ, бензин или дизель</color>" : $"<color=#aaa>{MaterialDB.Names[mat]}, пламя {FuelOf(mat).flame:0} °C, в баке {Fluid.Cubes(m.fluids[0].tank.Total)} куб.</color>", small);
+        GUI.Label(new Rect(r.x + 10, r.y + 50, r.width - 20, 20), mat == 0 ? "<color=#aaa>Топливо: мазут, масло, газ, бензин или дизель</color>" : $"<color=#aaa>{MaterialDB.Names[mat]}, пламя {FuelOf(mat).flame:0} °C, в баке {Fluid.Cubes(m.fluids[0].tank.Total)} куб.</color>", small);
         GUI.Label(new Rect(r.x + 10, r.y + 74, r.width - 20, 20), b.above < 0 ? "Греть до <color=#aaa>(над ней пока ничего нет)</color>:" : $"Греть до <color=#aaa>(сейчас над ней {b.temp:0} °C)</color>:", small);
         float w = (r.width - 20f - 4f * (Limits.Length - 1)) / Limits.Length;
         for (int k = 0; k < Limits.Length; k++)
@@ -281,6 +333,8 @@ public partial class MachineSystem
 
 public class Column
 {
+    public int Feed = Mat.Oil;                          // what it boils, or did last
+    public float coke;                                  // particles short of a cube
     public float temp = 20f, settled, budget, rate;     // rate: cubes a second, smoothed, for people
     public float boil;                                  // heat it has used and not yet taken from its bottom
     public bool over;

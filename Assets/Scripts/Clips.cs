@@ -100,6 +100,9 @@ public static class Films
         ["gate"] = "Балка держит песок; потяните её мышью — высыплется",
         ["mirrors"] = "Наведите на котёл: солнце медленно греет воду",
         ["cooler"] = "Слева вода остывает, справа греется",
+        ["windTurbine"] = "Чем выше и просторнее, тем больше тока",
+        ["knife"] = "Рубильник включён, просвет до 6 кубов — горит дуга",
+        ["electrode"] = "Под дугой боксит становится алюминием",
         ["signal"] = "Рычаг, провод — и заслонка слушается сигнала",
         ["deviceHeat"] = "Вода холодная — горелка горит, нагрелась — погасла",
         ["deviceMatter"] = "Песок дошёл до отметки — заслонка закрылась",
@@ -379,7 +382,7 @@ public partial class SandboxApp
                     Fill(x - 24, y + 15, 14, 7, Mat.Water);
                     build.PlacePipe(new Vector2Int(x - 13, y + 17), new Vector2Int(x + 14, y + 17), Mat.Copper);
                     build.PlacePipe(new Vector2Int(x + 14, y + 17), new Vector2Int(x + 14, y + 12), Mat.Copper);
-                    build.PlaceTap(new Vector2Int(x, y + 17), PipeSystem.AllLiquids, false);
+                    build.PlaceTap(new Vector2Int(x, y + 17), PipeSystem.AllFluids, false);
                     var d = signals.Add(new Vector2Int(x + 2, y + 5), DeviceKind.Matter, null);
                     d.set.mask = 1ul << Mat.Water; d.set.at = 1f; d.set.eye = new Vector2Int(x + 11, y + 4) - d.Mid;
                     signals.Connect(d, new Vector2(x, y + 17) * C);
@@ -443,6 +446,38 @@ public partial class SandboxApp
                     machines.Add(MachineKind.CoolerSide, new Vector2Int(x - 2, y), 0, Mat.Steel);
                     Fill(x - 11, y, 9, 6, Mat.Water); Fill(x + 2, y, 9, 6, Mat.Water);
                 } },
+            ["windTurbine"] = new Scene { mid = new Vector2(x + 2, y + 32), wide = 112, warm = 8f, step = 5,
+                build = () =>
+                {
+                    Ground();
+                    machines.Add(MachineKind.WindTurbine, new Vector2Int(x - 24, y), 0, Mat.Aluminium);
+                    var cell = machines.Add(MachineKind.Accumulator, new Vector2Int(x + 6, y), 0, Mat.Metal);
+                    machines.Add(MachineKind.WindTurbine, new Vector2Int(x + 22, y), 0, Mat.Aluminium);
+                    build.Free = false;
+                    foreach (var m in machines.List) if (m != cell) power.AddWire(PowerSystem.ClampOf(m).Value, PowerSystem.ClampOf(cell).Value);
+                } },
+            ["knife"] = new Scene { mid = new Vector2(x, y + 9), wide = 44, warm = 3f, step = 5,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 18, y, 2, 12, Mat.Stone); Fill(x + 16, y, 2, 12, Mat.Stone);
+                    Fill(x - 18, y + 12, 15, 2, Mat.Steel); Fill(x + 3, y + 12, 15, 2, Mat.Steel);
+                    var m = machines.Add(MachineKind.Knife, new Vector2Int(x - 2, y), 0, Mat.Copper);
+                    machines.Attach(m, 0, new Vector2Int(x - 9, y + 12)); machines.Attach(m, 1, new Vector2Int(x + 9, y + 12));
+                },
+                live = Both(Once(0.8f, () => machines.Throw(machines.List[0])), Once(4f, () => machines.Throw(machines.List[0]))) },
+            ["electrode"] = new Scene { mid = new Vector2(x + 2, y + 12), wide = 58, warm = 6f, step = 16,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 9, y, 24, 2, Mat.GraphiteRod); Fill(x - 9, y + 2, 1, 9, Mat.Stone); Fill(x + 14, y + 2, 1, 9, Mat.Stone);
+                    Fill(x - 8, y + 2, 22, 5, Mat.MoltenBauxite);
+                    for (int k = 0; k < 3; k++) machines.Add(MachineKind.Electrode, new Vector2Int(x - 5 + k * 6, y + 6), 0, Mat.CokeRod);
+                    Fill(x - 12, y + 22, 30, 2, Mat.Steel);
+                    var m = machines.Add(MachineKind.Knife, new Vector2Int(x - 20, y), 0, Mat.Copper);
+                    machines.Attach(m, 0, new Vector2Int(x - 10, y + 22)); machines.Attach(m, 1, new Vector2Int(x - 9, y));
+                },
+                live = Once(-3f, () => machines.Throw(machines.List.Find(m => m.knife != null))) },
             ["signal"] = new Scene { mid = new Vector2(x, y + 9), wide = 40, warm = 2f, step = 6,
                 build = () =>
                 {

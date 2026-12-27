@@ -53,6 +53,10 @@ public partial class SandboxApp
         yield return Ticks(0.4f);
         Snap("all");
         yield return Ticks(0.3f);
+        web.TestView(new Vector2(0f, 520f), 0.72f);     // and what is below the edge of the screen
+        yield return Ticks(0.4f);
+        Snap("low");
+        yield return Ticks(0.3f);
         ToggleWeb();
 
         // 2. the levels at work, against the first level

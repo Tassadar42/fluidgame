@@ -199,7 +199,7 @@ public partial class SignalSystem
         style = small;
         field ??= new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
         button ??= new GUIStyle(GUI.skin.button) { fontSize = 12, richText = true, padding = new RectOffset(2, 2, 2, 2) };
-        float W = d.kind == DeviceKind.Matter ? 580f : 420f;
+        float W = d.kind == DeviceKind.Matter ? Ui.H < 760f ? Mathf.Min(1020f, Ui.W - 16f) : 580f : 420f;
         var anchor = Ui.ToUi(d.Center + new Vector2(0, Side * Cube * 0.5f));
         p = Ui.Clamp(new Rect(anchor.x - W * 0.5f, anchor.y - panelH - 10f, W, panelH));
         Panel = p;
@@ -242,8 +242,7 @@ public partial class SignalSystem
                 Text(d.known ? $"Сейчас нашёл: <b>{d.read:0}</b> из {s.side * s.side} куб." : "Ещё не смотрел");
                 s.side = Pick(s.side / 2, "1 куб", "3×3 куба", "5×5 кубов") * 2 + 1;
                 Marks(s, 1f, 0f, 25f, "куб.");
-                ValveSystem.FuelButton(new Rect(p.x + 10, y, 120, 20), ref s.mask, ValveSystem.Listed);
-                y += 26;
+                ValveSystem.FuelButton(new Rect(p.xMax - 266, y, 120, 18), ref s.mask, ValveSystem.Listed);
                 y = valves.Group("Сыпучие", ValveSystem.Loose, ref s.mask, p, y, style, matColors);
                 y = valves.Group("Жидкие", ValveSystem.Liquids, ref s.mask, p, y, style, matColors);
                 y = valves.Group("Газообразные", ValveSystem.Gases, ref s.mask, p, y, style, matColors);

@@ -36,13 +36,13 @@ public partial class FluidSim : IDisposable
         HeatA, HeatB, HeatDelta, WheelBuf, WheelTorque, WheelTemp, StatsBuf, ProbeBuf, SkyRaw, SkyMax, HardTop,
         TileMark, TileKeep, TileAct, ActiveTiles, TileArgs, CollectBuf, Surface, HotGround,
         AirRho, AirRhoB, AirTB, AirP, AirVel, AirVelB, AirPart, OpBuf, ConvList, DropMask, ValveMasks, PortList, PortResult,
-        SinkList, SinkTiles, SinkResult, SpoutList, SpoutResult, LevelList, LevelResult, FlameList, RayList, RayResult, CoolList, CoolResult, BoltList, BoltResult, SenseList, SenseResult, Reveal, BlockSum, BlockOut;
+        SinkList, SinkTiles, SinkResult, SpoutList, SpoutResult, LevelList, LevelResult, FlameList, RayList, RayResult, CoolList, CoolResult, BoltList, BoltResult, SenseList, SenseResult, ArcList, ArcResult, Reveal, BlockSum, BlockOut;
     ComputeBuffer[] allBuffers;
 
     readonly int kClearB, kExt, kScanB, kScanT, kScanA, kScatter, kFinalize, kCopyBack, kDens, kForces, kInteg, kWheel, kUpdateArgs,
         kHDep, kHInit, kHDiff, kHFin, kHApply, kMelt, kBrushC, kBrushP, kSpawn,
         kStatsP, kStatsC, kProbe, kSkyRaw, kSkyMax, kHardTop, kReset, kResetAir, kTileReset, kTileBuild, kTileArgs,
-        kAirP, kAirV, kAirA, kAirC, kAirF, kPowder, kWheelHeat, kMine, kGrab, kDrop, kGrabFluid, kDropFluid, kConvert, kConveyor, kBurn, kPort, kSink, kSpout, kLevel, kFlame, kSun, kCool, kGate, kSense, kSight, kLamp, kLampHeat, kRain, kRest, kCopyBlock;
+        kAirP, kAirV, kAirA, kAirC, kAirF, kPowder, kWheelHeat, kMine, kGrab, kDrop, kGrabFluid, kDropFluid, kConvert, kConveyor, kBurn, kPort, kSink, kSpout, kLevel, kFlame, kSun, kCool, kGate, kSense, kSight, kLamp, kLampHeat, kRain, kRest, kCopyBlock, kArc;
 
     /// Valves: their cubes carry the valve id (CellFlags bits 16..23); ValveMasks[id] = materials let through.
     public const int MaxValves = 256;
@@ -62,11 +62,12 @@ public partial class FluidSim : IDisposable
     public const int SinkStride = 1 + 2 * Mat.Count, MaxSpouts = 64, MaxLevels = 128;
     public const int MaxFlames = 128;
     public struct FlameGpu { public int x0, x1, y; public float heat, temp; }                                  // see FlameK
-    public const int MaxRays = 256, MaxCoolers = 64, MaxBolts = 64, MaxSenses = 256;
+    public const int MaxRays = 256, MaxCoolers = 64, MaxBolts = 64, MaxSenses = 256, MaxArcs = 32;
     public struct RayGpu { public int x0, x1, y; public float heat; public Vector2 to; public float limit; }           // see SunK
     public struct CoolGpu { public int cx0, cy0, cx1, cy1, hx0, hy0, hx1, hy1; public float heat, own, span, coldest, hottest; }   // see CoolK
     public struct BoltGpu { public int x, y, dx, dy, mode, mat, flags; }                                               // see GateK
     public struct SenseGpu { public int x, y, side; public uint solid, mask0, mask1; }                                 // see SenseK
+    public struct ArcGpu { public int ax, ay, bx, by; public float heat, limit, melt, radius; }                        // see ArcK
     public struct SpoutGpu { public int x0, y0, x1, y1, mat; public uint count; public float temp, full, vx, vy; }     // see SpoutK
 
     /// Heat tool: heat one click gives per cube volume, and the temperature it stops at (enough to light wood,
@@ -209,8 +210,8 @@ public partial class FluidSim : IDisposable
         SinkTiles = new ComputeBuffer(TilesW * TilesH, 8);
         SpoutList = new ComputeBuffer(MaxSpouts, Marshal.SizeOf<SpoutGpu>());
         SpoutResult = new ComputeBuffer(MaxSpouts, 4);
-        LevelList = new ComputeBuffer(MaxLevels, 8);
-        LevelResult = new ComputeBuffer(MaxLevels, 12);
+        LevelList = new ComputeBuffer(MaxLevels, 16);
+        LevelResult = new ComputeBuffer(MaxLevels, 16);
         FlameList = new ComputeBuffer(MaxFlames, Marshal.SizeOf<FlameGpu>());
         RayList = new ComputeBuffer(MaxRays, Marshal.SizeOf<RayGpu>());
         RayResult = new ComputeBuffer(MaxRays, 8);
@@ -220,6 +221,8 @@ public partial class FluidSim : IDisposable
         BoltResult = new ComputeBuffer(MaxBolts, 4);
         SenseList = new ComputeBuffer(MaxSenses, Marshal.SizeOf<SenseGpu>());
         SenseResult = new ComputeBuffer(MaxSenses, 8);
+        ArcList = new ComputeBuffer(MaxArcs, Marshal.SizeOf<ArcGpu>());
+        ArcResult = new ComputeBuffer(MaxArcs, 4);
         Reveal = new ComputeBuffer(Cubes, 4);
         BlockSum = new ComputeBuffer(256, 4);
         BlockOut = new ComputeBuffer(ReadCubesMax, 8);
@@ -227,7 +230,7 @@ public partial class FluidSim : IDisposable
             Counters, Args, Mats, Reactions, CellMat, CellTemp, CellFlags, BucketCount, BucketStart, HeatAccum, HeatCell,
             HeatA, HeatB, HeatDelta, WheelBuf, WheelTorque, WheelTemp, StatsBuf, ProbeBuf, SkyRaw, SkyMax, HardTop,
             TileMark, TileKeep, TileAct, ActiveTiles, TileArgs, CollectBuf, Surface, HotGround,
-            AirRho, AirRhoB, AirTB, AirP, AirVel, AirVelB, AirPart, OpBuf, ConvList, DropMask, ValveMasks, PortList, PortResult, SinkList, SinkTiles, SinkResult, SpoutList, SpoutResult, LevelList, LevelResult, FlameList, RayList, RayResult, CoolList, CoolResult, Reveal, LampList, BlockSum, BlockOut };
+            AirRho, AirRhoB, AirTB, AirP, AirVel, AirVelB, AirPart, OpBuf, ConvList, DropMask, ValveMasks, PortList, PortResult, SinkList, SinkTiles, SinkResult, SpoutList, SpoutResult, LevelList, LevelResult, FlameList, RayList, RayResult, CoolList, CoolResult, ArcList, ArcResult, Reveal, LampList, BlockSum, BlockOut };
         OpBuf.SetData(new int[(OpSlots + 1) * OpStride]);
 
         Mats.SetData(MatTable);
@@ -302,11 +305,12 @@ public partial class FluidSim : IDisposable
         kRain = cs.FindKernel("RainK");
         kRest = cs.FindKernel("RestGrid");
         kCopyBlock = cs.FindKernel("CopyBlockK");
+        kArc = cs.FindKernel("ArcK");
 
         foreach (int k in new[] { kClearB, kExt, kScanB, kScanT, kScanA, kScatter, kFinalize, kCopyBack, kDens, kForces, kInteg, kWheel,
                      kUpdateArgs, kHDep, kHInit, kHDiff, kHFin, kHApply, kMelt, kBrushC, kBrushP, kSpawn,
                      kStatsP, kStatsC, kProbe, kSkyRaw, kSkyMax, kHardTop, kReset, kResetAir, kTileReset, kTileBuild, kTileArgs,
-                     kAirP, kAirV, kAirA, kAirC, kAirF, kPowder, kWheelHeat, kMine, kGrab, kDrop, kGrabFluid, kDropFluid, kConvert, kConveyor, kBurn, kPort, kSink, kSpout, kLevel, kFlame, kSun, kCool, kGate, kSense, kSight, kLamp, kLampHeat, kRain, kRest, kCopyBlock })
+                     kAirP, kAirV, kAirA, kAirC, kAirF, kPowder, kWheelHeat, kMine, kGrab, kDrop, kGrabFluid, kDropFluid, kConvert, kConveyor, kBurn, kPort, kSink, kSpout, kLevel, kFlame, kSun, kCool, kGate, kSense, kSight, kLamp, kLampHeat, kRain, kRest, kCopyBlock, kArc })
             BindAll(k);
         SetConstants();
         InitSnap();
@@ -386,6 +390,8 @@ public partial class FluidSim : IDisposable
         cs.SetBuffer(k, "BoltResult", BoltResult);
         cs.SetBuffer(k, "SenseList", SenseList);
         cs.SetBuffer(k, "SenseResult", SenseResult);
+        cs.SetBuffer(k, "ArcList", ArcList);
+        cs.SetBuffer(k, "ArcResult", ArcResult);
         cs.SetBuffer(k, "SpoutResult", SpoutResult);
         cs.SetBuffer(k, "LevelList", LevelList);
         cs.SetBuffer(k, "LevelResult", LevelResult);
@@ -431,6 +437,9 @@ public partial class FluidSim : IDisposable
         cs.SetFloat("Heft", 1.5f);           // gold dropped from 25 cubes splashes 8 cubes high, water 16; at 0 it was 13 (-flowtest)
         cs.SetFloat("HeftFrom", 15f);        // a fall of a cube. Lower, and it holds up the melt in a furnace: half as much steel, or none (-steeltest)
         cs.SetFloat("WallGrip", 6e-5f);
+        cs.SetFloat("ValveRun", 64f);
+        cs.SetFloat("SetCold", 600f);
+        cs.SetFloat("SetSpeed", 6f);
         cs.SetFloat("GravityY", -Gravity);
         cs.SetFloat("MaxSpeed", 0.5f / Dt);                  // at most half a unit per substep
         cs.SetFloat("ParticleRadius", 0.2f * H);
@@ -541,6 +550,18 @@ public partial class FluidSim : IDisposable
         CoolList.SetData(list, 0, 0, n);
         cs.Dispatch(kCool, n, 1, 1);
         if (done != null) AsyncGPUReadback.Request(CoolResult, n * 16, 0, r => done(r.hasError ? null : r.GetData<Vector4>().ToArray()));
+    }
+
+    /// Electric arcs, right now (ArcK); what they make of a melt around them comes with the next step (HeatApply). done, if any:
+    /// the hottest cube each of them touches.
+    public void RunArcs(List<ArcGpu> list, Action<float[]> done)
+    {
+        int n = Mathf.Min(list.Count, MaxArcs);
+        cs.SetInt("ArcCount", n);
+        if (n == 0) return;
+        ArcList.SetData(list, 0, 0, n);
+        cs.Dispatch(kArc, n, 1, 1);
+        if (done != null) AsyncGPUReadback.Request(ArcResult, n * 4, 0, r => done(r.hasError ? null : r.GetData<float>().ToArray()));
     }
 
     /// Bolts of gates go one cube on or back, right now (GateK). done: 1 for each that has.
@@ -1270,12 +1291,15 @@ public partial class FluidSim : IDisposable
 
     /// How high the liquid stands around free ends of pipes: done(surface, 1 wet / 0 dry / -1 walled in) or done(null).
     public const int LevelSkin = 65536;     // added to x of a point: only how hot the liquid is there (LEVEL_SKIN)
-    public void RunLevels(List<Vector2Int> at, Action<Vector3[]> done)
+    struct Vector4Int { public int x, y, z, w; public Vector4Int(int x, int y, int z, int w) { this.x = x; this.y = y; this.z = z; this.w = w; } }
+    readonly Vector4Int[] levels = new Vector4Int[MaxLevels];
+    public void RunLevels(List<(Vector2Int at, ulong gases)> at, Action<Vector4[]> done)
     {
         int n = Mathf.Min(at.Count, MaxLevels);
-        LevelList.SetData(at, 0, 0, n);
+        for (int i = 0; i < n; i++) levels[i] = new Vector4Int(at[i].at.x, at[i].at.y, (int)(uint)at[i].gases, (int)(uint)(at[i].gases >> 32));
+        LevelList.SetData(levels, 0, 0, n);
         cs.Dispatch(kLevel, n, 1, 1);
-        AsyncGPUReadback.Request(LevelResult, n * 12, 0, r => done(r.hasError ? null : r.GetData<Vector3>().ToArray()));
+        AsyncGPUReadback.Request(LevelResult, n * 16, 0, r => done(r.hasError ? null : r.GetData<Vector4>().ToArray()));
     }
 
     /// A cube shows this much of itself at least (0..1, SeenBy in SimCommon.hlsl), else it is hidden.

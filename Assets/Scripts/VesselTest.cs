@@ -88,7 +88,7 @@ public partial class SandboxApp
         DevSee(x, y + 28, 2.35f);
 
         // a sensor in the basin closes the way to the fountain
-        build.PlaceTap(P(-50, 40), PipeSystem.AllLiquids, false);
+        build.PlaceTap(P(-50, 40), PipeSystem.AllFluids, false);
         var tap = pipes.TapAt((Vector2)P(-50, 40) * C);
         var eye = signals.Add(P(-52, 8), DeviceKind.Matter, null);
         eye.set.mask = 1ul << Mat.Water; eye.set.side = 1; eye.set.at = 1f; eye.set.gap = 0f;
@@ -125,7 +125,7 @@ public partial class SandboxApp
         yield return Ticks(0.3f);
         Shot("panel");
         yield return Ticks(0.3f);
-        pipes.SelectedTap = pipes.Taps.First(t => t.mask != PipeSystem.AllLiquids);
+        pipes.SelectedTap = pipes.Taps.First(t => t.mask != PipeSystem.AllFluids);
         DevSee(x + 50, y + 28, 5f);
         yield return Ticks(0.3f);
         Shot("tap");

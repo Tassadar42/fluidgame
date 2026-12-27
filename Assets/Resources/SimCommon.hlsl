@@ -2,7 +2,7 @@
 #define SIM_COMMON_INCLUDED
 
 // Shared between FluidSim.compute and FluidRender.compute. Keep in sync with Materials.cs.
-#define MAT_COUNT 72        // material masks are 64 bits (HasMat): from 64 on only cubes that never move
+#define MAT_COUNT 84        // material masks are 64 bits (HasMat): from 64 on only cubes that never move
 #define OP_STRIDE (2 * MAT_COUNT)   // counters in one OpBuf slot
 #define FLAG_FLUID 1
 #define FLAG_GAS 2
@@ -10,6 +10,7 @@
 #define FLAG_GRANULAR 8
 #define FLAG_POWDER 16      // grid cube that falls and piles up (with FLAG_SOLID)
 #define FLAG_CLEAR 32       // solid cube that lets light through
+#define FLAG_CONDUCTS 64    // electricity
 #define CELL_BUILT 1u       // CellFlags: placed by the player (collecting gives it back 1:1)
 #define CELL_CONVEYOR 2u    // CellFlags: conveyor belt cube, moves powders resting on it and drags liquids
 #define CELL_LEFT 4u        // CellFlags: the belt runs to the left (else to the right)
@@ -46,7 +47,7 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_COPPER 4
 #define MAT_TIN 5
 #define MAT_BRONZE 6
-#define MAT_DIRT 15
+#define MAT_DIRT 70
 #define MAT_WOOD 16
 #define MAT_LEAVES 17
 #define MAT_SAND 18
@@ -59,7 +60,10 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_LITTER 24
 #define MAT_COPPER_ORE 25
 #define MAT_TIN_ORE 26
-#define MAT_COAL 27
+#define MAT_COAL 74
+#define MAT_COKE 27
+#define MAT_GRAPHITE 49
+#define MAT_PLASTIC 54
 #define MAT_COAL_LUMP 28
 #define MAT_PLANKS 29
 #define MAT_IRON_INGOT 30     // ingots: 30 metal, 31 copper, 32 tin, 33 bronze
@@ -71,12 +75,18 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_STEEL 40
 #define MAT_STEEL_INGOT 41
 #define MAT_STEEL_SCRAP 42
-#define MAT_GOLD_VEIN 43
+#define MAT_IRON_VEIN 72
+#define MAT_GOLD_VEIN 73
+#define MAT_BAUXITE 36
+#define MAT_BAUXITE_VEIN 77
+#define MAT_ALUMINIUM 76
+#define MAT_ALUMINIUM_INGOT 48
+#define MAT_GRAPHITE_ROD 80
 #define MAT_GOLD_ORE 44
 #define MAT_GOLD 46
 #define MAT_GOLD_INGOT 47
-#define MAT_WATER_SAND 48
-#define MAT_OIL_ROCK 49
+#define MAT_WATER_SAND 71
+#define MAT_OIL_ROCK 75
 #define MAT_GLASS_INGOT 56
 #define MAT_CHARCOAL 57
 #define MAT_SLATE_RUBBLE 59   // rubble of the deep rocks, in their order: 59..62
@@ -120,6 +130,10 @@ struct MatProps
     float evaporate;  // liquids: 1/s, how fast a lone drop dries up at 20 C (see Drying)
     float wallShare;  // of a cube of it that a cube of a wall has cost
     float charT; float charSeconds; float charShare; int charTo;   // hot without air: see Smoulder
+    float reactT; float reactKeep;         // particles: from this temperature on they react, this share of them becomes the product
+    float fireT; float fireHeat;           // particles: burn by themselves when so hot (0 = do not), heat of each
+    int setTo; float setFrom; float setUpTo; float setSeconds; float setHeat;   // gas: sets into cubes of setTo, see HeatApply
+    int arcTo;                             // melt: what an arc from a coal electrode makes of it, see ArcK
 };
 
 // The price of a built cube in cubes of its material, as five bits: steps of a fourth root of two from 1.68 (1) down to
