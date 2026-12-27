@@ -31,10 +31,13 @@
 | разбор, снести | `Tool.Deconstruct` (X): только **построенное**, с возвратом цены |
 | нагрев, поджечь | `Tool.Ignite` (E); что зажигает уровень — `Upgrades.HeatCaps`, `HeatClicks`; цены — узел `heat` (`costs`) |
 | ремонт, починить, молоток | `Tool.Repair` (B), `Repair.cs`: `FindDamaged` (что и почём), `DrawDamaged` (рамки); кубы возвращает `Mend` в `MS`, `DrillSystem`, `ValveSystem`; узел `repair` |
+| георадар, разведка, просветить землю, проспектор | `Tool.Radar` (N), `Radar.cs`: ширина — `Widths`, перезарядка — `RadarRest`, скорость луча — `EyeSpeed`, сколько столб открыт — `Keeps`; открывает ядро `SightK` (`Scans`); цены — `RadarCosts` (`Upgrades.cs`); `-radartest` |
+| захват горячего | узел `hot`, `Upgrades.HotLiquids`, порог 100 °C — `PlayerTools.HotFrom`, на видеокарте — `GrabHot`; `-lavatest` |
 | зажать кнопку, скорость ударов, перезарядка | `PlayerTools.HitInterval`, `IgniteInterval` — игровые секунды; `Strike`, `Cool`, часы `clock` |
 | уведомления, журнал, лог, «внизу справа» | `Alerts.Tell` (случилось) и `Alerts.Trouble` (длится) — `Alerts.cs`; важность, звук, сколько видно — таблица `Rules`; вид и клики — `AlertPanel.cs`; иконка — `ToolIcons.Alert` |
 | тревога, пожар, мигает красным, сброс скорости | `Watch.cs`; что горит — `sim.Burning` из `StatsCells` (`ZoneAdd`), звук — `Sfx.Alarm` |
 | затопило ленту, вода мешает | `Watch.cs`, `sim.Afloat`; условие — `AfloatOverBelt` (`sim`) |
+| склад заполнился | `MS.Brim` (одна строка, снова — после разгрузки на `RoomAgain`), `Alerts.Kind.Storage`; `-alerttest`, `full=` |
 | слишком темно, копать в темноте | `PlayerTools.TooDark`, `Dark`, порог — `FluidSim.SeenLeast` |
 | склад кубиками, взять из склада крюком | `StorageView.cs` (раскладка — она же для крюка и карточки), `PlayerTools.FromStorage`, `MS.GoodsAt`, `TakeOut`; рисунок кубика — `BlockArt.cs` |
 | огонь внутри кучи, нижнее бревно горит | `AirDepth` в `BurnK` (`sim`), крутизна — `DeepSlow` (`FluidSim.cs`); `-heaptest` |
@@ -47,7 +50,7 @@
 | лесник, машина для деревьев, лебёдка | `MachineKind.Planter` (`Planter.cs`), дерево — `TreeGrowth` (`Trees.cs`) |
 | скорость роста деревьев | `Upgrades.Growth` (узел `growth`), применяется в `Planter.cs` |
 | питомник, саженцы | `MachineKind.Nursery`, `Mat.Sapling`, корпус 4×2 и порты `SawPorts`, отрисовка `DrawNursery` |
-| электричество, ток, провод, опора, аккумулятор, генератор, динамо, магнит, ватты | `PowerSystem.cs`: кто сколько даёт — `CouldMake`, раздел тока — `Share`, предел оборотов — `Rated`; постройка — `Wiring.cs`; задний слой — `BackLineK` (`ren`) |
+| электричество, ток, провод, опора, аккумулятор, генератор, динамо, магнит, ватты | `PowerSystem.cs`: кто сколько даёт — `CouldMake`, раздел тока — `Share`, предел оборотов — `Rated`, длина провода — `WireReach`; постройка — `Wiring.cs`; задний слой — `BackLineK` (`ren`) |
 | дозатор, ячейки, пропорция, «3:1» | `MachineKind.Doser` (`Doser.cs`): `want` — ячейки, запас `DoserAhead` партий, готовые наборы — `Mixes` |
 | сталь, уголь в тигле, науглероживание | `Dissolve(…)` в `MaterialDB.BuildReactions`, само превращение — `HeatApply` |
 | золото | строка `GoldVein` в `world.json`, свойства — `Materials.cs` |
@@ -76,6 +79,9 @@
 | засор, пробка в жёлобе | расплав, застывший в `Mat.Copper` и т.п.; выбивается «Сбором» |
 | жила, пласт, вкрапление руды | `WorldGen.Place`/`Grow`; глубины, размеры, частота — `world.json` (`WorldConfig`) |
 | богатая жила, истинная, сверкающая | флаг `CELL_RICH` на кубах обычной руды; плавление — заглушка `RICH_MELT`/`RichMeltT` (9999); остаток — `DrillSystem.RichLeft`; блёстки — `ShadeSolid` (`ren`) |
+| земля сыпучая, осыпается | `Mat.Dirt` — порошок в `Materials.cs`; чтобы новый мир не тёк — `WorldGen.Gentle` (склоны), `Shore` (камень у пещер); вид плотного грунта — `ren`; `-earthtest` |
+| лава под землёй, озёра лавы | `lava` в `world.json`, `WorldGen.Magma`, `LavaList`; почему не стынет — `FluidSim.HotGround`; `-lavatest` |
+| случайный мир, сид, зерно | `seed` в `world.json` (0 — случайный), `ScenePresets.Seed`, `-seed <n>`; тесты всегда берут `TestSeed` = 1234; `-seedtest <n>` |
 | дождь, туча, стена дождя | `Weather.cs` (когда, где, сколько), `RainK` (`sim`, капли), `RainOver`/`SkyColor` (`ren`, вид) |
 | песок под землёй, карман песка | `pockets` в `world.json`, `WorldGen.Fill` |
 | песок на дне, пляж | `lakes.sand` в `world.json`, `WorldGen.SandAt`/`Bed` |
@@ -102,7 +108,7 @@
 | датчик, сигнал, логика, автоматика, редстоун, «как в Factorio» | `SignalSystem` (`Signals.cs`), панели — `SignalArt.cs`, постройка — `Signaling.cs` |
 | гистерезис, «чтобы не щёлкал» | `Setup.gap`, «Запас до выключения» |
 | тревога, сирена, свой алерт | прибор `DeviceKind.Siren` → `Alerts.Trouble` |
-| зеркала, солнце, солнечные панели | `MachineKind.Mirrors`, `Mirrors.cs` → ядро `SunK` |
+| зеркала, солнце, солнечные панели | `MachineKind.Mirrors`, `Mirrors.cs` → ядро `SunK`; мощность — `MirrorHeat`; почему под крышей вода успевает закипеть — `sky` в `Drying` (`sim`); `-suntest`, `-suntest boil` |
 | охладитель, кондиционер, холодильник, тепловой насос | `MachineKind.Cooler` / `CoolerSide`, `Cooler.cs` → ядро `CoolK` |
 | древесный уголь, угли, углевыжигательная печь, обугливание | `MatProps.charT…`, `Char(…)` в `Materials.cs`, `Smoulder` в `BurnK` |
 | большой бур | `Kind.BigDrill`, `DrillSystem.BigW`; это тот же `Drill`, только шире |
@@ -138,6 +144,7 @@
 | Какой материал выбран в меню стройки (по умолчанию брёвна) | `BuildUI`: `Select`, `PickMaterial`, `picked`, `lastMaterial`; новый мир — `Forget`, сохранение — кусок `build` в `SaveParts.cs` |
 | Замена постройки из другого материала | `BuildUI`: `ReplaceTarget`, `GetQuote`, `Replaceable*`; сохранение состояния — `Rebuild` в системе механизма |
 | Возврат сырья при разборе | `MS.Refund`, `RefundCubes` |
+| Кнопка «Всё горючее» в фильтрах | `ValveSystem.FuelButton`, что считается топливом — `MaterialDB.Fuels` |
 | Что берёт пушка доставки, лимит в минуту, цена | `Market.Demands` (`Construction.cs`), одна строка на товар |
 | Новая веха | строка в `Market.Milestones` |
 | Новое улучшение | строка `Add` в `Upgrades`, действие — свойство рядом с `PumpLift` и `Upgrades.Now` там, где нужно; замок на постройку или на её материал — `Upgrades.For` |
@@ -208,6 +215,7 @@
 | Фонтан: высота и сила струи | `PipeSystem.Jet`, `JetShare` |
 | Уровень жидкости у конца трубы | `PipeSystem.Look` → ядро `LevelK` |
 | Вентиль: закрыть трубу, фильтр в трубе, развилка воды и нефти | `PipeSystem.Tap`, `Accepts` (что пропустят дальше); панель — `DrawTapPanel` (`PipeArt.cs`); постройка — `PlaceTap` (`Piping.cs`) |
+| Трубы, насосы и штанга плавятся от горячего | `PipeHeat.cs`: предел — `Holds` (медь 650, железо 920 °C); скважина — `MeltRods` (`Wells.cs`); `-lavatest` |
 | Почему труба стоит или пуста (карточка трубы и вентиля) | `Hydraulics.cs`: `Why`, `Supplied` |
 | Пунктир «досюда поднимется» | `DrawHead` (`PipeArt.cs`), при стройке — `LevelLine` (`Piping.cs`) |
 | Скважина слабее с глубиной | `MachineSystem.WellPace`, `WellFull` (`Wells.cs`) |
@@ -252,6 +260,7 @@
 | Режимы T (тепло) и Y (воздух) | `ViewMode` в `FinalPass` |
 | Карта воздуха: рябь, стрелки, штрихи | `ren`: `AirField` (сглаживание, срок — `AirBlend` в `FluidRenderer`), `AirLines`, `AirArrow` |
 | Вид пара: рябь, клубы, пена при кипении | `ren`: `GasSmooth` (срок — `GasBlend`), `fog` и `foam` в `FinalPass` |
+| Сколько пара из воды, сколько тепла на пар | `MaterialDB.GasExpansion` (частиц пара из частицы воды и обратно), `SteamHeat` (тепло на частицу пара); проверка — `-dynamo 2` несколько раз |
 | Камера, клавиши | `App.HandleInput` |
 | Частота кадров | `App.PaceFrames` |
 

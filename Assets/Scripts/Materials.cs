@@ -128,7 +128,14 @@ public static class MaterialDB
         m.igniteT = ignite; m.flameT = flame; m.burnHeat = heat; m.burnPower = heat / seconds; m.ash = ashShare;
     }
 
+    /// The heat for one particle of steam, in degrees of a particle of water: how much steam a fire gives depends on this and
+    /// not on GasExpansion. With less of it the engine makes so much steam that it flows round the wheel on both sides and
+    /// stops it under a dynamo (-dynamo 2: always at 67 and 101, 4 runs of 14 at 135, none of 10 at 170).
+    const float SteamHeat = 170f;
+    public const float GasExpansion = 16f;      // 1 particle of water boils into so many of steam, and as many make one again (really ~1700)
     public static bool Burns(MatProps m) => m.igniteT > 0;
+    /// All that burns, as a mask for filters: goods by the table, liquids by what a burner takes.
+    public static ulong Fuels { get; private set; }
 
     /// Heat of a cube of charcoal and how much more of it there is than the wood had: a log gives one cube, branches of a
     /// quarter of its heat one in four. In life it is the other way round (half of the heat goes up in smoke); here the work is worth it.
@@ -148,6 +155,8 @@ public static class MaterialDB
     public static string AshLine(MatProps m) => $"Сгорая, оставляет золу: {m.ash * 100f:0} % кубов";
 
     public static bool IsPowder(int id) => id > 0 && id < Mat.Count && powder[id];
+    /// Loose, but it is what the world stands on: trees and springs hold on to it.
+    public static bool IsGround(int id) => id == Mat.LooseDirt || id == Mat.Sand;
 
     static MatProps Base(string name, int id, Color c, int flags, float spawnTemp)
     {
@@ -205,7 +214,8 @@ public static class MaterialDB
         m.beltSpeed = 1.25f;
         t[Mat.Bronze] = m;
 
-        m = Base("Земля", Mat.Dirt, new Color(0.443f, 0.271f, 0.220f), Solid, 20);
+        // solid soil: worlds made before the ground was loose, and the ground of some test scenes
+        m = Base("Плотная земля", Mat.Dirt, new Color(0.443f, 0.271f, 0.220f), Solid, 20);
         m.heatCap = 2.0f; m.conductivity = 0.8f; m.ambient = 0.0005f; m.emissive = 0.6f;
         m.yield = 2f;
         t[Mat.Dirt] = m;
@@ -233,7 +243,7 @@ public static class MaterialDB
         // ---- loose materials (powder cubes: fall and pile up). Real bulk values: a heap holds 30-45 % air,
         // so it is lighter, stores less heat per volume and conducts far worse than the solid rock it came from.
         // mass = bulk density relative to water (below 1: floats on liquids instead of sinking).
-        m = Base("Рыхлая земля", Mat.LooseDirt, new Color(0.533f, 0.337f, 0.263f), Solid | Powder, 20);
+        m = Base("Земля", Mat.LooseDirt, new Color(0.443f, 0.271f, 0.220f), Solid | Powder, 20);     // the ground of the world
         m.mass = 1.3f; m.heatCap = 1.3f; m.conductivity = 0.3f; m.ambient = 0.0005f; m.emissive = 0.6f;
         t[Mat.LooseDirt] = m;
 
@@ -445,7 +455,7 @@ public static class MaterialDB
         m = Base("Вода", Mat.Water, new Color(0.173f, 0.323f, 0.438f, 0.62f), Fluid, 20);
         m.mass = 1f; m.viscosity = 1f; m.heatCap = 4.2f; m.conductivity = 5f;   // boosted: stands in for convective boiling
         m.expansion = 0.0008f; m.ambient = 0.003f;
-        m.hotT = 100; m.hotTo = Mat.Steam; m.hotLatent = 540;  // real ratio: boiling takes ~5.4x the heat of warming 20->100
+        m.hotT = 100; m.hotTo = Mat.Steam; m.hotLatent = SteamHeat * GasExpansion;
         t[Mat.Water] = m;
 
         m = Base("Пар", Mat.Steam, new Color(0.88f, 0.90f, 0.94f, 0.5f), Fluid | Gas, 100);
@@ -455,8 +465,8 @@ public static class MaterialDB
         m.gravity = -0.5f; m.drag = 0.6f; m.maxSpeed = 30f;
         m.heatCap = 2.0f; m.conductivity = 0.05f; m.ambient = 0.002f;   // poor conductor: a hot plate barely superheats it
         m.condenseK = 3f;       // but it condenses readily on a colder wall (film condensation is very efficient)
-        m.coldT = 100; m.coldTo = Mat.Water; m.coldLatent = 140;  // = heat that boiled it: 540*4.2 / GasExpansion / 2
-        m.coldKeep = 1f / 8f;   // ~8 steam particles condense into 1 water particle (GasExpansion)
+        m.coldT = 100; m.coldTo = Mat.Water; m.coldLatent = SteamHeat * 4.2f / 2f;  // = the heat that boiled it
+        m.coldKeep = 1f / GasExpansion;
         m.windDrag = 0.5f;      // carried along by moving air (stronger slows the chimney jet too much)
         t[Mat.Steam] = m;
 
@@ -546,7 +556,9 @@ public static class MaterialDB
             liquid[i] = (t[i].flags & (Fluid | Gas | Granular)) == Fluid;
             grain[i] = (t[i].flags & Granular) != 0;
             if (powder[i]) ItemOf[i] = i;
+            if (Burns(t[i])) Fuels |= 1ul << i;
         }
+        foreach (var f in MachineSystem.Fuels) Fuels |= 1ul << f.mat;
         for (int i = 0; i < Mat.Count; i++) t[i].wallShare = BuildCatalog.WallPaid(t, i, ItemOf[i]);
         return t;
     }

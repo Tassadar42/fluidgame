@@ -127,6 +127,7 @@ StructuredBuffer<uint> CellMatR;
 StructuredBuffer<int> SkyMaxR;
 StructuredBuffer<int> SkyRawR;
 StructuredBuffer<int> SurfaceR;         // the terrain as generated: ground level per unit column
+StructuredBuffer<uint> HotGroundR;      // per cube column: the cubes the deep keeps hot, bottom | top << 16 (0: none), see RestT
 RWStructuredBuffer<uint2> BlockOut;     // CopyBlockK: material and flags of the cubes the CPU asked for
 RWStructuredBuffer<uint> CellFlags;     // per cube: CELL_BUILT
 RWStructuredBuffer<uint> TileAct;       // per tile: simulated this frame
@@ -160,7 +161,7 @@ struct Flame { int x0, x1, y; float heat, temp; };      // see FlameK
 StructuredBuffer<Flame> FlameList;
 RWStructuredBuffer<uint> SpoutResult;
 StructuredBuffer<int2> LevelList;       // free ends of pipes (corner of cubes), see LevelK
-RWStructuredBuffer<float2> LevelResult;
+RWStructuredBuffer<float3> LevelResult;
 struct Ray { int x0, x1, y; float heat; float2 to; float limit; };      // see SunK
 StructuredBuffer<Ray> RayList;
 RWStructuredBuffer<uint2> RayResult;    // per ray: the cube it ends on + 1, its columns in the sun | its material << 8 | its temperature << 16
@@ -256,6 +257,7 @@ int ToolUseMask;                // MineK: only cubes whose BuildMask bit is set
 int OpSlot;                     // OpBuf slot (OP_STRIDE counters) of this operation
 float ToolTemp;
 uint GrabCap;                   // grab: cubes the hand can still take this grab
+float GrabHot;                  // grab: liquid hotter than this stays where it is
 int DropCount;                  // drop: cubes to place
 int DropMasked;                 // drop: only into the cubes of DropMask, else anywhere under the brush
 uint ConvCount;
@@ -282,7 +284,15 @@ static const int2 N8[8] = { int2(0, 1), int2(1, 0), int2(-1, 0), int2(0, -1), in
 // The temperature things settle at: AMBIENT_T at the surface and above, cooler down in the ground. Heat flows by the
 // difference from it (HeatDiffuse, FaceVel, AirPressureK), so the undisturbed ground is at rest and its tiles sleep.
 float RestAt(int surface, int y) { return AMBIENT_T - clamp((surface * 0.5 - y - 0.5) * DepthCool.x, 0.0, DepthCool.y); }
-float RestT(int2 q) { return RestAt(SurfaceR[clamp(q.x, 0, CubesW - 1) * 2], q.y); }
+#define HOT_GROUND_T 1100.0      // FluidSim.HotGroundT
+// Pools of lava are at rest at their own heat: they neither set nor keep their tiles awake.
+float RestT(int2 q)
+{
+    int x = clamp(q.x, 0, CubesW - 1);
+    uint hot = HotGroundR[x];
+    if (hot != 0u && q.y >= (int)(hot & 0xFFFFu) && q.y < (int)(hot >> 16)) return HOT_GROUND_T;
+    return RestAt(SurfaceR[x * 2], q.y);
+}
 float RestOf(uint i) { return RestT(int2(i % (uint)CubesW, i / (uint)CubesW)); }
 float DensityK(float d) { float v = SmoothingRadius - d; return v * v * K_SpikyPow2; }
 float NearK(float d) { float v = SmoothingRadius - d; return v * v * v * K_SpikyPow3; }
@@ -1245,7 +1255,9 @@ void ResetAir(uint3 tid : SV_DispatchThreadID)
 // - nothing at EvapFrom degrees and below (deep ground is colder than that), quickly more above it;
 // - by its contact with anything that is not water, so the inside of a pool gives nothing;
 // - much slower over a lot of water: a pool EvapDepth cubes deep at half the rate, a lake hardly at all. The depth is a mean
-//   over 5 columns around it, so the shallow rim of a lake belongs to the lake and a wet floor is a puddle however wide.
+//   over 5 columns around it, so the shallow rim of a lake belongs to the lake and a wet floor is a puddle however wide;
+// - warm water dries faster only under the open sky. Under a roof the air is full of vapour already: there it goes on like at
+//   20 degrees, or no kettle that is heated slowly would ever come to the boil (-suntest boil).
 float Drying(float2 p, float t)
 {
     float warm = (t - EvapFrom) / (AMBIENT_T - EvapFrom);
@@ -1254,12 +1266,16 @@ float Drying(float2 p, float t)
     float touch = 0;
     for (int k = 0; k < 4; k++) { int2 n = q + N4[k]; touch += InCubes(n) ? 1.0 - AirPartR[CubeIndex(n)].x : 1.0; }
     if (touch <= 0.05) return 0.0;
-    float deep = 0;
+    float deep = 0, sky = 0;
     for (int dx = -8; dx <= 8; dx += 4)
+    {
+        sky += SkyRawR[clamp(q.x + dx, 0, CubesW - 1) * 2] <= q.y * 2 + 1 ? 0.2 : 0.0;
         for (int dy = -7; dy <= 7; dy++) { int2 n = q + int2(dx, dy); if (InCubes(n)) deep += AirPartR[CubeIndex(n)].x; }
+    }
     float d = deep / 5.0 / EvapDepth;
     [loop] for (uint s = 0; s < SpringCount; s++) { float2 to = p - SpringAura[s].xy; if (dot(to, to) < SpringAura[s].z) { warm *= sqrt(SpringAura[s].w); break; } }
-    return min(warm * warm, 10.0) * touch * 0.25 / (1.0 + d * d * d);
+    warm *= warm;
+    return lerp(min(warm, 1.0), min(warm, 10.0), sky * sky) * touch * 0.25 / (1.0 + d * d * d);
 }
 #define EVAP_TURNS 64.0      // a particle is looked at once in so many frames, with the chance of all of them at once
 
@@ -1394,7 +1410,7 @@ void HeatApply(uint3 tid : SV_DispatchThreadID)
             {
                 p.temp += store + m.coldLatent;
                 store = 0;
-                // only a share survives: condensing gas merges back (~8 steam -> 1 water),
+                // only a share survives: condensing gas merges back (GasExpansion steam -> 1 water),
                 // cooling lava leaves far less slag than its own volume
                 if (Rand01(id * 389u + FrameSeed + 3u) >= m.coldKeep)
                 { Latent[id] = 0; Kill(id, p); return; }
@@ -1977,7 +1993,7 @@ void GrabFluidK(uint3 tid : SV_DispatchThreadID)
     uint id = tid.x;
     if (!Live(id)) return;
     Particle p = Particles[id];
-    if (p.mat != ToolMat || distance(p.pos, BrushPos) > BrushRadius) return;
+    if (p.mat != ToolMat || p.temp > GrabHot || distance(p.pos, BrushPos) > BrushRadius) return;
     int prev;
     InterlockedAdd(OpBuf[OpSlot * OP_STRIDE], 1, prev);
     if ((uint)prev >= GrabCap) return;
@@ -2266,7 +2282,9 @@ void SpoutK(uint3 gid : SV_GroupID)
 
 // How high the liquid stands around the free ends of pipes, for the heads in Hydraulics.cs: up from the end as long as four
 // cubes side by side hold liquid that does not fly (a jet or a waterfall is no surface). Under a ceiling it looks for a way
-// around it. Result: height of the surface (cubes); 1 wet, 0 dry, -1 no free cube at the end.
+// around it. Result: height of the surface (cubes); 1 wet, 0 dry, -1 no free cube at the end; temperature of the liquid there.
+// LEVEL_SKIN added to x: only the temperature is asked for (PipeHeat.cs).
+#define LEVEL_SKIN 65536
 #define LEVEL_WET 0.5
 #define LEVEL_STILL 14.0
 bool LevelLiquid(uint i) { float4 a = AirPart[i]; return frac(a.w) > 0.001 && dot(a.yz, a.yz) < LEVEL_STILL * LEVEL_STILL; }
@@ -2303,10 +2321,19 @@ int LevelWay(int x, int y, int side)    // along the ceiling to the nearest cube
 void LevelK(uint3 gid : SV_GroupID)
 {
     int2 c = LevelList[gid.x];
-    bool open = false;
-    for (int k = 0; k < 4; k++) { int2 q = c - int2(k & 1, k >> 1); open = open || (InCubes(q) && CellMat[CubeIndex(q)] == 0u); }
+    bool open = false, skin = c.x >= LEVEL_SKIN;
+    if (skin) c.x -= LEVEL_SKIN;
+    float hot = -1000.0;
+    for (int k = 0; k < 4; k++)
+    {
+        int2 q = c - int2(k & 1, k >> 1);
+        if (!InCubes(q) || CellMat[CubeIndex(q)] != 0u) continue;
+        open = true;
+        if (AirPart[CubeIndex(q)].x > 0.3 && frac(AirPart[CubeIndex(q)].w) > 0.001) hot = max(hot, CellTemp[CubeIndex(q)]);
+    }
+    if (skin) { LevelResult[gid.x] = float3(0.0, 0.0, hot); return; }
     float2 low = LevelRow(c.x, c.y - 1), here = LevelRow(c.x, c.y);
-    if (!open || max(low.x, here.x) < LEVEL_WET) { LevelResult[gid.x] = float2(c.y, open ? 0.0 : -1.0); return; }
+    if (!open || max(low.x, here.x) < LEVEL_WET) { LevelResult[gid.x] = float3(c.y, open ? 0.0 : -1.0, hot); return; }
     int x = c.x, y = here.x >= LEVEL_WET ? c.y : c.y - 1;
     float fill = here.x >= LEVEL_WET ? here.x : low.x, over = 0.0;
     [loop] for (int step = 0; step < 512; step++)
@@ -2323,7 +2350,7 @@ void LevelK(uint3 gid : SV_GroupID)
         if (way == 0) break;
         x += way;
     }
-    LevelResult[gid.x] = float2(y + saturate(fill) + over, 1.0);
+    LevelResult[gid.x] = float3(y + saturate(fill) + over, 1.0, hot);
 }
 
 // Copies the block BrushMinX/Y, BrushW/H out, so that the CPU reads just that and not whole rows of the world.
@@ -2363,6 +2390,9 @@ void RainK(uint3 tid : SV_DispatchThreadID)
 // 2, the light of the sky fades as it does in LightStep of the renderer. Taken anew from the neighbours on every pass and
 // never kept: under a new roof, or when a lamp goes out, it gets dark by itself. A pass carries light one cube on.
 int4 SightBox;                  // SightK: corner and size of the block of cubes to do, from FluidSim.Look
+#define SCANS 12
+float4 Scans[SCANS];            // columns the ground radar has opened: x from, x to, y from, y to (cubes; Radar.cs)
+uint ScanCount;
 [numthreads(THREADS, 1, 1)]
 void SightK(uint3 tid : SV_DispatchThreadID)
 {
@@ -2391,6 +2421,8 @@ void SightK(uint3 tid : SV_DispatchThreadID)
         day = max(day, DayOf(s) - (!solid && dy == 1 && dx == 0 ? 0.0 : pay));
         lamp = max(lamp, LampOf(s) - pay);
     }
+    [loop] for (uint k = 0; k < ScanCount; k++)
+        if (q.x >= Scans[k].x && q.x < Scans[k].y && q.y >= Scans[k].z && q.y < Scans[k].w) { lamp = max(lamp, 5.0); break; }
     float t = solid ? (m == MAT_LEAVES ? 0.64 : 0.3025) : AirPart[i].x > 0.5 ? 0.72 : 0.94;     // a cube is two cells of LightStep
     uint now = PackSight(max(sun4 * t, sun8 * pow(t, 1.414)), day, lamp);
     if (now != old) Reveal[i] = now;
@@ -2636,8 +2668,9 @@ void SunK(uint3 gid : SV_GroupID)
         {
             if (next.x < next.y) { q.x += way.x; next.x += each.x; } else { q.y += way.y; next.y += each.y; }
             if (!InCubes(q)) break;
-            if (q.y == r.y && (CellFlagsR[CubeIndex(q)] & CELL_HOUSING) != 0u && (Mats[CellMatR[CubeIndex(q)]].flags & FLAG_CLEAR)) continue;     // its own frame
-            if (Dark(q)) { hit = (uint)CubeIndex(q) + 1u; break; }
+            uint i = (uint)CubeIndex(q);
+            // frames of arrays, its own and others: rows of them on a slope would take most of each other's light
+            if (CellMatR[i] != 0u && !(Mats[CellMatR[i]].flags & FLAG_CLEAR)) { hit = i + 1u; break; }
         }
     }
     if (hit > 0u)
@@ -2646,8 +2679,8 @@ void SunK(uint3 gid : SV_GroupID)
         T = CellTemp[i];
         if (lit > 0u && T < r.limit)
         {
-            T = min(T + r.heat * lit / (float)(r.x1 - r.x0 + 1) / Mats[CellMatR[i]].heatCap, r.limit);
-            CellTemp[i] = T;
+            // queued for the next HeatInit: groups that share a spot may run at the same time and must not overwrite each other
+            InterlockedAdd(HeatAccum[i * 8 + 7], (int)(r.heat * lit / (float)(r.x1 - r.x0 + 1) * saturate((r.limit - T) / 4.0) * FP_C + 0.5));
             TileKeep[TileOfCube(int2(i % (uint)CubesW, i / (uint)CubesW))] = 1;
         }
     }

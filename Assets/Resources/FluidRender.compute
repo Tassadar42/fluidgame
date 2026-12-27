@@ -731,8 +731,9 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
         if (min(rim.x,rim.y) < 0.33) shade *= w.y > w.x ? 1.22 : 0.72;
         return baseColor * shade;
     }
-    if (m == MAT_DIRT || (!built && (m == MAT_STONE || m == MAT_BASALT)))
-        return baseColor * lerp(1.0,Strata(w,m == MAT_DIRT),detail);
+    bool soil = m == MAT_DIRT || m == MAT_LOOSE_DIRT;
+    if (soil || (!built && (m == MAT_STONE || m == MAT_BASALT)))
+        return baseColor * lerp(1.0,Strata(w,soil),detail);
     if (!built && IsDeepRock(m)) return baseColor * lerp(1.0,DeepRock(m,w),detail);
     if (m == MAT_WOOD)
     {
@@ -748,7 +749,7 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
     }
     if ((!built && (m == MAT_COPPER || m == MAT_TIN || m == MAT_IRON_VEIN || m == MAT_GOLD_VEIN || m == MAT_COAL)) ||
         m == MAT_LEAVES || m == MAT_LITTER || m == MAT_SAND || m == MAT_ASH ||
-        IsRubble(m) || m == MAT_LOOSE_DIRT ||
+        IsRubble(m) ||
         m == MAT_COPPER_ORE || m == MAT_TIN_ORE || m == MAT_IRON_ORE || m == MAT_GOLD_ORE || m == MAT_BRONZE_SCRAP || m == MAT_STEEL_SCRAP || m == MAT_COAL_LUMP || m == MAT_CHARCOAL)
     {
         int2 at = int2(floor(w * 8.0)) & 63;
@@ -852,7 +853,8 @@ float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, floa
         if (west && f.x < 0.55) pigment *= 1.16;
         if (east) pigment *= 0.82;
     }
-    if (m == MAT_DIRT && c.y >= (int)SurfaceAt(w.x) - 6 && (up || !SolidAt(c + int2(0,2))))
+    // grass: on the ground of the world, not on what has been heaped onto it
+    if ((m == MAT_DIRT || (m == MAT_LOOSE_DIRT && c.y < (int)SurfaceAt(w.x))) && c.y >= (int)SurfaceAt(w.x) - 6 && (up || !SolidAt(c + int2(0,2))))
     {
         float depth = (up ? 1.0 : 2.0) - f.y;
         float lip = 0.88 + 0.36 * Rand01(HashI(int2(floor(pixel.x * 1.15),0)));
@@ -878,7 +880,7 @@ float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, floa
         else alb = ToLin(float3(0.10, 0.16, 0.08));
     }
     float3 col = alb * (Ambient * 0.96 + L * (0.33 + 0.63 * diff));
-    if ((m == MAT_DIRT || m == MAT_STONE || m == MAT_BASALT || IsDeepRock(m)) && !(cf & CELL_BUILT))
+    if ((m == MAT_DIRT || m == MAT_LOOSE_DIRT || m == MAT_STONE || m == MAT_BASALT || IsDeepRock(m)) && !(cf & CELL_BUILT))
         col = alb * (Ambient + L * (0.59 + 0.24 * diff));
     else if (edge < 0.13 && m != MAT_DIRT) col *= lerp(0.84,0.235,detail);
     else if (bottomEdge < 0.4 || rightEdge < 0.3) col *= 0.73;

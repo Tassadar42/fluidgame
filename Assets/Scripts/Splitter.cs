@@ -142,7 +142,7 @@ public partial class MachineSystem
     {
         const float W = 480f, Row = 24f, Tog = 28f;
         int rows = (StorageItems.Length + 1) / 2;
-        var r = PanelRect(m, W, 142 + rows * Row + 44);
+        var r = PanelRect(m, W, 164 + rows * Row + 44);
         GUI.Label(new Rect(r.x + 10, r.y + 6, r.width - 20, 22), $"<b>Разделитель с фильтром</b> · {MaterialDB.Names[m.mat]}", title);
         float y = r.y + 30;
         GUI.Label(new Rect(r.x + 10, y, r.width - 20, 54), "<b>I</b> — нижний выход, <b>II</b> — верхний выход.\nОтмечено в обоих — делит поровну, в одном — идёт только туда, ни в одном — ждёт на ленте. Полный выход уступает другому.", small);
@@ -154,9 +154,10 @@ public partial class MachineSystem
             GUI.Label(new Rect(x, y, 100, 20), $"<b>{LaneName[l]}</b> {OutletText(m.splitter, l, m.ports[1 + l])}", small);
             if (GUI.Button(new Rect(x + 104, y, 48, 18), "Все")) mask |= ItemsMask;
             if (GUI.Button(new Rect(x + 156, y, 64, 18), "Ничего")) mask &= ~ItemsMask;
+            ValveSystem.FuelButton(new Rect(x + 104, y + 22, 116, 18), ref mask, ItemsMask);
             m.ports[1 + l].mask = mask;
         }
-        y += 26;
+        y += 48;
         float cw = (W - 28) / 2f;
         for (int k = 0; k < StorageItems.Length; k++)
         {

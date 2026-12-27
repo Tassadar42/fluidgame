@@ -21,7 +21,12 @@ public partial class SandboxApp
         ("machines", () => { build.Free = true; build.OpenCategory = 1; build.Select(BuildCatalog.Categories[1].Shown[2]); }),
         ("film", () => { build.Deselect(); Films.Force = "sawmill"; }),
         ("belts", () => { Films.Force = null; build.OpenCategory = 6; build.Select(BuildCatalog.Categories[6].Shown[0]); }),
-        ("log", () => { build.Deselect(); alerts.Open = true; }),
+        ("filter_valve", () => { build.Deselect(); build.OpenCategory = -1; FilterBench(); valves.Selected = valves.List[0]; }),
+        ("filter_sensor", () => { valves.Selected = null; signals.Selected = signals.List[0]; }),
+        ("filter_storage", () => { signals.Selected = null; machines.Selected = machines.List.Find(m => m.kind == MachineKind.Storage); }),
+        ("filter_splitter", () => machines.Selected = machines.List.Find(m => m.kind == MachineKind.Splitter)),
+        ("filter_pipe", () => { machines.Selected = null; pipes.Selected = pipes.Pipes[0]; }),
+        ("log", () => { pipes.Selected = null; alerts.Open = true; }),
         ("debug", () => { alerts.Open = false; showDebug = true; }),
         ("menu", () => { showDebug = false; build.OpenCategory = -1; menu.Show(); }),
         ("settings", () => menu.Show(GameMenu.Page.Settings)),
@@ -32,6 +37,19 @@ public partial class SandboxApp
         ("upgrades", () => { menu.Close(); web.Toggle(); }),
         ("plain2", () => web.Toggle()),
     };
+
+    /// One of everything that has a list of materials to choose from; what burns is picked in each.
+    void FilterBench()
+    {
+        if (machines.List.Count > 0) return;
+        int x = (ScenePresets.Origin.x + ScenePresets.SceneW / 2) / FluidSim.Cube - 180, y = GroundY + 10;     // not in the lava of the engine
+        build.Free = true;
+        build.PlaceValve(new Vector2Int(x - 40, y + 4), BuildCatalog.Categories[6].Shown.Find(i => i.kind == BuildCatalog.Kind.Valve && i.filter), 0, Mat.Metal, v => valves.SetMask(v, MaterialDB.Fuels));
+        machines.Add(MachineKind.Storage, new Vector2Int(x - 20, y), 0, Mat.Wood).ports.FindAll(p => p.output).ForEach(p => p.mask = MaterialDB.Fuels);
+        machines.Add(MachineKind.Splitter, new Vector2Int(x + 20, y), 0, Mat.Wood);
+        signals.Add(new Vector2Int(x + 34, y + 6), DeviceKind.Matter, null);
+        build.PlacePipe(new Vector2Int(x + 50, y + 4), new Vector2Int(x + 50, y + 24), Mat.Copper);
+    }
 
     static readonly float[] UiScales = { 1f, 1.5f };
 

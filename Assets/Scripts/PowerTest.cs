@@ -75,7 +75,7 @@ public partial class SandboxApp
         var cell = machines.List.Find(m => m.kind == MachineKind.Accumulator);
         Vector2 a = PowerSystem.ClampOf(wheel).Value, b = PowerSystem.PoleClamp(new Vector2Int(x - 6, y + 14)), c = PowerSystem.ClampOf(cell).Value;
         build.PlaceWire(a, b); build.PlaceWire(b, c); powerLog += $" wires={Paid()}";
-        bool far = build.PlaceWire(a, new Vector2(a.x + 90f, a.y));
+        bool far = build.PlaceWire(a, new Vector2(a.x + 170f, a.y));
         yield return Ticks(0.2f);
         powerLog += $" far={(far ? "yes" : "no")} net={power.Nets.Count}";
         jet = true;

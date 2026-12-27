@@ -93,6 +93,14 @@ public partial class SandboxApp
         sim.FillRect(new RectInt((x - 10) * C, y * C, 20 * C, 20 * C), 0);
         yield return Ticks(3f);
         Say("wreck=[" + string.Join("; ", Alerts.History.Where(e => e.level == Alerts.Level.Red).Select(e => e.text)) + "]");
+        // a storage says so once when the last cube goes in, and again only after it has been emptied by a tenth
+        Alerts.Clear();
+        var full = machines.Add(MachineKind.Storage, new Vector2Int(x - 100, y), 0, Mat.Wood);
+        int Told() => Alerts.History.Where(e => e.kind == Alerts.Kind.Storage).Sum(e => e.times);
+        int room = full.Capacity;
+        string fill = "";
+        foreach (int have in new[] { room - 1, room, room - 1, room, room / 2, room }) { full.stock[Mat.Logs] = have; yield return Ticks(0.3f); fill += Told(); }
+        Say($"full={fill} \"{Alerts.History.Find(e => e.kind == Alerts.Kind.Storage)?.text}\"");
         LookAt(At(400, 30), 4f);
         yield return Real(0.3f);
         ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, "alert_game.png"));

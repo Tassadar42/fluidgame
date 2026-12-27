@@ -1,5 +1,7 @@
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEngine;
 
 /// Autotests of three machines: mirrors (-suntest), the cooler (-cooltest), the gate (-gatetest).
@@ -91,6 +93,53 @@ public partial class SandboxApp
         machines.Shade = () => new Vector2((x - 100) * 2f, (x - 30) * 2f);
         yield return Ticks(1f);
         sunLog += $" cloud={four[0].mirrors.Lit}/{four[1].mirrors.Lit}/{four[2].mirrors.Lit} done";
+    }
+
+    /// -suntest boil [arrays] [wide] [deep]: a boiler the way a player builds it. The arrays stand higher and look through its
+    /// glass wall and the water at the copper bottom; the lid has a chimney.
+    IEnumerator SunBoil(int arrays, int wide, int deep, bool dries = true)
+    {
+        yield return Ticks(0.3f);
+        ForgetWorld(); sim.Clear(); weather.Reset();
+        int x = EngineX(0) + ScenePresets.SceneW / FluidSim.Cube / 2, y = GroundY;
+        { var g = System.Environment.GetCommandLineArgs(); int i = System.Array.IndexOf(g, "-mirrorheat"); if (i > 0) MachineSystem.MirrorHeat = float.Parse(g[i + 1], System.Globalization.CultureInfo.InvariantCulture); }
+        int tall = deep + 8;
+        DevFill(x - 200, y - 6, 400, 5, Mat.Stone);
+        DevFill(x - 2, y - 1, wide + 4, 1, Mat.Copper);
+        DevFill(x - 2, y, 2, tall, Mat.Glass); DevFill(x + wide, y, 2, tall, Mat.Stone);
+        DevFill(x - 2, y + tall, wide - 2, 2, Mat.Stone);                    // the lid: a gap of 4 at the right for the steam
+        DevFill(x + wide - 5, y + tall + 2, 1, 14, Mat.Stone); DevFill(x + wide, y + tall, 1, 16, Mat.Stone);
+        yield return null;
+        DevFill(x, y, wide, deep, Mat.Water);
+        var list = new List<Machine>();
+        for (int k = 0; k < arrays; k++)
+        {
+            int mx = x - 34 - 26 * k, my = y + 14 + 3 * k;
+            DevFill(mx, my - 2, 24, 2, Mat.Glass);                          // what holds them must not shade them
+            var m = machines.Add(MachineKind.Mirrors, new Vector2Int(mx, my), 0, Mat.Glass);
+            machines.AimAt(m, new Vector2(x + wide * 0.4f, y - 0.5f));
+            list.Add(m);
+        }
+        DevSee(x - 40, y + 20, 4.2f);
+        if (!dries) sim.SetMatField(Mat.Water, nameof(MatProps.evaporate), 0f);
+        FluidSim.ParticleGpu[] now = null;
+        int most = 0;
+        sunLog = $"boil {arrays}x {wide}x{deep}:";
+        for (int k = 0; k <= 20; k++)
+        {
+            yield return Parts(p => now = p);
+            var water = now.Where(p => p.mat == Mat.Water && p.pos.y > y * FluidSim.Cube && p.pos.x > x * FluidSim.Cube && p.pos.x < (x + wide) * FluidSim.Cube).ToArray();
+            int steam = now.Count(p => p.mat == Mat.Steam);
+            most = Mathf.Max(most, steam);
+            float under = 0;
+            yield return MeanT(x, y - 1, wide, 1, t => under = t);
+            sunLog += $" {(water.Length > 0 ? water.Average(p => p.temp) : 0f):0}/{under:0}:{water.Length / FluidSim.PartPerCube:0}+{steam}" + (now.Count(p => p.mat == Mat.Water) - water.Length is int o && o > 20 ? $"(out{o / FluidSim.PartPerCube:0})" : "");
+            if (k == 6 || k == 12) ScreenCapture.CaptureScreenshot(Path.Combine(shotDir, $"boil_{k}.png"));
+            yield return Ticks(10f);
+        }
+        // where the light of each group ends, from the left end of the bottom
+        sunLog += " hits=" + string.Join("|", list.Select(m => string.Join(",", m.mirrors.hit.Select(h => h < 0 ? "-" : $"{h % FluidSim.CubesW - x}:{h / FluidSim.CubesW - y + 1}"))));
+        sunLog += $" spot={list[0].mirrors.temp:0}<{list[0].mirrors.Limit:0} lit={list.Sum(m => m.mirrors.Lit)} steam={most} done";
     }
 
     IEnumerator CoolRun()

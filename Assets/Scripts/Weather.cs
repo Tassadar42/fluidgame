@@ -9,7 +9,7 @@ public partial class Weather
     public const float CloudBase = 500f;     // units above the start area's ground
     const float Fall = 100f;                 // drops become real this high above what they fall on
     const float Slant = 0.12f;               // sideways per unit of fall, the way the cloud goes
-    const int Limit = FluidSim.Capacity * 7 / 10;  // particles in the world above which it only looks like rain; see PipeSystem.MaxParticles
+    const int Limit = FluidSim.Capacity * 3 / 4;  // particles in the world above which it only looks like rain; see PipeSystem.MaxParticles
 
     readonly FluidSim sim;
     float wait, x, speed, dose, drops;

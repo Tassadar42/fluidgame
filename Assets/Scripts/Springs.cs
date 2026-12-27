@@ -126,7 +126,7 @@ public class Springs
         });
     }
 
-    /// Solid cubes in one piece with `start`, counted up to `enough`.
+    /// Cubes of ground in one piece with `start`, counted up to `enough`.
     static int Piece(uint[] mats, int w, int start, int enough)
     {
         var met = new bool[mats.Length];
@@ -146,7 +146,7 @@ public class Springs
 
         void Meet(int j)
         {
-            if (j < 0 || j >= mats.Length || met[j] || mats[j] == 0 || MaterialDB.IsPowder((int)mats[j])) return;
+            if (j < 0 || j >= mats.Length || met[j] || mats[j] == 0 || (MaterialDB.IsPowder((int)mats[j]) && !MaterialDB.IsGround((int)mats[j]))) return;
             met[j] = true;
             queue.Enqueue(j);
         }

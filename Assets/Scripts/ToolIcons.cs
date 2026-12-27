@@ -10,7 +10,7 @@ public static class ToolIcons
     public const int S = 24;   // logical icon grid, sampled at 3x for tool and build silhouettes
 
     public static Texture2D FlowArrow, FilterArrow;
-    public static Texture2D Pickaxe, Axe, Shovel, Hook, Wrench, Hammer, Drill, BigDrill, Conveyor, ConveyorDiag, Torch, Valve, ValveFilter, Tap, Crate, Workbench, Sawmill, SawBlade, Launcher, Coin, Lock, Bucket, Blueprint, Info, Menu, Heat, Air, Caster, Trough, TroughDiag, Nursery, Planter, Splitter, Crossing, Doser, Lamp, LampFrame, Disk, Current, NoPower, Dynamo, DynamoRing, RotorIron, RotorSteel, Glow, Accumulator, Pole, Wire, Well, Pipe, Pump, PumpCase, Impeller, Column, Burner, Crusher, Shredder, Mirrors, Cooler, Gate;
+    public static Texture2D Pickaxe, Axe, Shovel, Hook, Wrench, Hammer, Drill, BigDrill, Conveyor, ConveyorDiag, Torch, Valve, ValveFilter, Tap, Crate, Workbench, Sawmill, SawBlade, Launcher, Coin, Lock, Bucket, HotBucket, Blueprint, Info, Menu, Heat, Air, Caster, Trough, TroughDiag, Nursery, Planter, Splitter, Crossing, Doser, Lamp, LampFrame, Disk, Current, NoPower, Dynamo, DynamoRing, RotorIron, RotorSteel, Glow, Accumulator, Pole, Wire, Well, Pipe, Pump, PumpCase, Impeller, Column, Burner, Crusher, Shredder, Mirrors, Cooler, Gate, Radar, RadarEye;
     public static Texture2D[] Cracks;   // stages of a breaking block, 32 x 32 over a 4 x 4 cube tile
     static bool ready;
 
@@ -44,7 +44,10 @@ public static class ToolIcons
         SawBlade = MakeSawBlade();
         Launcher = MakeLauncher();
         Lock = MakeLock();
-        Bucket = MakeBucket();
+        Bucket = MakeBucket(false);
+        HotBucket = MakeBucket(true);
+        Radar = MakeRadar();
+        RadarEye = MakeRadarEye();
         Blueprint = MakeBlueprint();
         Info = MakeInfo();
         Menu = MakeMenu();
@@ -106,6 +109,8 @@ public static class ToolIcons
         Of(Alerts.Kind.Slow, MakeClock());
         Of(Alerts.Kind.Save, Disk);
         Of(Alerts.Kind.Signal, Devices[(int)DeviceKind.Siren]);
+        Of(Alerts.Kind.Storage, Crate);
+        Of(Alerts.Kind.Radar, Radar);
         Cracks = MakeCracks(5, 32, 1234);
     }
 
@@ -394,6 +399,37 @@ public static class ToolIcons
         return c.Bake();
     }
 
+    /// Ground radar: a box on a handle, its waves go down to a nugget.
+    static Texture2D MakeRadar()
+    {
+        var c = new Canvas();
+        var from = new Vector2(12f, 15f);
+        c.Shape(q => Mathf.Max(Mathf.Abs(Box(q, 8.2f, 17f, 15.8f, 22.4f)) - 0.75f, 17f - q.y), SteelDark);
+        for (int i = 0; i < 3; i++)
+        {
+            float r = 4.6f + i * 3.4f, a = 1f - i * 0.18f;
+            c.Shape(q => Mathf.Max(Mathf.Abs((q - from).magnitude - r) - 0.75f, Mathf.Abs(q.x - from.x) * 1.25f - (from.y - q.y)), C(0.35f * a, 0.92f * a, 0.80f * a));
+        }
+        c.Shape(q => Box(q, 4.5f, 13f, 19.5f, 18.4f), q => q.y > 16.9f ? SteelEdge : Steel);
+        c.Shape(q => Box(q, 7f, 14.3f, 13.4f, 17f), C(0.10f, 0.26f, 0.25f));
+        c.Shape(q => Seg(q, new Vector2(8f, 15.2f), new Vector2(12.4f, 15.9f), 0.45f), C(0.45f, 1f, 0.85f));
+        c.Shape(q => Circle(q, new Vector2(16.5f, 15.7f), 1.2f), C(0.95f, 0.45f, 0.25f));
+        c.Shape(q => Poly(q, new Vector2[] { new(9.6f, 1.6f), new(8.8f, 3.4f), new(11f, 5f), new(14f, 4.6f), new(15.2f, 2.8f), new(13.6f, 1.4f) }), q => q.y > 3.4f ? C(1f, 0.85f, 0.35f) : C(0.85f, 0.62f, 0.18f));
+        return c.Bake();
+    }
+
+    /// What goes down the column: a lens in a ring.
+    static Texture2D MakeRadarEye()
+    {
+        var c = new Canvas();
+        var o = new Vector2(12f, 12f);
+        c.Shape(q => Circle(q, o, 9.6f), q => q.y > 15f ? SteelEdge : Steel);
+        c.Shape(q => Circle(q, o, 6.8f), SteelDark);
+        c.Shape(q => Circle(q, o, 5.4f), q => (q - o).magnitude < 2.6f ? C(0.75f, 1f, 0.95f) : C(0.25f, 0.80f, 0.72f));
+        c.Shape(q => Circle(q, new Vector2(9.8f, 14.4f), 1.2f), C(1f, 1f, 1f));
+        return c.Bake();
+    }
+
     /// Heat tool: a torch held at an angle, the flame at the top right.
     static Texture2D MakeTorch()
     {
@@ -537,11 +573,12 @@ public static class ToolIcons
         return c.Bake();
     }
 
-    static Texture2D MakeBucket()
+    static Texture2D MakeBucket(bool hot)
     {
         var c = new Canvas();
         c.Shape(p => Mathf.Max(Mathf.Abs(Circle(p, new Vector2(12f, 14f), 7f)) - 0.8f, 14f - p.y), SteelDark);
-        c.Shape(p => Box(p, 4.8f, 12.5f, 19.2f, 15.6f), C(0.25f, 0.58f, 0.95f));
+        c.Shape(p => Box(p, 4.8f, 12.5f, 19.2f, 15.6f), hot ? C(1f, 0.62f, 0.16f) : C(0.25f, 0.58f, 0.95f));
+        if (hot) foreach (float x in new[] { 8.5f, 12f, 15.5f }) c.Shape(p => Mathf.Max(Mathf.Abs(p.x - x - Mathf.Sin(p.y * 1.3f) * 0.7f) - 0.6f, Mathf.Abs(p.y - 18.6f) - 2.1f), C(1f, 0.45f, 0.12f));
         c.Shape(p => Poly(p, new[] { new Vector2(4f, 13.4f), new Vector2(20f, 13.4f), new Vector2(17.5f, 2f), new Vector2(6.5f, 2f) }), p => p.y > 9.5f && p.y < 11f ? SteelDark : p.x < 8f ? SteelEdge : Steel);
         return c.Bake();
     }

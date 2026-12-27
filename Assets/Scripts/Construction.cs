@@ -90,19 +90,19 @@ public class ConstructionSystem
         s.finish();
     }
 
-    /// Gives up a site: what was brought goes back to the storages or falls out (`any`: see MachineSystem.Refund).
-    public void Cancel(Site s, bool any = false)
+    /// Gives up a site: what was brought goes back to the storages or falls out (MachineSystem.Refund).
+    public void Cancel(Site s)
     {
         if (!List.Remove(s)) return;
-        Return(s, any);
+        Return(s);
         s.cancel?.Invoke();
     }
 
     /// Everything that was brought goes back.
-    public void Return(Site s, bool any = false)
+    public void Return(Site s)
     {
-        machines.Refund(s.Above, s.item, s.have, any);
-        machines.Refund(s.Above, s.also, s.alsoHave, any);
+        machines.Refund(s.Above, s.item, s.have);
+        machines.Refund(s.Above, s.also, s.alsoHave);
     }
 
     /// The hook brings `count` pieces of `mat` to a site. What it does not need goes on to sites of the same

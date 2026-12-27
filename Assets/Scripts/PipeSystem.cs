@@ -34,7 +34,7 @@ public partial class PipeSystem
     // Above it nothing is let out into the world. Well above what the rain fills the world up to (Weather.Limit), else after a
     // few rains no pipe in the world would run any more; the rest is left for steam and melts.
     public const int MaxParticles = FluidSim.Capacity * 15 / 16;
-    public const float PumpWatts = 30f, HotShare = 0.6f;      // takes nothing hotter than this share of its own melting point
+    public const float PumpWatts = 30f;
     const int SpoutEvery = 5, SpoutMost = 12, HoldMost = 24;
 
     public class Slug { public int mat, n; public float temp, head; public float Length => n / PerCube; public float Tail => head - Length; }     // head: its end nearer to b, cubes from a
@@ -51,6 +51,8 @@ public partial class PipeSystem
         public float moved;                     // smoothed particles a second, for people
         public int way;                         // where it goes now: 1 to b, -1 to a, 0 stands
         public float phase;                     // how far the streaks in it have run
+        public float skinT, skinAt, skinTill;   // what it stands in: how hot, where (cubes from a), good until then
+        public float cook;                      // s it has been too hot for it
         // of the pumps in it, from a to b
         public float lift, pace;                // cubes; share of their current
         public bool onlyToB, onlyToA;           // a pump lets nothing back
@@ -193,22 +195,30 @@ public partial class PipeSystem
         for (int i = Pipes.Count - 1; i >= 0; i--)
         {
             var p = Pipes[i];
-            if (p.a == at || p.b == at || !p.On(at)) continue;
-            float mid = ((Vector2)(at - p.a)).magnitude;
-            var second = new Pipe { a = at, b = p.b, mat = p.mat, paid = p.paid / 2, whole = p.whole, low = p.low };
-            var first = new Pipe { a = p.a, b = at, mat = p.mat, paid = p.paid - p.paid / 2, whole = p.whole, low = p.low };
-            foreach (var s in p.slugs)
-            {
-                // the part beyond the cut goes into the second piece
-                int over = Mathf.Clamp(Mathf.RoundToInt((s.head - mid) * PerCube), 0, s.n);
-                if (over > 0) second.slugs.Add(new Slug { mat = s.mat, n = over, temp = s.temp, head = s.head - mid });
-                if (over < s.n) first.slugs.Add(new Slug { mat = s.mat, n = s.n - over, temp = s.temp, head = Mathf.Min(mid, s.head) });
-            }
-            Pipes[i] = first;
-            Pipes.Add(second);
-            foreach (var u in Pumps) if (u.pipe == p) u.pipe = first.On(u.at) ? first : second;
-            if (Selected == p) Selected = null;
+            if (p.a != at && p.b != at && p.On(at)) Split(i, at);
         }
+        dirty = true;
+    }
+
+    /// Two pipes out of this one; what each has cost goes by its length. Those that only cross there stay whole.
+    void Split(int i, Vector2Int at)
+    {
+        var p = Pipes[i];
+        float mid = ((Vector2)(at - p.a)).magnitude;
+        int beyond = Mathf.RoundToInt(p.paid * (1f - mid / p.Len));
+        var second = new Pipe { a = at, b = p.b, mat = p.mat, paid = beyond, whole = p.whole, low = p.low };
+        var first = new Pipe { a = p.a, b = at, mat = p.mat, paid = p.paid - beyond, whole = p.whole, low = p.low };
+        foreach (var s in p.slugs)
+        {
+            // the part beyond the cut goes into the second piece
+            int over = Mathf.Clamp(Mathf.RoundToInt((s.head - mid) * PerCube), 0, s.n);
+            if (over > 0) second.slugs.Add(new Slug { mat = s.mat, n = over, temp = s.temp, head = s.head - mid });
+            if (over < s.n) first.slugs.Add(new Slug { mat = s.mat, n = s.n - over, temp = s.temp, head = Mathf.Min(mid, s.head) });
+        }
+        Pipes[i] = first;
+        Pipes.Add(second);
+        foreach (var u in Pumps) if (u.pipe == p) u.pipe = first.On(u.at) ? first : second;
+        if (Selected == p) Selected = null;
         dirty = true;
     }
 
@@ -353,6 +363,7 @@ public partial class PipeSystem
         foreach (var p in Pipes) Carry(p, dt);
         foreach (var n in order) Trade(n, dt);
         if (tick % SpoutEvery == 0 && !spouting) Spout();
+        Melt(dt);
     }
 
     static RectInt End(Vector2Int at) => new RectInt(at.x - 1, at.y - 1, 2, 2);
@@ -379,6 +390,7 @@ public partial class PipeSystem
         if (looking) return;
         lookedAt.Clear(); looks.Clear();
         foreach (var n in order) if (n.Mouth && looks.Count < FluidSim.MaxLevels - 1) { lookedAt.Add(n); looks.Add(n.at); }
+        AskSkins();
         var asked = scout;
         if (asked != null && Time.unscaledTime - scoutAsked < 1f) looks.Add(asked.Value); else asked = null;
         if (looks.Count == 0) return;
@@ -398,7 +410,9 @@ public partial class PipeSystem
                 n.level = !wet ? n.at.y : n.known && n.wet && Mathf.Abs(r[i].x - n.level) < 4f ? Mathf.Lerp(n.level, r[i].x, 0.35f) : r[i].x;
                 n.wet = wet;
                 n.known = true;
+                if (n.arms.Count > 0) Skin(n.arms[0].p, n.arms[0].e == 0 ? 0f : n.arms[0].p.Len, r[i].z);
             }
+            for (int i = 0; i < skins.Count; i++) Skin(skins[i].p, skins[i].at, r[lookedAt.Count + i].z);
         });
     }
 
@@ -412,7 +426,7 @@ public partial class PipeSystem
         ulong mask = InletMask(n);
         int g = gen, came = 0;
         var at = n.at;
-        n.asked = intakes.Ask(End(at), mask, room, HotShare * sim.MatTable[p.mat].hotT, (mat, k, temp) =>
+        n.asked = intakes.Ask(End(at), mask, room, 1e9f, (mat, k, temp) =>
         {
             if (g != gen) return;
             Taken += k;

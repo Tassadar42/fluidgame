@@ -4,7 +4,7 @@
 /// pitch so repeated hits do not sound identical.
 public class GameAudio
 {
-    public enum Sfx { ChopWood, DigDirt, HitStone, Crumble, TreeFall, Pickup, DropPile, Dismantle, Place, Ignite, Launch, Coins, StepDone, Thunder, Rumble, Alarm, Count }
+    public enum Sfx { ChopWood, DigDirt, HitStone, Crumble, TreeFall, Pickup, DropPile, Dismantle, Place, Ignite, Launch, Coins, StepDone, Thunder, Rumble, Alarm, Radar, Count }
 
     const int Rate = 44100;
     readonly AudioClip[] clips = new AudioClip[(int)Sfx.Count];
@@ -35,6 +35,7 @@ public class GameAudio
         clips[(int)Sfx.StepDone] = Make("step", 0.7f, (t, r) => Sin(t, 659.3f) * Mathf.Exp(-t * 9f) + (t > 0.11f ? Sin(t, 987.8f) * Mathf.Exp(-(t - 0.11f) * 7f) * 0.9f : 0f));
         clips[(int)Sfx.Thunder] = Make("thunder", 3f, (t, r) => Thunder(t, r, true));
         clips[(int)Sfx.Rumble] = Make("rumble", 3f, (t, r) => Thunder(t, r, false));
+        clips[(int)Sfx.Radar] = Make("radar", 0.9f, (t, r) => Sin(t, 1480f - 520f * t) * Mathf.Exp(-t * 6f) * 0.5f + (t > 0.28f ? Sin(t, 1480f - 520f * t) * Mathf.Exp(-(t - 0.28f) * 9f) * 0.18f : 0f));
         clips[(int)Sfx.Alarm] = Make("alarm", 0.62f, (t, r) => Tone(t, 784f, 0.2f) + Tone(t - 0.27f, 622.3f, 0.32f));
         clips[(int)Sfx.Place] = Make("place", 0.12f, (t, r) => Mathf.Sin(t * 2f * Mathf.PI * 520f) * Mathf.Exp(-t * 45f) * 0.6f + Noise(r) * Mathf.Exp(-t * 300f) * 0.3f);
     }

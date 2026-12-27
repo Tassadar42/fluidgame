@@ -9,18 +9,26 @@ public static class ScenePresets
     public const int GroundLevel = 12;                      // ground top inside the scene area (scene coords)
     public static int BaseSurface => Origin.y + GroundLevel;
 
-    /// The generated terrain: takes a moment, so a reset uses it again unless world.json has changed.
+    /// The generated terrain: takes a moment, so a reset of a fixed one uses it again unless world.json has changed.
     public static WorldGen World { get; private set; }
     static WorldGen generated;
+    /// Tests, films and -seed: always this world, whatever world.json says. 0: as it says.
+    public static int Seed;
+    public const int TestSeed = 1234;
     static bool withTrees;
 
     /// The terrain of a loaded game.
     public static void Use(WorldGen world) => World = world;
 
+    /// The next world is made anew, not the last one over again.
+    public static void Renew() => generated = null;
+
     static void LoadWorld(bool homeTrees = false)
     {
         bool changed = WorldConfig.Reload();
-        if (changed || generated == null || withTrees != homeTrees) { generated = new WorldGen(withTrees = homeTrees); Debug.Log("World\n" + generated.Summary()); }
+        int seed = Seed != 0 ? Seed : WorldConfig.Current.seed;
+        if (seed == 0) { seed = Random.Range(1, int.MaxValue); changed = true; }
+        if (changed || generated == null || withTrees != homeTrees) { generated = new WorldGen(withTrees = homeTrees, seed); Debug.Log("World\n" + generated.Summary()); }
         World = generated;
     }
 
@@ -28,6 +36,7 @@ public static class ScenePresets
     {
         const int C = FluidSim.Cube;
         foreach (var l in World.LakeList) sim.FillRect(new RectInt(l.x0 * C, l.bed * C, (l.x1 - l.x0 + 1) * C, (l.level - l.bed) * C), Mat.Water);
+        foreach (var l in World.LavaList) sim.FillRect(new RectInt(l.x0 * C, l.bed * C, (l.x1 - l.x0 + 1) * C, (l.level - l.bed) * C), Mat.Lava, false, FluidSim.AmbientT);
     }
 
     /// What a player starts with: flat ground for the first base, trees at its edges.
@@ -35,7 +44,7 @@ public static class ScenePresets
     {
         sim.Clear();
         LoadWorld(true);
-        sim.LoadCells(World.mats, World.flags, World.surface);
+        sim.LoadCells(World.mats, World.flags, World.surface, null, World.hot);
         FillLakes(sim);
     }
 
@@ -82,10 +91,11 @@ public static class ScenePresets
         Rect(344, 12, 362, 16, Mat.Stone);      // channel floor (channel bottom below the opening traps slag)
         Rect(356, 16, 362, 66, Mat.Stone);      // channel outer wall (spill edge at y 66)
         Rect(392, 12, 396, 40, Mat.Stone);      // pit right wall
+        Rect(362, 8, 396, 12, Mat.Stone);       // pit floor: loose earth would float up in the lava
         for (int y = 0; y < SceneH; y += C)
         for (int x = 0; x < SceneW; x += C)
             cubes[(y + oy) / C * CW + (x + ox) / C] = Vote(units[y * SceneW + x], units[y * SceneW + x + 1], units[(y + 1) * SceneW + x], units[(y + 1) * SceneW + x + 1]);
-        sim.LoadCells(cubes, World.flags, World.surface);
+        sim.LoadCells(cubes, World.flags, World.surface, null, World.hot);
         FillLakes(sim);
 
         RectInt R(int x, int y, int w, int h) => new RectInt(x + ox, y + oy, w, h);
@@ -103,7 +113,7 @@ public static class ScenePresets
     {
         sim.Clear();
         LoadWorld();
-        sim.LoadCells(World.mats, World.flags, World.surface);
+        sim.LoadCells(World.mats, World.flags, World.surface, null, World.hot);
         FillLakes(sim);
         sim.FillRect(new RectInt(Origin.x + 266, Origin.y + 244, 22, 4), Mat.Stone);   // spout
         sim.Wheels.Add(new Vector2(256 + Origin.x, 120 + Origin.y), 40, 6);

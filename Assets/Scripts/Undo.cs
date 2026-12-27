@@ -49,12 +49,12 @@ public partial class BuildUI
         last = d;
     }
 
-    /// The price of something taken down; undoing looks for room in all storages and gives nothing for what was free.
+    /// The price of something taken down; undoing gives nothing for what was free.
     void GiveBack(Vector2 pos, BuildCatalog.Option o, bool undo, bool free) { GiveBack(pos, o.item, o.count, undo, free); GiveBack(pos, o.also, o.alsoCount, undo, free); }
 
     void GiveBack(Vector2 pos, int item, int n, bool undo, bool free)
     {
-        if (!undo || !free) Machines.Refund(pos, item, n, undo);
+        if (!undo || !free) Machines.Refund(pos, item, n);
     }
 
     public bool Undo()
@@ -76,7 +76,7 @@ public partial class BuildUI
         undoing = true;
         foreach (var s in d.sites)
         {
-            if (!s.done) { Sites.Cancel(s, true); continue; }
+            if (!s.done) { Sites.Cancel(s); continue; }
             s.revert?.Invoke();
             if (s.edits == null) continue;
             foreach (var e in s.edits)

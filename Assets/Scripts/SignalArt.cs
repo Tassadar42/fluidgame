@@ -242,6 +242,8 @@ public partial class SignalSystem
                 Text(d.known ? $"Сейчас нашёл: <b>{d.read:0}</b> из {s.side * s.side} куб." : "Ещё не смотрел");
                 s.side = Pick(s.side / 2, "1 куб", "3×3 куба", "5×5 кубов") * 2 + 1;
                 Marks(s, 1f, 0f, 25f, "куб.");
+                ValveSystem.FuelButton(new Rect(p.x + 10, y, 120, 20), ref s.mask, ValveSystem.Listed);
+                y += 26;
                 y = valves.Group("Сыпучие", ValveSystem.Loose, ref s.mask, p, y, style, matColors);
                 y = valves.Group("Жидкие", ValveSystem.Liquids, ref s.mask, p, y, style, matColors);
                 y = valves.Group("Газообразные", ValveSystem.Gases, ref s.mask, p, y, style, matColors);

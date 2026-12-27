@@ -208,7 +208,7 @@ public partial class SandboxApp : MonoBehaviour
 
     // ------------------------------------------------------------ smelter on wood
     bool smeltTest;
-    int smeltStage, smeltFuel = Mat.Logs, smeltLen, smeltTrough = Mat.Stone, smeltFloor = 2, smeltLogs, smeltOre, smeltFeed = 1;
+    int smeltStage, smeltFuel = Mat.Logs, smeltLen, smeltTrough = Mat.Stone, smeltFloor = 1, smeltLogs, smeltOre, smeltFeed = 1;
     bool smeltBeam;                            // plain platforms in place of the troughs
     int[] smeltOres = { Mat.CopperOre };      // dropped in turn; two different ores make bronze
     int SmeltMelt => smeltOres.Contains(Mat.CoalLump) ? Mat.MoltenSteel : smeltOres.All(o => sim.MatTable[o].hotTo == sim.MatTable[smeltOres[0]].hotTo) ? sim.MatTable[smeltOres[0]].hotTo : Mat.MoltenBronze;
@@ -1884,6 +1884,9 @@ public partial class SandboxApp : MonoBehaviour
         meltTest = Given("-melttest");
         rockTest = Given("-rocktest");
         springTest = Given("-springtest");
+        earthTest = Given("-earthtest");
+        lavaTest = Given("-lavatest");
+        radarTest = Given("-radartest");
         powerTest = Given("-powertest");
         pipeTest = Given("-pipetest");
         vesselTest = Given("-vesseltest");
@@ -1906,6 +1909,10 @@ public partial class SandboxApp : MonoBehaviour
         if (Given("-jetwheel")) jetWheel = float.Parse(given[Array.IndexOf(given, "-jetwheel") + 1], System.Globalization.CultureInfo.InvariantCulture);
         engineDynamo = Given("-dynamo") ? int.Parse(given[Array.IndexOf(given, "-dynamo") + 1]) : 0;
         engine = Given("-engine") || (Given("-autotest") || Given("-video")) && !guideTest && !Given("-start");     // most tests want it
+        // a player gets another world every time, everything that is compared or filmed always the same one
+        if (Given("-seed")) ScenePresets.Seed = int.Parse(given[Array.IndexOf(given, "-seed") + 1]);
+        else if (Given("-autotest") || Given("-video") || Given("-clip") || Given("-makesaves")) ScenePresets.Seed = ScenePresets.TestSeed;
+        if (Given("-seedtest")) SeedTest(int.Parse(given[Array.IndexOf(given, "-seedtest") + 1]));
         NewWorld();
         saves.Warm();
         ParseArgs();
@@ -2079,7 +2086,13 @@ public partial class SandboxApp : MonoBehaviour
         if (guideTest) StartCoroutine(GuideTestRun());
         if (doseTest) StartCoroutine(DoserRun());
         if (crushTest) StartCoroutine(CrushRun());
-        if (sunTest) StartCoroutine(SunRun());
+        if (sunTest)
+        {
+            var g = Environment.GetCommandLineArgs();
+            int at = Array.IndexOf(g, "-suntest");
+            int N(int k, int usual) => at + k < g.Length && int.TryParse(g[at + k], out int v) ? v : usual;
+            StartCoroutine(at + 1 < g.Length && g[at + 1] == "boil" ? SunBoil(N(2, 4), N(3, 14), N(4, 6), N(5, 1) != 0) : SunRun());
+        }
         if (coolTest) StartCoroutine(CoolRun());
         if (gateTest) StartCoroutine(GateRun());
         if (signalTest) StartCoroutine(SignalRun());
@@ -2090,6 +2103,9 @@ public partial class SandboxApp : MonoBehaviour
         if (meltTest) StartCoroutine(MeltRun());
         if (rockTest) StartCoroutine(RockRun());
         if (springTest) StartCoroutine(SpringRun());
+        if (earthTest) StartCoroutine(EarthRun());
+        if (lavaTest) StartCoroutine(LavaRun());
+        if (radarTest) StartCoroutine(RadarRun());
         if (powerTest) StartCoroutine(PowerRun());
         if (Remote.On) StartCoroutine(RemoteRun());
         if (pipeTest) StartCoroutine(PipeRun());
@@ -2344,6 +2360,7 @@ public partial class SandboxApp : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.X)) PickTool(PlayerTools.Tool.Deconstruct);
         if (Input.GetKeyDown(KeyCode.E)) PickTool(PlayerTools.Tool.Ignite);
         if (Input.GetKeyDown(KeyCode.B)) PickTool(PlayerTools.Tool.Repair);
+        if (Input.GetKeyDown(KeyCode.N)) PickTool(PlayerTools.Tool.Radar);
         bool cancels = tools.Current != PlayerTools.Tool.None || tool != Tool.None || drills.Selected != null || valves.Selected != null || machines.Selected != null || power.Selected != null || pipes.Selected != null || signals.Selected != null || signals.Aiming != null || machines.Aiming != null || build.CanCancel;
         if (Input.GetKeyDown(KeyCode.Escape) && !cancels) { menu.Show(); return; }
         if (Input.GetKeyDown(KeyCode.Escape))
@@ -2603,8 +2620,12 @@ public partial class SandboxApp : MonoBehaviour
         Tool(PlayerTools.Tool.Repair, ToolIcons.Hammer, "Ремонт", "B", () => (tools.CanRepair ? "" : $"<color=#ffc060>Откройте в улучшениях (U), до него {ups.Find("repair").PathCost} мон.</color>\n")
             + $"Обводит погоревшие и подтаявшие механизмы и показывает, сколько материала нужно каждому. Клик — починить со складов. Без {Body.Spare * 100f:0} % корпуса механизм ещё работает, дальше сгорает или плавится целиком.");
         hud.Tools[3].locked = () => !tools.CanRepair;
+        Tool(PlayerTools.Tool.Radar, ToolIcons.Radar, "Георадар", "N", () => (tools.RadarLevel > 0 ? "" : $"<color=#ffc060>Откройте в улучшениях (U), до него {ups.Find("radar").PathCost} мон.</color>\n")
+            + "Клик отправляет луч вниз до самого дна мира: он просвечивает столб земли под собой, а что нашёл — пишет в журнал. В мире ничего не меняет, через минуту столб снова темнеет."
+            + (tools.RadarLevel > 0 ? $"\nСтолб {PlayerTools.RadarWidth(tools.RadarLevel)} клеток, перезарядка {PlayerTools.RadarRest(tools.RadarLevel):0} с (лучше — в улучшениях)." : ""));
+        hud.Tools[4].locked = () => tools.RadarLevel == 0;
         Tool(PlayerTools.Tool.Deconstruct, ToolIcons.Wrench, "Разбор", "X", () => "Убирает построенное: механизм под курсором целиком, иначе постройки в квадрате 4×4 вокруг курсора (можно вести). Материалы уходят на склад, где такие уже лежат, иначе падают на землю. Стройку отменяет.");
-        hud.Tools[4].apart = true;
+        hud.Tools[5].apart = true;
     }
 
     void ShowHeat(bool on) { heatView = on; if (on) airView = false; }
@@ -2844,7 +2865,7 @@ public partial class SandboxApp : MonoBehaviour
             if (charTest) line = line.TrimEnd('\n') + $" | char=[{charLog}]\n";
             if (growTest) line = line.TrimEnd('\n') + $" | grow=[{growLog}]\n";
             if (jumpTest) line = line.TrimEnd('\n') + $" | jump=[{jumpLog}]\n";
-            if (dockTest || rockTest || springTest || meltTest) line = line.TrimEnd('\n') + $" | [{dockLog}{rockLog}{springLog}{meltLog}]\n";
+            if (dockTest || rockTest || springTest || meltTest || earthTest || lavaTest || radarTest) line = line.TrimEnd('\n') + $" | [{dockLog}{rockLog}{springLog}{meltLog}{earthLog}{lavaLog}{radarLog}]\n";
             if (guideTest) line = line.TrimEnd('\n') + $" | guide=[{guideLog}]\n";
             if (saveLog != "") line = line.TrimEnd('\n') + $" | save=[{saveLog}]\n";
             if (lampTest || caveTest) line = line.TrimEnd('\n') + $" | lamps=[{lampLog}]\n";

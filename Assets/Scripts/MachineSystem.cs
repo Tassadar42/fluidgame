@@ -51,7 +51,8 @@ public static class Recipes
     /// was melted for them, one for one.
     public static readonly Recipe[] Crusher =
     {
-        Crush(Mat.Gravel, Mat.Sand),
+        Crush(Mat.Gravel, Mat.Sand), Crush(Mat.BasaltGravel, Mat.Sand), Crush(Mat.SlateRubble, Mat.Sand),
+        Crush(Mat.GraniteRubble, Mat.Sand), Crush(Mat.QuartziteRubble, Mat.Sand), Crush(Mat.ObsidianRubble, Mat.Sand),
         Crush(Mat.CopperIngot, Mat.CopperOre), Crush(Mat.TinIngot, Mat.TinOre), Crush(Mat.BronzeIngot, Mat.BronzeScrap),
         Crush(Mat.IronIngot, Mat.IronOre), Crush(Mat.SteelIngot, Mat.SteelScrap), Crush(Mat.GoldIngot, Mat.GoldOre),
         Crush(Mat.GlassIngot, Mat.Sand),
@@ -138,6 +139,7 @@ public class Machine : IPowered
     public bool Holds(Vector2Int q) => Array.Exists(MachineSystem.Parts(kind, origin), p => p.Contains(q)) || (gate != null && MachineSystem.BoltOf(this).Contains(q));
     public Vector2 Center => Rect.center * FluidSim.Cube;
     public Rect WorldRect => new Rect(Rect.x * FluidSim.Cube, Rect.y * FluidSim.Cube, Rect.width * FluidSim.Cube, Rect.height * FluidSim.Cube);
+    public int brim;                    // storage: 0 not looked at yet, 1 has room, 2 full, and the log has been told
     public string lacks;                // it stands for want of this (MachineSystem.Lacks)
     public float lacksSince;
 
@@ -425,22 +427,23 @@ public partial class MachineSystem
         return n - left;
     }
 
-    /// Gives material back: into storages that already keep it, as far as they have room, the rest falls out at pos.
-    /// `any`: into the other storages too (undoing: the last piece of it may have been taken out for this very building).
-    public void Refund(Vector2 pos, BuildCatalog.Option o, bool any = false) { Refund(pos, o.item, o.count, any); Refund(pos, o.also, o.alsoCount, any); }
+    /// Gives material back: into storages that already keep it, then into any others, the nearest first, as far as they
+    /// have room. What finds none falls out at pos.
+    public void Refund(Vector2 pos, BuildCatalog.Option o) { Refund(pos, o.item, o.count); Refund(pos, o.also, o.alsoCount); }
 
-    public void Refund(Vector2 pos, int mat, int n, bool any = false)
+    public void Refund(Vector2 pos, int mat, int n)
     {
         if (n <= 0 || mat <= 0) return;
-        for (int pass = 0; pass < (any ? 2 : 1); pass++)
-            foreach (var m in List)
-            {
-                if (m.kind != MachineKind.Storage || (pass == 0 && m.stock[mat] <= 0)) continue;
-                int put = Mathf.Clamp(m.Capacity - m.Total, 0, n);
-                m.stock[mat] += put;
-                n -= put;
-                if (n == 0) return;
-            }
+        var stores = List.FindAll(m => m.kind == MachineKind.Storage && m.Total < m.Capacity);
+        float Far(Machine m) => (m.Center - pos).sqrMagnitude + (m.stock[mat] > 0 ? 0f : 1e12f);
+        stores.Sort((a, b) => Far(a).CompareTo(Far(b)));
+        foreach (var m in stores)
+        {
+            int put = Mathf.Min(m.Capacity - m.Total, n);
+            m.stock[mat] += put;
+            n -= put;
+            if (n == 0) return;
+        }
         DropAt(pos, mat, n);
     }
 
@@ -465,7 +468,7 @@ public partial class MachineSystem
 
     /// Gives back the price of the cubes counted by FluidSim.Deconstruct, less those already set off against a new
     /// building in their place (`setOff` cubes paid with `setOffItem`).
-    public void RefundCubes(Vector2 pos, int[] counts, int setOffItem = 0, int setOff = 0, bool any = false)
+    public void RefundCubes(Vector2 pos, int[] counts, int setOffItem = 0, int setOff = 0)
     {
         spare[setOffItem] -= setOff;
         for (int mat = 1; mat < Mat.Count; mat++)
@@ -473,7 +476,7 @@ public partial class MachineSystem
             if (counts[Mat.Count + mat] > 0) spare[BuildCatalog.PaidWith(mat, BuildCatalog.FlagConveyor)] += counts[Mat.Count + mat];
             int n = counts[mat];
             if (n <= 0) continue;
-            if (MaterialDB.IsPowder(mat)) Refund(pos, MaterialDB.ItemOf[mat], n, any);
+            if (MaterialDB.IsPowder(mat)) Refund(pos, MaterialDB.ItemOf[mat], n);
             else spare[MaterialDB.ItemOf[mat]] += n;
         }
         for (int item = 1; item < Mat.Count; item++)
@@ -481,7 +484,7 @@ public partial class MachineSystem
             int pieces = spare[item] / BuildCatalog.CubesPerItem;
             if (pieces <= 0) continue;
             spare[item] -= pieces * BuildCatalog.CubesPerItem;
-            Refund(pos, item, pieces, any);
+            Refund(pos, item, pieces);
         }
     }
 
@@ -521,15 +524,15 @@ public partial class MachineSystem
     }
 
     /// Takes the machine down: its price, less what its body has lost, is given back (unless `free`), everything it holds falls out where it stood.
-    public void Remove(Machine m, bool free = false, bool any = false)
+    public void Remove(Machine m, bool free = false)
     {
         List.Remove(m);
         if (Selected == m) Selected = null;
         ForBody(m, (cx, cy, mask) => sim.RemoveBuilt(cx, cy, N, mask));
         if (m.gate != null) DropBolt(m);
         ReturnCraft(m);
-        if (!free) Refund(m.Center, m.body.Kept(m.Price), any);
-        if (!free && m.well != null) Refund(m.Center, Mat.IronIngot, m.well.paid, any);
+        if (!free) Refund(m.Center, m.body.Kept(m.Price));
+        if (!free && m.well != null) Refund(m.Center, Mat.IronIngot, m.well.paid);
         Empty(m, false);                   // queued after the deconstruct: the body's cubes are free by then
     }
 
@@ -746,7 +749,23 @@ public partial class MachineSystem
             foreach (var d in list) DropAt(d.pos, d.mat, d.n, d.radius, d.tries, d.temp);
         }
         CheckBodies();
+        foreach (var m in List) if (m.kind == MachineKind.Storage) Brim(m);
         if (++frame % FluidSim.ConveyorEvery == 0) { Tick(); TakeMelt(); Intakes.Run(); }
+    }
+
+    const float RoomAgain = 0.9f;   // share of its capacity a full storage has to fall under to be news again
+
+    /// Tells the log the moment a storage fills up; one that was full when it was loaded or built is no news.
+    static void Brim(Machine m)
+    {
+        int total = m.Total, cap = m.Capacity;
+        if (total < cap) { if (m.brim == 0 || total < cap * RoomAgain) m.brim = 1; return; }
+        if (m.brim == 1)
+        {
+            int most = Array.IndexOf(m.stock, Mathf.Max(m.stock));
+            Alerts.Tell(Alerts.Kind.Storage, Alerts.Level.Yellow, $"Склад заполнился: {cap} из {cap}, больше всего — {MaterialDB.Names[most].ToLowerInvariant()}", m.WorldRect, "storage");
+        }
+        m.brim = 2;
     }
 
     const float LackFor = 30f;      // s it stands before the log says so
@@ -1312,6 +1331,7 @@ public partial class MachineSystem
         y += 38;
         ulong mask = sel.mask;
         GUI.Label(new Rect(r.x + 10, y, 150, 20), "<b>Сыпучие</b>", small);
+        ValveSystem.FuelButton(new Rect(r.xMax - 254, y, 110, 18), ref mask, ItemsMask);
         if (GUI.Button(new Rect(r.xMax - 140, y, 62, 18), "Все")) mask |= ItemsMask;
         if (GUI.Button(new Rect(r.xMax - 74, y, 64, 18), "Ничего")) mask = 0;
         y += 24;

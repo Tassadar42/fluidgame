@@ -62,14 +62,19 @@ public partial class Upgrades
             "Один удар «Сбора» (Q) бьёт по большему пятну вокруг курсора.", l => $"{MineShape.Cells(l).Length} клеток");
         var grab = Add("grab", "Захват", mine, 1, -2f, -0.8f, 15, 10, ToolIcons.Hook,
             "Крюк (G) уносит больше кубов за раз.", l => $"{HandStart + HandStep * l} кубов");
-        Add("liquids", "Захват жидкостей", grab, 2, -3f, -0.8f, 50, 1, ToolIcons.Bucket,
-            "Крюк (G) берёт и жидкости: воду, нефть, лаву, расплавы. Объём тот же, что у сыпучего.");
+        var liquids = Add("liquids", "Захват жидкостей", grab, 2, -3f, -0.8f, 50, 1, ToolIcons.Bucket,
+            "Крюк (G) берёт и жидкости: воду, нефть, топливо. Объём тот же, что у сыпучего. Горячее 100°C — только с «Захватом горячего».");
+        Add("hot", "Захват горячего", liquids, 1, -4f, -0.8f, 100, 1, ToolIcons.HotBucket,
+            "Крюк (G) держит и то, что горячее 100°C: лаву, расплавы металлов, стекло, кипящую нефть.");
         var heat = Add("heat", "Нагрев", grab, 1, -3f, -1.6f, 0, HeatCaps.Length - 1, ToolIcons.Torch,
             "Факел (E) греет пятно под курсором и поджигает то, что загорается не выше его температуры.",
             l => l == 0 ? "нет инструмента" : $"{HeatWhat[l]}, до {HeatCaps[l]:0}°C");
         heat.costs = new[] { 20, 50, 800 };
         Add("repair", "Ремонт", heat, 1, -4f, -1.6f, 50, 1, ToolIcons.Hammer,
             "Инструмент (B): показывает погоревшие и подтаявшие механизмы и сколько материала нужно каждому, чинит их со складов.");
+        Add("radar", "Георадар", heat, 1, -3f, -2.4f, 0, RadarCosts.Length, ToolIcons.Radar,
+            "Инструмент (N): клик отправляет луч вниз до самого дна мира, и он показывает столб земли под собой — руды, жидкости, лаву. С каждым шагом столб шире, а перезарядка короче.",
+            l => l == 0 ? "нет инструмента" : $"столб {PlayerTools.RadarWidth(l)} клеток, перезарядка {PlayerTools.RadarRest(l):0} с").costs = RadarCosts;
         Add("prints", "Чертежи", mine, 1, -2f, 0.8f, 20, 5, ToolIcons.Blueprint,
             "Сохраняйте свои постройки как чертежи и ставьте их целиком: раздел «Чертежи» внизу.", l => l == 0 ? "нельзя сохранять" : $"до {Prints(l)} чертежей");
 
@@ -147,6 +152,7 @@ public partial class Upgrades
     public Vector2Int[] MineCells => MineShape.Cells(Level("mine"));
     public int HandCapacity => HandStart + HandStep * Level("grab");
     public bool Liquids => Owned("liquids");
+    public bool HotLiquids => Owned("hot");
     /// The hardest rock the pick takes (MaterialDB.Grade): it keeps up with the drills, so that nothing is dug past them by hand.
     public int PickGrade => Owned("steel") ? 4 : Owned("iron") ? 3 : Owned("bronze") ? 2 : 1;
     static readonly string[] PickNodes = { "", "", "bronze", "iron", "steel" };
@@ -161,6 +167,7 @@ public partial class Upgrades
     public int BlueprintSlots => Prints(Level("prints"));
 
     static readonly int[] GrowthCosts = { 50, 100, 200 };
+    static readonly int[] RadarCosts = { 100, 200, 400, 800, 1600 };      // Radar.cs
     /// How many times faster than at first the planters' trees grow.
     public int Growth => 1 + Level("growth");
 

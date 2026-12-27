@@ -67,14 +67,16 @@ public static class Films
     {
         ["chop"] = "Держите кнопку на стволе внизу: дерево падает целиком",
         ["grab"] = "Зажмите над брёвнами, отпустите над складом",
-        ["dig"] = "Камень — 6 ударов, земля — 3; щебень носит крюк",
+        ["dig"] = "Камень — 6 ударов; щебень и землю носит крюк",
         ["storage"] = "Принимает всё, отдаёт то, что отмечено на выходе",
         ["sawmill"] = "Брёвна въезжают слева, доски выезжают справа",
         ["launcher"] = "Копит груз и раз в минуту стреляет: приходят монеты",
         ["nursery"] = $"{Recipes.Nursery[0].inCount[0]} веток — один саженец",
         ["planter"] = "Сажает, ждёт, рубит и поднимает брёвна в чашу",
         ["drill"] = "Бурит вниз, породу ссыпает в чашу, лента увозит",
-        ["caster"] = "Расплав в чашу слева — горячие слитки справа",
+        ["smelter"] = "Внизу горят дрова, над ними на камне плавится руда",
+        ["caster"] = "Клапан выпускает расплав, машина льёт из него слитки",
+        ["copper"] = "Рыжие жилы — медь: копайте вниз и вешайте лампы",
         ["splitter"] = "Один поток — на две ленты поровну",
         ["doser"] = "Партия уходит, когда полны все четыре ячейки",
         ["crusher"] = "Щебень сверху — песок на обе ленты",
@@ -184,11 +186,35 @@ public partial class SandboxApp
         int x = EngineX(0) + ScenePresets.SceneW / C / 2, y = GroundY;
         void Fill(int cx, int cy, int w, int h, int mat) => sim.FillRect(new RectInt(cx * C, cy * C, w * C, h * C), mat, MaterialDB.IsPowder(mat));
         void Rock(int cx, int cy, int w, int h, int mat) => sim.FillRect(new RectInt(cx * C, cy * C, w * C, h * C), mat, true);     // natural: can be dug, drilled, planted on
-        void Ground() { Rock(x - 90, y - 40, 180, 40, Mat.Stone); Rock(x - 90, y - 6, 180, 6, Mat.Dirt); }
+        void Ground() { Rock(x - 90, y - 40, 180, 40, Mat.Stone); Rock(x - 90, y - 6, 180, 6, Mat.LooseDirt); }
         // something every `every` seconds from the start of the scene
         Action<float> Feed(float every, Action what) { float next = float.MinValue; return t => { if (next == float.MinValue) next = t + 0.4f; if (t < next) return; next += every; what(); }; }
         Action<float> Both(params Action<float>[] all) => t => { foreach (var a in all) a(t); };
         Action<float> Once(float at, Action what) { bool did = false; return t => { if (did || t < at) return; did = true; what(); }; }
+        // the smelter of -smelttest, already hot: a stone chamber with a stone belt for a floor, logs fall into it on the left; over it
+        // one cube of stone with the ore on it; a filter valve lets the copper out to the casting machine, another one the ash
+        void Smelter(int bx, int by)
+        {
+            void Box(int x0, int y0, int x1, int y1, int mat, float? temp = null) => sim.FillRect(new RectInt((bx + x0) * C, (by + y0) * C, (x1 - x0 + 1) * C, (y1 - y0 + 1) * C), mat, MaterialDB.IsPowder(mat), temp);
+            Box(-16, -4, 19, -1, Mat.Stone, 500f); Box(-16, 0, -13, 6, Mat.Stone); Box(-8, 4, -1, 7, Mat.Stone, 700f);
+            Box(-4, 8, -1, 19, Mat.Stone, 700f); Box(12, 4, 15, 7, Mat.Stone, 700f); Box(12, 12, 15, 19, Mat.Stone, 600f); Box(4, 16, 11, 19, Mat.Stone, 600f);
+            Box(0, 9, 11, 9, Mat.Stone, 1230f);
+            LayBelt(bx - 12, by, 24); LayBelt(bx + 46, by, 30);
+            LayBelt(bx - 40, by + 16, 28); LayBelt(bx + 4, by + 20, 40, -1);
+            var logi = BuildCatalog.Categories[6].items;
+            BuildCatalog.Item plain = logi.Find(i => i.kind == BuildCatalog.Kind.Valve && !i.filter), filter = logi.Find(i => i.kind == BuildCatalog.Kind.Valve && i.filter);
+            build.PlaceValve(new Vector2Int(bx - 12, by + 4), plain, 0, Mat.Stone);
+            build.PlaceValve(new Vector2Int(bx, by + 16), plain, 0, Mat.Stone);
+            build.PlaceValve(new Vector2Int(bx + 12, by), filter, 3, Mat.Stone, v => valves.SetMask(v, 1ul << Mat.Ash));
+            build.PlaceValve(new Vector2Int(bx + 12, by + 8), filter, 3, Mat.Stone, v => valves.SetMask(v, 1ul << Mat.MoltenCopper));
+            Box(12, 8, 12, 9, Mat.Stone, 1150f);
+            build.PlaceRun(new Run { a = new Vector2Int(bx + 16, by + 9), dx = 1, slope = -1, len = 6, flow = 1 }, Array.Find(BuildCatalog.Categories[0].items.ToArray(), i => i.line && i.diagonal), Mat.Stone);
+            var m = machines.Add(MachineKind.Caster, new Vector2Int(bx + 22, by), 0, Mat.Metal);
+            m.recipe = Array.Find(Recipes.Caster, r => r.inMat[0] == Mat.MoltenCopper); m.stock[Mat.MoltenCopper] = 30;
+            Box(1, 1, 10, 3, Mat.Logs, 900f);
+            Box(0, 10, 11, 13, Mat.MoltenCopper, 1300f); Box(1, 14, 8, 14, Mat.CopperOre, 1000f);
+        }
+        Action<float> FeedSmelter(int bx, int by) => Both(t => { if (t < -4f) sim.Ignite(new Vector2(bx + 2 + Mathf.Abs((int)(t * 4f)) % 3 * 4, by + 2) * C, 12f, 560f, 150f); }, Feed(1.1f, () => Fill(bx - 30, by + 17, 1, 1, Mat.Logs)), Feed(1.1f, () => Fill(bx + 34, by + 21, 1, 1, Mat.CopperOre)));
         void Hand(PlayerTools.Tool tool, Vector2 at) { tools.Current = tool; filmMouse = at * C; }
         var tree = Vector2Int.zero;
 
@@ -235,16 +261,27 @@ public partial class SandboxApp
                     drills.Add(new Vector2Int(x - 2, y), Mat.Metal, _ => { });
                     LayBelt(x + 3, y + DrillSystem.Floor, 40);
                 } },
-            ["caster"] = new Scene { mid = new Vector2(x, y + 7), wide = 44, warm = 16f, step = 6,
+            // the same smelter twice: from near by, how it is made, and as a whole with the machine it feeds
+            ["smelter"] = new Scene { mid = new Vector2(x + 3, y + 9), wide = 46, warm = 14f, step = 6,
+                build = () => { Ground(); Smelter(x, y); }, live = FeedSmelter(x, y) },
+            ["caster"] = new Scene { mid = new Vector2(x, y + 11), wide = 68, warm = 15f, step = 6,
+                build = () => { Ground(); Smelter(x - 16, y); }, live = FeedSmelter(x - 16, y) },
+            ["copper"] = new Scene { mid = new Vector2(x + 2, y - 7), wide = 44, warm = 1.5f, step = 8,
                 build = () =>
                 {
                     Ground();
-                    var m = machines.Add(MachineKind.Caster, new Vector2Int(x - 10, y), 0, Mat.Metal);
-                    m.recipe = Array.Find(Recipes.Caster, r => r.inMat[0] == Mat.MoltenCopper); m.stock[Mat.MoltenCopper] = 6;
-                    LayBelt(x + 14, y, 30);
-                    build.PlaceRun(new Run { a = new Vector2Int(x - 24, y + 25), dx = 1, slope = -1, len = 17, flow = 1 }, Array.Find(BuildCatalog.Categories[0].items.ToArray(), i => i.line && i.diagonal), Mat.Stone);
+                    Rock(x - 24, y - 24, 60, 18, Mat.Stone); Rock(x - 14, y - 6, 4, 6, Mat.Stone); Rock(x + 8, y - 6, 4, 6, Mat.Stone);
+                    Fill(x - 10, y - 13, 18, 13, 0);
+                    Rock(x - 7, y - 16, 17, 3, Mat.Copper); Rock(x - 4, y - 18, 11, 2, Mat.Copper); Rock(x + 5, y - 13, 9, 4, Mat.Copper); Rock(x + 5, y - 13, 3, 2, Mat.Copper);
+                    lamps.Add(new Vector2Int(x - 8, y - 9), Mat.Coal);
+                    machines.Market.Coins = 100000;
+                    for (int i = 0; i < 3; i++) ups.Buy(ups.Find("mine"));
                 },
-                live = Feed(0.35f, () => Fill(x - 22, y + 26, 1, 1, Mat.MoltenCopper)) },
+                live = t =>
+                {
+                    Hand(PlayerTools.Tool.Mine, new Vector2(x - 4.5f + Mathf.Clamp((int)(t / 2.6f), 0, 2) * 4f, y - 14.5f));
+                    if (t > 0.1f && Mathf.Repeat(t, 0.205f) < 1f / 60f) tools.TestClick(filmMouse.Value);
+                } },
             ["splitter"] = new Scene { mid = new Vector2(x, y + 5), wide = 32, warm = 20f,
                 build = () => { Ground(); machines.Add(MachineKind.Splitter, new Vector2Int(x - 2, y + 2), 0, Mat.Wood); LayBelt(x - 26, y + 2, 24); LayBelt(x + 2, y + 2, 26); LayBelt(x + 2, y + 5, 26); },
                 live = Feed(0.9f, () => Fill(x - 24, y + 3, 2, 1, Mat.Gravel)) },
@@ -459,9 +496,9 @@ public partial class SandboxApp
                     signals.Connect(d, new Vector2(x + 7, y + 11) * C);
                 },
                 live = Feed(1f, () => Fill(x - 4, y + 18, 8, 1, Mat.Sand)) },
-            ["lamp"] = new Scene { mid = new Vector2(x, y - 34), wide = 48, warm = 3f, step = 4,
-                build = () => { Ground(); Rock(x - 90, y - 80, 180, 40, Mat.Stone); Fill(x - 40, y - 39, 80, 9, 0); Rock(x - 12, y - 39, 9, 3, Mat.Dirt); Rock(x + 4, y - 32, 12, 2, Mat.Stone); Rock(x - 20, y - 42, 9, 3, Mat.CopperOre); },
-                live = Once(1.2f, () => lamps.Add(new Vector2Int(x - 1, y - 34), Mat.Coal)) },
+            ["lamp"] = new Scene { mid = new Vector2(x - 2, y - 34), wide = 56, warm = 3f, step = 4,
+                build = () => { Ground(); Rock(x - 90, y - 80, 180, 40, Mat.Stone); Fill(x - 40, y - 39, 80, 9, 0); Rock(x - 12, y - 39, 9, 3, Mat.Dirt); Rock(x + 4, y - 32, 12, 2, Mat.Stone); Rock(x - 20, y - 42, 9, 3, Mat.Copper); lamps.Add(new Vector2Int(x - 17, y - 34), Mat.Coal); },
+                live = Once(1.4f, () => lamps.Add(new Vector2Int(x + 9, y - 35), Mat.Coal)) },
             ["belts"] = new Scene { mid = new Vector2(x + 2, y + 17), wide = 92, warm = 14f, step = 6,
                 build = () =>
                 {
@@ -497,7 +534,7 @@ public partial class SandboxApp
                 build = () =>
                 {
                     Ground();
-                    Rock(x - 8, y, 16, 3, Mat.Dirt); Rock(x - 6, y + 3, 12, 4, Mat.Stone); Rock(x - 4, y + 7, 7, 2, Mat.Stone);
+                    Rock(x - 8, y, 16, 3, Mat.LooseDirt); Rock(x - 6, y, 12, 7, Mat.Stone); Rock(x - 4, y + 7, 7, 2, Mat.Stone);
                     machines.Market.Coins = 100000;
                     for (int i = 0; i < 3; i++) ups.Buy(ups.Find("mine"));
                 },

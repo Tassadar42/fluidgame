@@ -23,6 +23,8 @@ public class WorldConfig
     [Serializable] public class DepositKind : Pocket { public string liquid = ""; public float perCube = 1f, refill; [NonSerialized] public int fluid; }
     /// A layer of rock: from `depth` down to the next one, its top `wave` cubes higher and lower here and there.
     [Serializable] public class Stratum { public string material = ""; public int depth; public float wave; [NonSerialized] public int mat; }
+    /// Pools of lava in a shell of basalt, one somewhere in each of `count` equal parts of the world.
+    [Serializable] public class Lava { public int count, minDepth = 130, maxDepth = 420, minWidth = 40, maxWidth = 64; }
     [Serializable] public class Caves { public int crust; public float gaps = 0.1f; }
     [Serializable] public class Rich { public int every, yield = 1; }
     [Serializable] public class Lakes { public int count, minWidth = 90, maxWidth = 150, minDepth = 10, maxDepth = 15, sand = 2; }
@@ -33,7 +35,7 @@ public class WorldConfig
     [Serializable] public class Evaporation { public float puddleMinutes = 5, fromDegrees = 10, shallowCubes = 2; }
     [Serializable] public class Ground { public float cubesPerDegree = 2, deepDegrees = 8; }
 
-    public int seed;
+    public int seed;                     // 0: every new world is another one
     public Ore[] ores = new Ore[0];
     public DepositKind[] deposits = new DepositKind[0];
     public Pocket[] pockets = new Pocket[0];
@@ -41,6 +43,7 @@ public class WorldConfig
     public Caves caves = new Caves();
     public Rich rich = new Rich();
     public Lakes lakes = new Lakes();
+    public Lava lava = new Lava();
     public Springs springs = new Springs();
     public Rain rain = new Rain();
     public Evaporation evaporation = new Evaporation();

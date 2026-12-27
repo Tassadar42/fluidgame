@@ -641,15 +641,26 @@ public partial class SignalSystem : ISaved
 public partial class PlayerTools : ISaved
 {
     public string Id => "hand";
-    public int Version => 1;
+    public int Version => 2;
 
-    public void Write(SaveWriter w) { w.WriteMat(HeldMat); w.Write(Held); w.Write(heldTemp); }
+    public void Write(SaveWriter w)
+    {
+        w.WriteMat(HeldMat); w.Write(Held); w.Write(heldTemp);
+        w.Write(radarWait);
+        w.Write(Scans.Count);
+        foreach (var s in Scans) { w.Write(s.x0); w.Write(s.x1); w.Write(s.top); w.Write(s.low); w.Write(s.left); w.Write(s.found ?? ""); }
+    }
     public void Read(SaveReader r)
     {
         Empty();
         HeldMat = r.ReadMat(); Held = r.ReadInt32(); heldTemp = r.ReadSingle();
         if (Held <= 0 || HeldMat == 0) Held = HeldMat = 0;
         else Current = Tool.Grab;
+        if (r.Version < 2) return;
+        radarWait = r.ReadSingle();
+        for (int n = r.ReadInt32(); n > 0; n--)
+            Scans.Add(new Scan { x0 = r.ReadInt32(), x1 = r.ReadInt32(), top = r.ReadInt32(), low = r.ReadSingle(), left = r.ReadSingle(), found = r.ReadString() });
+        ShowScans();
     }
 
     /// Another world: the hand is empty, no cube is damaged.
@@ -658,5 +669,8 @@ public partial class PlayerTools : ISaved
         Held = HeldMat = 0;
         grabbing = dropping = releasing = deconStroke = buffered = false;
         damage.Clear();
+        radarWait = 0f;
+        Scans.Clear();
+        ShowScans();
     }
 }

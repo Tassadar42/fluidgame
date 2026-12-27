@@ -571,7 +571,7 @@ public partial class BuildUI
             };
             site.stuck = () => kind == MachineKind.Storage && made != null && Machines.List.Contains(made) && made.Total > 0
                 ? $"Отменить нельзя: в складе уже лежит {made.Total}, сначала вывезите всё" : null;
-            site.revert = () => { if (Machines.List.Contains(made)) Machines.Remove(made, free, true); };
+            site.revert = () => { if (Machines.List.Contains(made)) Machines.Remove(made, free); };
         }
         Order(site, o, o.count);
         return made;

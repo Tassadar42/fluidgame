@@ -21,10 +21,10 @@ using UnityEngine;
 /// - Deconstruction removes what the player built: a building site (gives back what was brought), a machine
 ///   under the cursor (only the machine), else the built cubes of a 4 x 4 block around the cursor. The price goes back to a storage that
 ///   keeps that material, else onto the ground. A storage with goods inside is refused.
-/// - Repair: Repair.cs.
+/// - Repair: Repair.cs. Ground radar: Radar.cs.
 public partial class PlayerTools
 {
-    public enum Tool { None, Grab, Mine, Deconstruct, Ignite, Repair }
+    public enum Tool { None, Grab, Mine, Deconstruct, Ignite, Repair, Radar }
 
     public const float HitInterval = 0.2f;     // 5 hits per second of the game
     public const float DamageForget = 60f;     // seconds without hits before a cube heals
@@ -106,6 +106,9 @@ public partial class PlayerTools
             case Tool.Repair:
                 if ((down || held) && !overUI) Repair(world, down);
                 break;
+            case Tool.Radar:
+                if (down && !overUI) SendRadar(world);
+                break;
             case Tool.Deconstruct:
                 var block = BlockAt(world);
                 if (down && !overUI) { deconStroke = true; Dismantle(world, block); lastDecon = block; }
@@ -147,10 +150,11 @@ public partial class PlayerTools
     {
         step = GameClock.Paused ? dt : GameClock.TicksThisFrame * GameClock.Dt;
         clock += step;
-        if ((Current == Tool.Ignite && HeatLevel == 0) || (Current == Tool.Repair && !CanRepair)) Current = Tool.None;       // a new game
+        if ((Current == Tool.Ignite && HeatLevel == 0) || (Current == Tool.Repair && !CanRepair) || (Current == Tool.Radar && RadarLevel == 0)) Current = Tool.None;       // a new game
         if (Current != Tool.Mine && Current != Tool.Ignite) buffered = false;
         if (buffered && Ready) Strike(mouseWorld);
         if (Current != Tool.Grab && grabbing) GrabEnd(mouseWorld);
+        StepRadar(step);
         swing = Mathf.Max(0f, swing - step / 0.2f);
         healList.Clear();
         foreach (var kv in damage) if (Time.time - kv.Value.last > DamageForget) healList.Add(kv.Key);
@@ -169,6 +173,11 @@ public partial class PlayerTools
         if (t == Tool.Repair && !CanRepair)
         {
             Flash($"Ремонт: откройте в улучшениях (U), до него {Ups.Find("repair").PathCost} мон.");
+            t = Tool.None;
+        }
+        if (t == Tool.Radar && RadarLevel == 0)
+        {
+            Flash($"Георадар: откройте в улучшениях (U), до него {Ups.Find("radar").PathCost} мон.");
             t = Tool.None;
         }
         Current = Current == t ? Tool.None : t;
@@ -318,7 +327,7 @@ public partial class PlayerTools
             {
                 if (x < x0 || x >= x1 || y < 0 || y >= rows) return false;
                 int m = (int)mats[y * FluidSim.CubesW + x];
-                return m != 0 && !Tree(x, y) && !MaterialDB.IsPowder(m);
+                return m != 0 && !Tree(x, y) && (!MaterialDB.IsPowder(m) || MaterialDB.IsGround(m));
             }
             var seen = new bool[w * rows];
             var queue = new Queue<Vector2Int>();
@@ -374,6 +383,7 @@ public partial class PlayerTools
     }
 
     /// Autotest: a mouse click at a world point with the current tool.
+    public void TestPress(Vector2 world, bool down, bool held, bool up) => HandleWorld(world, false, down, held, up);
     public void TestClick(Vector2 world) { HandleWorld(world, false, true, true, false); HandleWorld(world, false, false, false, true); }
 
     /// Autotest: hits landed on the cube under a world point (0 if undamaged).
@@ -435,6 +445,12 @@ public partial class PlayerTools
                 toldLiquid = true;
                 return;
             }
+            if (MaterialDB.IsLiquid(m) && !Ups.HotLiquids && (sim.MatTable[m].coldT > HotFrom || ((int)sim.ProbeData[6] == m && sim.ProbeData[7] > HotFrom)))
+            {
+                if (!toldLiquid) Flash($"{MaterialDB.Names[m]} горячее {HotFrom:0}°C: откройте «Захват горячего» в улучшениях (U)");
+                toldLiquid = true;
+                return;
+            }
             if (!MaterialDB.IsPowder(m) && !MaterialDB.IsLiquid(m)) return;
             HeldMat = m;
             sim.GrabBegin(HandRoom);     // the room depends on what it is
@@ -442,6 +458,7 @@ public partial class PlayerTools
         int baseCount = grabBase;
         grabsInFlight++;
         float baseTemp = heldTemp * baseCount;
+        sim.GrabHot = Ups.HotLiquids ? 1e9f : HotFrom;
         sim.Grab(world, GrabRadius, HeldMat, (count, tempSum) =>
         {
             grabsInFlight--;
@@ -458,6 +475,7 @@ public partial class PlayerTools
     }
 
     bool toldLiquid;
+    public const float HotFrom = 100f;      // a liquid hotter than this burns the hook without the upgrade for it
 
     /// Lets go of what is being carried: the mouse goes elsewhere (the upgrades screen).
     public void EndStroke() { if (grabbing) GrabEnd(mouseWorld); deconStroke = false; buffered = false; }
@@ -740,6 +758,7 @@ public partial class PlayerTools
     public void DrawWorld()
     {
         HintRect = Rect.zero;
+        DrawRadar();
         var cracks = ToolIcons.Cracks;
         foreach (var kv in damage)
         {
@@ -872,6 +891,7 @@ public partial class PlayerTools
             case Tool.Deconstruct: icon = ToolIcons.Wrench; hot = new Vector2(0.7f, 0.3f); pivot = new Vector2(0.17f, 0.83f); break;
             case Tool.Repair: icon = ToolIcons.Hammer; hot = new Vector2(0.80f, 0.42f); pivot = new Vector2(0.2f, 0.85f); break;
             case Tool.Ignite: icon = ToolIcons.Torch; hot = new Vector2(.50f,.29f); pivot = new Vector2(.375f,.91f); break;
+            case Tool.Radar: icon = ToolIcons.Radar; hot = new Vector2(0.5f, 0.45f); pivot = new Vector2(0.5f, 0.5f); break;
             default:
                 int m = (int)sim.ProbeData[0];
                 if (m == Mat.Wood || m == Mat.Leaves || m == Mat.Logs || m == Mat.Litter) { icon = ToolIcons.Axe; hot = new Vector2(.81f,.39f); pivot = new Vector2(.21f,.89f); }
@@ -919,6 +939,12 @@ public partial class PlayerTools
         float s = r.height - 22f;
         GUI.DrawTexture(new Rect(r.center.x - s * 0.5f, r.y + 3, s, s), icon);
         GUI.color = Color.white;
+        if (t == Tool.Radar && radarWait > 0f && !locked)       // the rest left: a shade that sinks, and the seconds
+        {
+            float left = (r.height - 4f) * RadarShare;
+            Gfx.Fill(new Rect(r.x + 2f, r.yMax - 2f - left, r.width - 4f, left), new Color(0.05f, 0.09f, 0.12f, 0.62f));
+            GUI.Label(new Rect(r.x, r.y + s * 0.5f - 6f, r.width, 20f), $"<b><color=#fff>{Mathf.CeilToInt(radarWait)} с</color></b>", caption);
+        }
         if (locked) GUI.DrawTexture(new Rect(r.center.x + s * 0.25f, r.y + s - 14, 18, 18), ToolIcons.Lock);
         GUI.Label(new Rect(r.x, r.yMax - 19, r.width, 18), $"{name} <color=#888>{key}</color>", caption);
         return r.Contains(Event.current.mousePosition) ? $"<b>{name}</b>  <color=#aaa>{key}</color>\n{hint}" : null;

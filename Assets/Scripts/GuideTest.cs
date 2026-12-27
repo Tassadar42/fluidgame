@@ -88,6 +88,7 @@ public partial class SandboxApp
         yield return Step("mill", Do(() => build.PlaceMachine(At(52), MachineKind.Sawmill, false, Mat.Wood)));
         yield return Step("planks", Do(() => tools.TestRelease(Mid(MachineKind.Sawmill), Mat.Logs, 10)), 60f);
         yield return Step("gun", Seq(Do(() => build.PlaceMachine(At(76), MachineKind.Launcher, false, Mat.Wood)), Ticks(0.3f), Shot("gun_plan"), Do(() => tools.TestRelease(Mid(MachineKind.Launcher), Mat.Planks, 10))));
+        machines.Market.Left = 60f;          // else a shot on the way brings the coins of the next step
         yield return Step("belts", Belt(MachineKind.Launcher, Mat.Planks, 2));
         yield return Step("sell", Seq(Do(() => tools.TestRelease(Mid(MachineKind.Launcher), Mat.Planks, 10)), Do(() => machines.Market.Left = 1.5f)));
         yield return Step("buy", Seq(Do(web.Toggle), Ticks(0.3f), Shot("buy_web"), Do(web.Toggle), Do(() => ups.Buy(ups.Find("mine")))));
@@ -123,6 +124,18 @@ public partial class SandboxApp
         guide.Skip();
         yield return Ticks(1f);
         guideLog += $" then={guide.State}";
+        // the last chain, metal: what the player would build is stood in for by what the steps look at
+        for (int i = 0; i < 40 && guide.Current != null && guide.Current.id != "copper"; i++) { guide.Skip(); yield return Ticks(0.1f); }
+        yield return Ticks(3f);
+        var pot = At(110);
+        void Fill(int cx, int cy, int w, int h, int mat, float? temp = null) => sim.FillRect(new RectInt((pot.x + cx) * C, (pot.y + cy) * C, w * C, h * C), mat, MaterialDB.IsPowder(mat), temp);
+        IEnumerator Buy(params string[] ids) { machines.Market.Coins += 1000; foreach (string id in ids) ups.Buy(ups.Find(id)); yield return null; }
+        yield return Step("copper", Do(() => Fill(0, 6, 3, 2, Mat.CopperOre)));
+        yield return Step("torch", Buy("planter", "mine", "grab", "heat"));
+        yield return Step("foundry", Buy("drill", "caster", "valve", "valveFilter"));
+        yield return Step("smelter", Do(() => { Fill(10, 0, 10, 8, Mat.Stone, 1200f); Fill(12, 2, 6, 6, 0); Fill(12, 2, 6, 4, Mat.MoltenCopper, 1300f); }));
+        yield return Step("caster", Do(() => { build.Free = true; build.PlaceMachine(At(140), MachineKind.Caster, false, Mat.Stone); build.Free = false; }));
+        yield return Step("ingots", Do(() => { var m = machines.List.Find(k => k.kind == MachineKind.Caster); m.recipe = System.Array.Find(Recipes.Caster, r => r.inMat[0] == Mat.MoltenCopper); m.stock[Mat.MoltenCopper] = 100; m.crafted = 8; }), 60f);
         for (int i = 0; i < 40 && guide.State != "end"; i++) { guide.Skip(); yield return Ticks(0.1f); }
         guideLog += $" skipped={guide.State} done";
         yield return new WaitForSecondsRealtime(1.2f);

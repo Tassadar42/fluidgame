@@ -61,7 +61,7 @@ public partial class MachineSystem
             root = q + new Vector2Int(0, 1);
             bool built = (flags(q) & BuildCatalog.FlagBuilt) != 0;
             if (!built && (m == Mat.Wood || m == Mat.Leaves)) return "Внизу уже растёт дерево: срубите его (Q)";
-            if (built || m != Mat.Dirt) return $"Внизу не земля: {MaterialDB.Names[m]}";
+            if (built || (m != Mat.Dirt && m != Mat.LooseDirt)) return $"Внизу не земля: {MaterialDB.Names[m]}";
             return k - 1 >= TreeGrowth.Height ? null : $"Слишком низко: до земли {k - 1}, дереву нужно {TreeGrowth.Height}";
         }
         return $"Под ним нет земли ближе {MaxDrop} кубов";

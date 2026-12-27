@@ -97,7 +97,7 @@ public class Guide : ISaved
             } },
             new Chain { name = "Копаем", steps = new[]
             {
-                new Step { id = "gravel", title = "Накопайте щебня", text = "«Сбор» (Q) по серому камню под землёй: земля — 3 удара, камень — 6. Нужно 10 щебня", marks = new[] { "tool:Mine" }, clip = "dig",
+                new Step { id = "gravel", title = "Накопайте щебня", text = "Земля сыпучая, её убирает захват (G). Серый камень под ней — «Сбор» (Q), 6 ударов. Нужно 10 щебня", marks = new[] { "tool:Mine", "tool:Grab" }, clip = "dig",
                     done = () => All(Mat.Gravel) >= 10, count = () => Of(All(Mat.Gravel), 10) },
                 new Step { id = "stonestore", title = "Каменный склад", text = "Поставьте каменный склад прямо поверх деревянного, 40 щебня: он вдвое больше и не горит, а груз останется", marks = new[] { "cat:Склады", "item:Storage" }, where = () => At(store),
                     done = () => Of(store, Mat.Stone) != null, count = () => Plan(store) is Site s ? $"{s.Have} / {s.Need}" : null },
@@ -115,11 +115,22 @@ public class Guide : ISaved
                 new Step { id = "woodline", title = "Лента к складу", text = "Проведите ленту от чаши лесника к складу: брёвна поедут сами", marks = new[] { "cat:Логистика", "item:Conveyor" }, where = () => At(MachineKind.Planter),
                     done = () => Most(MachineKind.Planter, m => m.planter.felled) >= 1 && Most(store, m => m.byBelt) >= 10, count = () => "лентой на склад: " + Of(Most(store, m => m.byBelt), 10) },
             } },
-            // nothing in the guide needs copper yet, so it waits until all the rest is done (see Open)
+            // long and dear next to the rest, so it waits until all of that is done (see Open)
             new Chain { name = "Металл", steps = new[]
             {
-                new Step { id = "copper", title = "Найдите медь", text = "Рыжие жилы медной руды лежат глубже 8 кубов. Копайте вниз, внизу темно — повесьте лампу", marks = new[] { "tool:Mine" }, clip = "lamp",
+                new Step { id = "copper", title = "Найдите медь", text = "Рыжие жилы медной руды лежат глубже 8 кубов. Копайте вниз, внизу темно — повесьте лампу", marks = new[] { "tool:Mine", "cat:Тепло", "item:Lamp" }, clip = "copper",
                     done = () => All(Mat.CopperOre) >= 1 },
+                new Step { id = "torch", title = "Откройте «Нагрев»", text = "«Улучшения» (U) → «Нагрев». Факел (E) поджигает ветки, а от них займутся и брёвна", marks = new[] { "btn:upgrades", "up:heat" },
+                    done = () => tools.HeatLevel > 0, count = () => Of(machines.Market.Coins, ups.Find("heat").PathCost) },
+                new Step { id = "foundry", title = "Откройте литьё", text = "«Улучшения» (U) → «Литейная машина» и «Клапан с фильтром»: он выпустит из печи расплав, но не руду", marks = new[] { "btn:upgrades", "up:caster", "up:valveFilter" },
+                    done = () => Of(MachineKind.Caster) != null || (ups.Level("caster") > 0 && ups.Level("valveFilter") > 0),
+                    count = () => Of(machines.Market.Coins, ups.Find(ups.Level("caster") > 0 ? "valveFilter" : "caster").PathCost) },
+                new Step { id = "smelter", title = "Сложите плавильню", text = "Каменная печь в два этажа: внизу горят брёвна, над ними пол в 1 куб камня («Плита»), на нём плавится руда", marks = new[] { "cat:Платформы" }, clip = "smelter",
+                    done = () => sim.MatCount[Mat.MoltenCopper] > 0 || Most(MachineKind.Caster, m => m.crafted) > 0 },
+                new Step { id = "caster", title = "Поставьте литейную машину", text = "«Тепло» → «Литейная машина». Фильтр «медь (расплав)» в стене над полом, от него короткий каменный скат в её чашу", marks = new[] { "cat:Тепло", "item:Caster" }, where = () => At(MachineKind.Caster), clip = "caster",
+                    done = () => Of(MachineKind.Caster) != null, count = () => Plan(MachineKind.Caster) is Site s ? $"{s.Have} / {s.Need}" : null },
+                new Step { id = "ingots", title = "Отлейте слитки", text = "Все ленты у печи — каменные: деревянные сгорят. Ими же увозите слитки, они выходят раскалёнными", marks = new[] { "cat:Логистика", "item:Conveyor" }, where = () => At(MachineKind.Caster), clip = "caster",
+                    done = () => Most(MachineKind.Caster, m => m.crafted) >= 10, count = () => Of(Most(MachineKind.Caster, m => m.crafted), 10) },
             } },
         };
     }

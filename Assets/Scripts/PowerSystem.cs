@@ -15,7 +15,7 @@ public interface IPowered
 public partial class PowerSystem
 {
     const float C = FluidSim.Cube;
-    public const int WireReach = 40, CubesPerIngot = 16;        // cubes: the longest wire, how far one ingot goes
+    public const int WireReach = 80, CubesPerIngot = 16;        // cubes: the longest wire, how far one ingot goes
     public const int PoleW = 2, PoleH = 6;
     public const float CellRoom = 6000f;                         // joules in an accumulator
     /// Watts a unit of braking work gives: the steam engine of the test scene makes 100 W with an iron rotor.

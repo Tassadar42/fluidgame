@@ -191,6 +191,20 @@ public partial class ValveSystem
 
     static int[] Everything() { var l = new List<int>(Loose); l.AddRange(Liquids); l.AddRange(Gases); return l.ToArray(); }
 
+    static ulong all;
+    public static ulong Listed { get { if (all == 0) foreach (int m in Filterable) all |= 1ul << m; return all; } }
+
+    /// Every filter has it: ticks all that burns among `from`, a second click takes it out again.
+    public static void FuelButton(Rect b, ref ulong mask, ulong from)
+    {
+        ulong fuels = MaterialDB.Fuels & from;
+        bool on = (mask & fuels) == fuels;
+        var prev = GUI.backgroundColor;
+        GUI.backgroundColor = on ? new Color(1f, 0.8f, 0.35f) : Color.white;
+        if (GUI.Button(b, "Всё горючее")) mask = on ? mask & ~fuels : mask | fuels;
+        GUI.backgroundColor = prev;
+    }
+
     GUIStyle toggle;
 
     /// Settings of the selected valve next to it; returns false when closed.
@@ -201,7 +215,7 @@ public partial class ValveSystem
         if (toggle == null) toggle = new GUIStyle(GUI.skin.button) { fontSize = 11, richText = true, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(18, 4, 2, 2) };
         const float W = 420f, Row = 24f;
         int rows = v.filter ? (Loose.Length + 2) / 3 + (Liquids.Length + 2) / 3 + (Gases.Length + 2) / 3 : 0;
-        float h = v.filter ? 158f + rows * Row : 120f;
+        float h = v.filter ? 184f + rows * Row : 120f;
         var anchor = Ui.ToUi(v.Center + new Vector2(0, N * Cube * 0.5f));
         var r = Ui.Clamp(new Rect(anchor.x - W * 0.5f, anchor.y - h - 10f, W, h));
         Panel = r;
@@ -219,6 +233,8 @@ public partial class ValveSystem
             GUI.Label(new Rect(r.x + 10, y, r.width - 20, 34), $"Пропускает {DirName(v.rot)} (по стрелке) только отмеченное, остальное держит как стена.", small);
             y += 36;
             ulong mask = v.mask;
+            FuelButton(new Rect(r.x + 10, y, 120, 20), ref mask, Listed);
+            y += 26;
             y = Group("Сыпучие", Loose, ref mask, r, y, small, matColors);
             y = Group("Жидкие", Liquids, ref mask, r, y, small, matColors);
             y = Group("Газообразные", Gases, ref mask, r, y, small, matColors);

@@ -267,7 +267,7 @@ public partial class BuildUI
         site.finish = () =>
         {
             if (l.remove == 0) Fill();
-            else sim.Deconstruct(lo.x, lo.y, M, counts => { if (!l.undo || !free) Machines.RefundCubes(site.Above, counts, l.item, l.setOff, l.undo); }, l.remove, Fill);
+            else sim.Deconstruct(lo.x, lo.y, M, counts => { if (!l.undo || !free) Machines.RefundCubes(site.Above, counts, l.item, l.setOff); }, l.remove, Fill);
         };
         if (paid != null) { PutBack(site); return false; }
         Note(deed, site);

@@ -207,7 +207,13 @@ public partial class MachineSystem
             s.look = GameClock.Now + 2f;
             var at = s;
             int most = 0, sum = 0, what = 0;
-            Intakes.Look(Around(m, s), PipeSystem.AllLiquids, (mat, n, t) => { sum += n; if (n > most) { most = n; what = mat; } }, () => { at.seen = sum; if (what != 0) at.mat = what; });
+            float hot = 0f;
+            Intakes.Look(Around(m, s), PipeSystem.AllLiquids, (mat, n, t) => { sum += n; hot = Mathf.Max(hot, t); if (n > most) { most = n; what = mat; } }, () =>
+            {
+                at.seen = sum;
+                if (what != 0) at.mat = what;
+                if (hot > PipeSystem.Holds(Mat.Metal)) MeltRods(m, at, hot);
+            });
         }
         if (ready == 0) { if (!w.drilling && w.sources.Count > 0) w.status = w.sources.Exists(s => s.on) ? "Источник пуст" : "Насос выключен: отметьте слой"; return; }
         if (room < WellBatch) { if (!w.drilling) w.status = m.fluids[0].blocked ?? "Выход полон: жидкость некуда девать"; return; }
@@ -236,6 +242,20 @@ public partial class MachineSystem
             w.flow += got + water;
             room -= got + water;
         }
+    }
+
+    /// Rods are thin iron: from where they hang in something that hot they are gone, and drilling stops above it.
+    void MeltRods(Machine m, Well.Source s, float t)
+    {
+        var w = m.well;
+        if (w.depth < m.origin.y - s.top) return;
+        w.sources.RemoveAll(q => q.top <= s.top);
+        w.depth = Mathf.Min(w.depth, Mathf.Max(0f, m.origin.y - s.top - 3f));
+        w.rods = Mathf.Min(w.rods, Mathf.CeilToInt(w.depth / RodCubes));
+        w.paid = Mathf.Min(w.paid, w.rods);
+        w.drilling = false;
+        Layers(m);
+        Alerts.Tell(Alerts.Kind.Fire, Alerts.Level.Red, $"Штанга скважины расплавилась: на глубине {m.origin.y - s.top} — {MaterialDB.Names[s.mat].ToLowerInvariant()}, {t:0}°C", m.WorldRect);
     }
 
     void PumpCave(Machine m, Well.Source s, int most)

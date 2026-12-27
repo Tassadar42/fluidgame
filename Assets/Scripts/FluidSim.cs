@@ -34,7 +34,7 @@ public partial class FluidSim : IDisposable
     public ComputeBuffer Particles, ParticlesB, Latent, LatentB, Densities, VelOut, Pending, Rank, PBucket,
         Counters, Args, Mats, Reactions, CellMat, CellTemp, CellFlags, BucketCount, BucketStart, HeatAccum, HeatCell,
         HeatA, HeatB, HeatDelta, WheelBuf, WheelTorque, WheelTemp, StatsBuf, ProbeBuf, SkyRaw, SkyMax, HardTop,
-        TileMark, TileKeep, TileAct, ActiveTiles, TileArgs, CollectBuf, Surface,
+        TileMark, TileKeep, TileAct, ActiveTiles, TileArgs, CollectBuf, Surface, HotGround,
         AirRho, AirRhoB, AirTB, AirP, AirVel, AirVelB, AirPart, OpBuf, ConvList, DropMask, ValveMasks, PortList, PortResult,
         SinkList, SinkTiles, SinkResult, SpoutList, SpoutResult, LevelList, LevelResult, FlameList, RayList, RayResult, CoolList, CoolResult, BoltList, BoltResult, SenseList, SenseResult, Reveal, BlockSum, BlockOut;
     ComputeBuffer[] allBuffers;
@@ -81,7 +81,8 @@ public partial class FluidSim : IDisposable
 
     /// CellFlags of a cube of a rich vein (CELL_RICH): only a drill takes ore from it, how much is left DrillSystem knows.
     public const uint FlagRich = 1u << 28;
-    public const int BlockCubes = 8192;      // ReadBlock, DropInto: the largest block
+    public const int BlockCubes = 8192;      // DropInto: the largest block
+    public const int ReadCubesMax = 25 * CubesH;     // ReadBlock: the widest column of the ground radar
     public const uint BlockWet = 1u << 31;   // ReadBlock: liquid stands in the cube, nothing loose can be put there
     readonly bool[] opBusy = new bool[OpSlots];
     int opNext;
@@ -188,6 +189,7 @@ public partial class FluidSim : IDisposable
         TileArgs = new ComputeBuffer(3, 4, ComputeBufferType.IndirectArguments);
         CollectBuf = new ComputeBuffer(2 * Mat.Count, 4);
         Surface = new ComputeBuffer(GridW, 4);
+        HotGround = new ComputeBuffer(CubesW, 4);
         AirRho = new ComputeBuffer(Cubes, 4);
         AirRhoB = new ComputeBuffer(Cubes, 4);
         AirTB = new ComputeBuffer(Cubes, 4);
@@ -208,7 +210,7 @@ public partial class FluidSim : IDisposable
         SpoutList = new ComputeBuffer(MaxSpouts, Marshal.SizeOf<SpoutGpu>());
         SpoutResult = new ComputeBuffer(MaxSpouts, 4);
         LevelList = new ComputeBuffer(MaxLevels, 8);
-        LevelResult = new ComputeBuffer(MaxLevels, 8);
+        LevelResult = new ComputeBuffer(MaxLevels, 12);
         FlameList = new ComputeBuffer(MaxFlames, Marshal.SizeOf<FlameGpu>());
         RayList = new ComputeBuffer(MaxRays, Marshal.SizeOf<RayGpu>());
         RayResult = new ComputeBuffer(MaxRays, 8);
@@ -220,11 +222,11 @@ public partial class FluidSim : IDisposable
         SenseResult = new ComputeBuffer(MaxSenses, 8);
         Reveal = new ComputeBuffer(Cubes, 4);
         BlockSum = new ComputeBuffer(256, 4);
-        BlockOut = new ComputeBuffer(BlockCubes, 8);
+        BlockOut = new ComputeBuffer(ReadCubesMax, 8);
         allBuffers = new[] { Particles, ParticlesB, Latent, LatentB, Densities, VelOut, Pending, Rank, PBucket,
             Counters, Args, Mats, Reactions, CellMat, CellTemp, CellFlags, BucketCount, BucketStart, HeatAccum, HeatCell,
             HeatA, HeatB, HeatDelta, WheelBuf, WheelTorque, WheelTemp, StatsBuf, ProbeBuf, SkyRaw, SkyMax, HardTop,
-            TileMark, TileKeep, TileAct, ActiveTiles, TileArgs, CollectBuf, Surface,
+            TileMark, TileKeep, TileAct, ActiveTiles, TileArgs, CollectBuf, Surface, HotGround,
             AirRho, AirRhoB, AirTB, AirP, AirVel, AirVelB, AirPart, OpBuf, ConvList, DropMask, ValveMasks, PortList, PortResult, SinkList, SinkTiles, SinkResult, SpoutList, SpoutResult, LevelList, LevelResult, FlameList, RayList, RayResult, CoolList, CoolResult, Reveal, LampList, BlockSum, BlockOut };
         OpBuf.SetData(new int[(OpSlots + 1) * OpStride]);
 
@@ -234,6 +236,7 @@ public partial class FluidSim : IDisposable
         CollectBuf.SetData(ZeroCollect);
         TileArgs.SetData(new uint[] { 0, 1, 1 });
         Surface.SetData(new int[GridW]);
+        HotGround.SetData(new uint[CubesW]);
         Wheels.UploadTemps(WheelTemp);
 
         kClearB = cs.FindKernel("ClearBuckets");
@@ -392,6 +395,7 @@ public partial class FluidSim : IDisposable
         cs.SetBuffer(k, "BlockOut", BlockOut);
         cs.SetBuffer(k, "SkyRawR", SkyRaw);
         cs.SetBuffer(k, "SurfaceR", Surface);
+        cs.SetBuffer(k, "HotGroundR", HotGround);
         cs.SetBuffer(k, "AirPartR", AirPart);
         cs.SetBuffer(k, "DensitiesR", Densities);
     }
@@ -475,7 +479,7 @@ public partial class FluidSim : IDisposable
         cs.SetFloat("GasTurbulence", 8f);
         cs.SetFloat("TurbScale", 0.07f);
         cs.SetFloat("GrainFriction", 2f);
-        cs.SetFloat("GasExpansion", 8f);   // 1 boiled liquid particle -> 8 gas particles (real water ~1700x)
+        cs.SetFloat("GasExpansion", MaterialDB.GasExpansion);
         cs.SetFloat("BeltSpeed", BeltSpeed);
         cs.SetFloat("ConveyorEvery", ConveyorEvery);
         cs.SetFloat("IgniteCap", IgniteCap);
@@ -498,6 +502,15 @@ public partial class FluidSim : IDisposable
         cs.SetInt("LampCount", lampCount);
         cs.SetFloat("LampCap", LampSystem.HeatCap);
         if (now) sightFrames = Mathf.Max(sightFrames, 90);       // else the bands get there by themselves
+    }
+
+    /// Columns the ground radar has opened to the sight (Scans in SightK).
+    public const int MaxScans = 12;
+    public void SetScans(Vector4[] scans, int count)
+    {
+        cs.SetInt("ScanCount", count);
+        cs.SetVectorArray("Scans", scans);
+        sightFrames = Mathf.Max(sightFrames, 90);
     }
 
     int flameCount, boilerCount;
@@ -590,6 +603,7 @@ public partial class FluidSim : IDisposable
         Args.SetData(new uint[] { 0, 1, 1 });
         Dispatch(kReset, Cubes);
         Dispatch(kResetAir, Cubes);
+        HotGround.SetData(new uint[CubesW]);
         CoolDown(0f, 0f);
         BucketCount.SetData(new uint[Buckets]);
         BucketStart.SetData(new uint[Buckets]);
@@ -608,6 +622,7 @@ public partial class FluidSim : IDisposable
         SetOrigin(null, null, null, null);
     }
 
+    public const float HotGroundT = 1100f;      // of the pools of lava: basalt around them melts at 1150 (HOT_GROUND_T)
     float coolPerCube, coolMost;
     /// The temperature the ground has this many cubes down.
     public float GroundTemp(float depth) => 20f - Mathf.Clamp(depth * coolPerCube, 0f, coolMost);
@@ -640,8 +655,9 @@ public partial class FluidSim : IDisposable
     const float PuddleRate = 5f;       // measured by -evaptest: the last drops of a puddle of ~25 go after `puddleMinutes`
 
     /// Loads the world: a material and flags per cube, and the terrain surface (units, per unit column) used for the backdrop.
-    public void LoadCells(uint[] cubes, uint[] flags, int[] surface, WorldConfig.Ground ground = null)
+    public void LoadCells(uint[] cubes, uint[] flags, int[] surface, WorldConfig.Ground ground = null, uint[] hot = null)
     {
+        HotGround.SetData(hot ?? new uint[CubesW]);
         CellMat.SetData(cubes);
         CellFlags.SetData(flags);
         Surface.SetData(surface);
@@ -754,7 +770,8 @@ public partial class FluidSim : IDisposable
     }
 
     /// Fills every cube overlapping the rectangle (world units); material 0 clears them.
-    public void FillRect(RectInt rect, int mat, bool natural = false)
+    /// `temp`: of a liquid, if not the usual; AmbientT: what the place has.
+    public void FillRect(RectInt rect, int mat, bool natural = false, float? temp = null)
     {
         cs.SetInt("BrushFlagsVal", natural ? 0 : 1);   // natural: as if generated with the world (minable, not built)
         int x0 = Mathf.FloorToInt(rect.xMin / (float)Cube), y0 = Mathf.FloorToInt(rect.yMin / (float)Cube);
@@ -763,6 +780,7 @@ public partial class FluidSim : IDisposable
         if (mat == 0 || MaterialDB.IsSolid(mat)) { Dispatch2D(kBrushC, x1 - x0, y1 - y0); skyDirty = true; }
         else
         {
+            if (temp != null) cs.SetFloat("BrushTemp", temp.Value);
             Dispatch2D(kSpawn, x1 - x0, y1 - y0);
             RefreshArgs();
         }
@@ -954,6 +972,7 @@ public partial class FluidSim : IDisposable
         grabCap = capacity;
     }
     int grabCap;
+    public float GrabHot = 1e9f;        // liquids hotter than this are left alone (PlayerTools)
 
     /// Takes loose cubes (a liquid: particles) of `mat` within r of pos into the hand; done(count so far this grab,
     /// temperature sum), done(-1, 0) if the result could not be read.
@@ -963,6 +982,7 @@ public partial class FluidSim : IDisposable
         cs.SetInt("OpSlot", GrabSlot);
         cs.SetInt("ToolMat", mat);
         cs.SetInt("GrabCap", grabCap);
+        cs.SetFloat("GrabHot", GrabHot);
         int size = Mathf.CeilToInt(2f * r / Cube) + 3;
         if (MaterialDB.IsLiquid(mat)) DispatchParticles(kGrabFluid);
         else Dispatch2D(kGrab, size, size);
@@ -1061,7 +1081,7 @@ public partial class FluidSim : IDisposable
         return true;
     }
 
-    /// Reads a w x h block of cubes (at most BlockCubes, wholly inside the world): done(materials, flags), row-major, y up.
+    /// Reads a w x h block of cubes (at most ReadCubesMax, wholly inside the world): done(materials, flags), row-major, y up.
     /// Only the block itself travels to the CPU; ReadRows brings whole rows of a wide world. `failed`: it could not be read.
     public void ReadBlock(int cx, int cy, int w, int h, Action<uint[], uint[]> done, Action failed = null)
     {
@@ -1249,12 +1269,13 @@ public partial class FluidSim : IDisposable
     }
 
     /// How high the liquid stands around free ends of pipes: done(surface, 1 wet / 0 dry / -1 walled in) or done(null).
-    public void RunLevels(List<Vector2Int> at, Action<Vector2[]> done)
+    public const int LevelSkin = 65536;     // added to x of a point: only how hot the liquid is there (LEVEL_SKIN)
+    public void RunLevels(List<Vector2Int> at, Action<Vector3[]> done)
     {
         int n = Mathf.Min(at.Count, MaxLevels);
         LevelList.SetData(at, 0, 0, n);
         cs.Dispatch(kLevel, n, 1, 1);
-        AsyncGPUReadback.Request(LevelResult, n * 8, 0, r => done(r.hasError ? null : r.GetData<Vector2>().ToArray()));
+        AsyncGPUReadback.Request(LevelResult, n * 12, 0, r => done(r.hasError ? null : r.GetData<Vector3>().ToArray()));
     }
 
     /// A cube shows this much of itself at least (0..1, SeenBy in SimCommon.hlsl), else it is hidden.

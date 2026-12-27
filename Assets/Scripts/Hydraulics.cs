@@ -90,7 +90,7 @@ public partial class PipeSystem
             float fifth = Mathf.Max(1f, n.port.cap * 0.2f);
             if (!n.port.output)
                 return h > n.at.y ? Share(h - n.at.y, 0.5f) * Mathf.Clamp01((n.port.cap - t.Total) / fifth) : 0f;
-            if (t.Total == 0 || TooHot(n)) return 0f;
+            if (t.Total == 0) return 0f;
             float top = n.at.y + n.port.head + (t.First == Mat.OilGas ? GasRise : 0f);
             return h < top ? -Share(top - h, 0.5f) * n.arms.Count * Mathf.Clamp01(t.Total / fifth) : 0f;
         }
@@ -99,12 +99,6 @@ public partial class PipeSystem
         if (n.wet) over = Mathf.Sign(over) * Mathf.Max(0f, Mathf.Abs(over) - StillLevel);
         if (over > 0f) return over / (over + MouthLoss) * n.take;
         return n.wet && InletMask(n) != 0ul ? over / (MouthLoss - over) * n.give * MouthWide : 0f;
-    }
-
-    bool TooHot(Node n)
-    {
-        foreach (var (p, _) in n.arms) if (n.port.tank.bits[0].temp > HotShare * sim.MatTable[p.mat].hotT) return true;
-        return false;
     }
 
     /// Air gets in here: the head never falls under this point.
@@ -168,7 +162,6 @@ public partial class PipeSystem
             n.outflow = rate * Outward(n, n.head);
             if (n.port == null) continue;
             n.port.blocked = !n.port.output || n.port.tank.Total == 0 ? null
-                : TooHot(n) ? $"{MaterialDB.Names[n.port.tank.First]} слишком горяча для трубы"
                 : n.Shut ? "Труба перекрыта вентилем" : n.outflow > -0.5f ? "Труба не течёт: не хватает напора или дальше полно" : null;
         }
         foreach (var u in Pumps) u.busy = CouldLift(u);

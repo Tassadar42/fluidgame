@@ -238,6 +238,7 @@ public class SaveSystem
                     i += n;
                 }
             }
+            foreach (uint h in world.hot) w.Write(h);
         }
         return SaveFile.Chunk.Of("world", 1, s.GetBuffer(), (int)s.Length, CompressionLevel.Optimal);
     }
@@ -327,6 +328,7 @@ public class SaveSystem
                 }
                 l.world.DepositList.Add(dep);
             }
+            if (r.BaseStream.Position < r.BaseStream.Length) for (int x = 0; x < l.world.hot.Length; x++) l.world.hot[x] = r.ReadUInt32();
         }
     }
 
@@ -394,7 +396,7 @@ public class SaveSystem
         if (l.world != null)
         {
             ScenePresets.Use(l.world);
-            sim.LoadCells(l.world.mats, l.world.flags, l.world.surface, l.ground);
+            sim.LoadCells(l.world.mats, l.world.flags, l.world.surface, l.ground, l.world.hot);
             packedOf = l.world.mats;
             packedWorld = l.chunks["world"];
             for (int i = 0; i < Mat.Count; i++) if (MaterialDB.Ids[i] != "" && l.mats[i] != i) packedOf = null;     // numbers have changed since

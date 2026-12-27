@@ -238,10 +238,13 @@ public partial class PipeSystem : ISaved
         if (GUI.Button(new Rect(r.xMax - 110, r.yMax - 34, 100, 26), "Закрыть")) Selected = null;
     }
 
+    static ulong Choice { get { ulong all = 0; foreach (int m in Liquids) all |= 1ul << m; return all; } }
+
     /// Buttons with the liquids; returns the mask after a click.
     ulong Choose(float x, float y, ulong mask)
     {
         ulong now = mask;
+        ValveSystem.FuelButton(new Rect(x + 228, y - 24, 110, 20), ref now, Choice);
         for (int k = 0; k < Liquids.Length; k++)
         {
             int m = Liquids[k];
