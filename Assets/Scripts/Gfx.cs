@@ -7,18 +7,18 @@ public static class Gfx
 {
     /// Turns what is drawn next about a point. GUIUtility.RotateAroundPivot takes the point in pixels: wrong on scaled panels.
     public static void Rotate(float degrees, Vector2 pivot) =>
-        GUI.matrix = GUI.matrix * Matrix4x4.TRS(pivot, Quaternion.Euler(0, 0, degrees), Vector3.one) * Matrix4x4.Translate(-pivot);
+        Ui.Matrix = Ui.Matrix * Matrix4x4.TRS(pivot, Quaternion.Euler(0, 0, degrees), Vector3.one) * Matrix4x4.Translate(-pivot);
 
     public static void FlowArrow(Vector2 center,Vector2 direction,float length,Color tint,bool filtered=false)
     {
-        var matrix = GUI.matrix;
+        var matrix = Ui.Matrix;
         var color = GUI.color;
         Gfx.Rotate(Mathf.Atan2(direction.y,direction.x)*Mathf.Rad2Deg,center);
         GUI.color = color*tint;
         GUI.DrawTexture(new Rect(center.x-length*.5f,center.y-length*.5f,length,length),
             filtered ? ToolIcons.FilterArrow : ToolIcons.FlowArrow);
         GUI.color = color;
-        GUI.matrix = matrix;
+        Ui.Matrix = matrix;
     }
 
     public static Vector2 Cam;      // world position of the screen's bottom-left corner
@@ -60,10 +60,10 @@ public static class Gfx
         var d = b - a;
         float len = d.magnitude;
         if (len < 0.01f) return;
-        var m = GUI.matrix;
+        var m = Ui.Matrix;
         Gfx.Rotate(Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg, a);
         Fill(new Rect(a.x, a.y - width * 0.5f, len, width), c);
-        GUI.matrix = m;
+        Ui.Matrix = m;
     }
 
     public static void WorldLine(Vector2 a, Vector2 b, float widthUnits, Color c) =>
@@ -80,10 +80,10 @@ public static class Gfx
     {
         var pivot = ToGui(world);
         float side = diameter * Ppc;
-        var old = GUI.matrix;
+        var old = Ui.Matrix;
         Gfx.Rotate(degrees,pivot);
         GUI.DrawTexture(new Rect(pivot.x-side/2,pivot.y-side/2,side,side),sprite);
-        GUI.matrix = old;
+        Ui.Matrix = old;
     }
 
     public static Color Shade(Color c, float k) => new Color(c.r * k, c.g * k, c.b * k, c.a);

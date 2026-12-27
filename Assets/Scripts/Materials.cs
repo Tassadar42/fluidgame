@@ -43,7 +43,7 @@ public struct MatProps
     public float mass;             // relative density, water = 1
     public float restScale;        // rest density multiplier (gases < 1)
     public float stiffness;        // pressure multiplier
-    public float viscosity;
+    public float viscosity;        // how hard it is to tear apart and to set moving: water 1, oil 25, fuel oil 80
     public float gravity;          // gravity scale (negative = rises in air)
     public float drag;             // 1/s
     public float heatCap;          // heat capacity per cell volume
@@ -461,7 +461,7 @@ public static class MaterialDB
         t[Mat.Steam] = m;
 
         m = Base("Лава", Mat.Lava, new Color(0.35f, 0.07f, 0.02f, 1f), Fluid, 1200);
-        m.mass = 2.6f; m.viscosity = 15f; m.heatCap = 14f; m.conductivity = 6f;   // stores a lot of heat: stays hot long
+        m.mass = 2.6f; m.viscosity = 40f; m.heatCap = 14f; m.conductivity = 6f;   // stores a lot of heat: stays hot long
         m.expansion = 0.0002f; m.ambient = 0.0005f; m.emissive = 1f;
         m.coldT = 680; m.coldTo = Mat.Slag;
         m.coldKeep = 0.1f;      // cooling lava leaves ~10x less slag than its volume
@@ -477,12 +477,14 @@ public static class MaterialDB
         t[Mat.Slag] = m;
 
         m = Base("Нефть", Mat.Oil, new Color(0.32f, 0.22f, 0.07f, 0.9f), Fluid, 20);
-        m.mass = 0.8f; m.viscosity = 6f; m.heatCap = 2.0f; m.conductivity = 0.15f; m.ambient = 0.002f;
+        // lighter than water and yet much thicker: weight and thickness are two different things. Up to about 6 the eye sees no
+        // difference to water, at 25 it splashes half as high, at 80 it creeps (-flowtest)
+        m.mass = 0.8f; m.viscosity = 25f; m.heatCap = 2.0f; m.conductivity = 0.15f; m.ambient = 0.002f;
         t[Mat.Oil] = m;
 
         // what the column makes of oil: 4 parts of fuel oil, 3 of diesel, 2 of petrol, 1 of gas. They layer by themselves
         m = Base("Мазут", Mat.Mazut, new Color(0.105f, 0.088f, 0.095f, 0.98f), Fluid, 20);
-        m.mass = 0.95f; m.viscosity = 14f; m.heatCap = 2.0f; m.conductivity = 0.15f; m.ambient = 0.002f;
+        m.mass = 0.95f; m.viscosity = 80f; m.heatCap = 2.0f; m.conductivity = 0.15f; m.ambient = 0.002f;
         t[Mat.Mazut] = m;
 
         m = Base("Дизель", Mat.Diesel, new Color(0.62f, 0.55f, 0.16f, 0.82f), Fluid, 20);

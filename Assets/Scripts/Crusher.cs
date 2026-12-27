@@ -150,14 +150,14 @@ public partial class MachineSystem
             float half = Mathf.Lerp(1f, 0.35f, part), top = Y0 + Mathf.Lerp(Axle + 3.6f, Axle + 0.6f, part);
             Gfx.Fill(Gfx.WorldRect(X0 + W * 0.5f - half, top - 1.6f, X0 + W * 0.5f + half, top), piece);
         }
-        var gm = GUI.matrix;
+        var gm = Ui.Matrix;
         float size = Size * Gfx.Ppc;
         for (int k = 0; k < 2; k++)
         {
             var at = Gfx.ToGui(new Vector2(X0 + W * 0.5f + (k == 0 ? -Apart : Apart), Y0 + Axle));
             Gfx.Rotate(k == 0 ? c.spin : 30f - c.spin, at);
             GUI.DrawTextureWithTexCoords(new Rect(at.x - size * 0.5f, at.y - size * 0.5f, size, size), ToolIcons.Shredder, k == 0 ? new Rect(0, 0, 1, 1) : new Rect(1, 0, -1, 1));
-            GUI.matrix = gm;
+            Ui.Matrix = gm;
         }
         // what is ready lies at the bottom of the window
         int n = 0;

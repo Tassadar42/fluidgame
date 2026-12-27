@@ -63,7 +63,10 @@
 | чаша, буфер бура или лесника | настоящие кубы в мире: `DrillSystem.Bowl`, `MS.PlanterBowl`; кладёт `FluidSim.DropIn`, на ленту берёт `PortK` (`\|16`), сосед вплотную — (`\|128`) |
 | расплав, плавленая медь | частицы `Mat.Molten*` |
 | тонет, всплывает, плавает, плотность | сыпучее — `PowderFree`/`PowderRises`/`Lift` (`PowderK`), жидкости — `LayerLift`, `LayerStir` (`CalcForces`); сама плотность — `mass` в `Materials.cs`; `-densitytest` |
-| струя из клапана, брызги, вязкость расплава | пропуск — `ValveRoom` (`Integrate`); густота и вес — `viscosity`, `gravity` (`MeltGravity`) в `Materials.cs` |
+| давление, напор, струя из дыры, столб воды | само выходит из SPH (`PressureOf`, `CalcForces`); предел — `HeadLimit` (`FluidSim.cs`, кубов высоты) → `JetSpeed`; напор в трубах — отдельно, `Hydraulics.cs`; `-flowtest` |
+| вязкость, густота, «тяжело расцепляется», мазут, нефть | `viscosity` в `Materials.cs`; прилипание к полу — `WallGrip` (`Integrate`); в смеси с чужой жидкостью слабеет — `wOther` (`CalcForces`) |
+| плескучесть, брызги, инертность тяжёлого | `Heft`, `HeftFrom` (`CalcForces`): у быстрого потока трение растёт со скоростью и с `mass` сверх 1 |
+| струя из клапана, вес расплава | пропуск — `ValveRoom` (`Integrate`); вес — `gravity` (`MeltGravity`) в `Materials.cs` |
 | загорается издалека, теплоизоляция | воздух — `AirCond`, `AirAmbient` (`FluidSim.cs`); стены — `conductivity` (камень 1,3, базальт 0,3); `-heattest` |
 | вместимость склада, каменный склад | `MachineSystem.CapacityOf`; цены — строка `Storage` в `BuildCatalog`; «не поместится» — `BuildUI` |
 | бронзовый лом | `Mat.BronzeScrap`: только из разбитой застывшей бронзы, в мире его нет |
@@ -132,6 +135,7 @@
 | Новая форма платформы | `Shape(...)` там же, одна строка |
 | Оплата со складов, стройплощадка «3/5», доставка крюком | `ConstructionSystem` (`Construction.cs`): `Start`, `Pull`, `Deliver` |
 | Цена по кубам, остаток от деления на 4 | `MS.BookCubes`, `UnbookCubes`, `RefundCubes`, `spare` |
+| Какой материал выбран в меню стройки (по умолчанию брёвна) | `BuildUI`: `Select`, `PickMaterial`, `picked`, `lastMaterial`; новый мир — `Forget`, сохранение — кусок `build` в `SaveParts.cs` |
 | Замена постройки из другого материала | `BuildUI`: `ReplaceTarget`, `GetQuote`, `Replaceable*`; сохранение состояния — `Rebuild` в системе механизма |
 | Возврат сырья при разборе | `MS.Refund`, `RefundCubes` |
 | Что берёт пушка доставки, лимит в минуту, цена | `Market.Demands` (`Construction.cs`), одна строка на товар |
@@ -199,7 +203,14 @@
 |---|---|
 | Где лежат подземная вода и нефть, сколько в них | `world.json` → `deposits`; генерация — `WorldGen.DepositList`, остаток — `Deposits` |
 | Скважина: скорость бурения и подачи, цена штанги, доля воды в нефти | `Wells.cs`: `UpdateWell`, `WellRate`, `RodCubes`, `WaterFirst`/`WaterLast` |
-| Труба: скорость, цена, напор, насос | `PipeSystem`: `Rate`, `CubesPerIngot`, `PumpLift`, `PumpWatts`; кто куда течёт — `Pressure`, `Reach` |
+| Труба: скорость, цена, высота подъёма насоса, ток | `PipeSystem`: `Rate`, `CubesPerIngot`, `PumpLift`, `PumpWatts` |
+| Водонапорная башня, сообщающиеся сосуды, напор, кто куда течёт, сифон, потери на длину | `Hydraulics.cs`: `Solve`, `Into`, `Outward`; числа — `LossLength`, `LossLeast`, `Siphon` |
+| Фонтан: высота и сила струи | `PipeSystem.Jet`, `JetShare` |
+| Уровень жидкости у конца трубы | `PipeSystem.Look` → ядро `LevelK` |
+| Вентиль: закрыть трубу, фильтр в трубе, развилка воды и нефти | `PipeSystem.Tap`, `Accepts` (что пропустят дальше); панель — `DrawTapPanel` (`PipeArt.cs`); постройка — `PlaceTap` (`Piping.cs`) |
+| Почему труба стоит или пуста (карточка трубы и вентиля) | `Hydraulics.cs`: `Why`, `Supplied` |
+| Пунктир «досюда поднимется» | `DrawHead` (`PipeArt.cs`), при стройке — `LevelLine` (`Piping.cs`) |
+| Скважина слабее с глубиной | `MachineSystem.WellPace`, `WellFull` (`Wells.cs`) |
 | Новый вход или выход трубы у механизма | `FluidPort` в `LayoutFluids` (`Wells.cs`), бак — `Fluid` |
 | Колонна: температуры, доли, скорость | `Refinery.cs`: `ColumnWarm`/`ColumnBest`/`ColumnHot`, `Shares`, `ColumnRate`, `BoilHeat` |
 | Горелка: мощность, топливо, пламя | `BurnerPower`, `Fuels`; нагрев — `FlameK` (`sim`), жар огня под котлом — `BoilerGlow` |

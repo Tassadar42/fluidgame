@@ -300,10 +300,10 @@ public class Guide : ISaved
         bool seen = inside.Contains(p);
         var at = seen ? p - new Vector2(0, 30f * k + bob) : new Vector2(Mathf.Clamp(p.x, inside.x, inside.xMax), Mathf.Clamp(p.y, inside.y, inside.yMax));
         float turn = seen ? 0f : Mathf.Atan2(p.y - at.y, p.x - at.x) * Mathf.Rad2Deg - 90f;
-        var old = GUI.matrix;
+        var old = Ui.Matrix;
         Gfx.Rotate(turn, at);
         GUI.DrawTexture(new Rect(at.x - size * 0.5f, at.y - size * 0.5f, size, size), arrow);
-        GUI.matrix = old;
+        Ui.Matrix = old;
     }
 
     /// Points down.

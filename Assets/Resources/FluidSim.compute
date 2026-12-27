@@ -60,6 +60,7 @@
 #pragma kernel PortK
 #pragma kernel SinkK
 #pragma kernel SpoutK
+#pragma kernel LevelK
 #pragma kernel FlameK
 #pragma kernel SunK
 #pragma kernel CoolK
@@ -153,11 +154,13 @@ StructuredBuffer<Sink> SinkList;
 StructuredBuffer<uint2> SinkTiles;      // per tile: the intakes that reach into it, one bit each
 RWStructuredBuffer<int> SinkResult;     // per intake SINK_STRIDE numbers: particles met, then for every material how many were taken and the sum of their temperatures
 #define SINK_STRIDE (1 + 2 * MAT_COUNT)
-struct Spout { int2 lo, hi; uint mat, count; float temp, full; };  // outlet of a pipe: up to `count` particles into the cubes lo..hi while they hold less than `full` (see SpoutK)
+struct Spout { int2 lo, hi; uint mat, count; float temp, full; float2 vel; };  // outlet of a pipe: up to `count` particles into the cubes lo..hi while they hold less than `full` (see SpoutK)
 StructuredBuffer<Spout> SpoutList;
 struct Flame { int x0, x1, y; float heat, temp; };      // see FlameK
 StructuredBuffer<Flame> FlameList;
 RWStructuredBuffer<uint> SpoutResult;
+StructuredBuffer<int2> LevelList;       // free ends of pipes (corner of cubes), see LevelK
+RWStructuredBuffer<float2> LevelResult;
 struct Ray { int x0, x1, y; float heat; float2 to; float limit; };      // see SunK
 StructuredBuffer<Ray> RayList;
 RWStructuredBuffer<uint2> RayResult;    // per ray: the cube it ends on + 1, its columns in the sun | its material << 8 | its temperature << 16
@@ -190,6 +193,10 @@ float TargetDensity;
 float PressureMul;
 float NearPressureMul;
 float ViscosityMul;
+float JetSpeed;           // units/s: pressure drives nothing faster (FluidSim.HeadLimit)
+float WallGrip;           // how thick liquids cling to walls and floors, times the square of their viscosity
+float Heft;               // how much a liquid heavier than water thickens when it moves faster than HeftFrom (units/s; in full from twice that), see CalcForces
+float HeftFrom;
 float K_SpikyPow2, K_SpikyPow3, K_DSpikyPow2, K_DSpikyPow3, K_Poly6;
 float MaxSpeed;
 float ParticleRadius;
@@ -604,7 +611,7 @@ void CalcForces(uint3 tid : SV_DispatchThreadID)
     float2 dI = Densities[id];
     float pI = PressureOf(mi, mI, dI.x);
     float npI = NearPressureMul * mi.stiffness * dI.y * mI;
-    float viscI = max(mi.viscosity, 1e-3);
+    float heftI = Heft * max(mi.mass - 1.0, 0.0), speedI = length(p.vel);
     float h2 = SmoothingRadius * SmoothingRadius;
     float2 force = 0;
     float2 vSum = 0;
@@ -612,6 +619,7 @@ void CalcForces(uint3 tid : SV_DispatchThreadID)
     float2 gvSum = 0;                       // granular neighbours only (grain-to-grain friction)
     float gwSum = 0;
     float dG = DensityK(0);                 // density of grains around this particle (incl. self)
+    float wOther = 0;                       // liquids that do not mix with this one
     float wAll = 0, wLiquid = 0;            // to tell a bubble inside liquid from gas in open air
     float mLiqSum = 0;
     float wMix = 0, upset = 0;              // share of melts that alloy with this; how plainly a heavier liquid lies over a lighter one here
@@ -652,15 +660,27 @@ void CalcForces(uint3 tid : SV_DispatchThreadID)
             float w = ViscK(d);
             wAll += w;
             if (mixes) wMix += w;
-            else if (q.mat != p.mat && !((mi.flags | mj.flags) & FLAG_GAS)) upset += w * dir.y * sign(mJ - mI);
+            else if (q.mat != p.mat && !((mi.flags | mj.flags) & FLAG_GAS))
+            {
+                upset += w * dir.y * sign(mJ - mI);
+                if (!((mi.flags | mj.flags) & FLAG_GRANULAR)) wOther += w;
+            }
             if (!(mj.flags & FLAG_GAS)) { wLiquid += w; mLiqSum += w * (q.mat == p.mat || mixes ? mI : mJ); }
             if (mj.flags & FLAG_GRANULAR) { gvSum += q.vel * w; gwSum += w; dG += DensityK(d); }
-            w *= min(mj.viscosity, viscI) / viscI;   // a pair rubs with the lower of the two viscosities
+            // A pair rubs with the lower of the two viscosities. In heavy liquids that move fast it grows with the speed at which
+            // the two part or meet: a melt that hits the floor takes the blow and hardly splashes, in a crucible it stirs freely
+            float rub = min(mj.viscosity, mi.viscosity);
+            [branch] if (heftI > 0.0)
+                rub += min(Heft * max(mj.mass - 1.0, 0.0), heftI) * distance(q.vel, p.vel) * saturate(0.5 * (length(q.vel) + speedI) / HeftFrom - 1.0);
+            w *= rub;
             vSum += q.vel * w;
             wSum += w;
         }
     }
     float2 v = p.vel + force / (dI.x * mI) * DeltaTime;
+    // pressure drives nothing faster than a jet from under HeadLimit cubes of liquid; what falls may be faster
+    float after = length(v);
+    if (after > max(speedI, JetSpeed)) v *= max(speedI, JetSpeed) / after;
     if ((mi.flags & FLAG_GAS) && wLiquid > 0)
     {
         // explicit Archimedes lift for bubbles: SPH alone gives none next to a floor (no fluid below)
@@ -683,9 +703,10 @@ void CalcForces(uint3 tid : SV_DispatchThreadID)
     }
     if (wSum > 0)
     {
-        float visc = viscI;
-        if ((mi.flags & FLAG_GAS) && wAll > 0) visc *= saturate(1.0 - 2.0 * wLiquid / wAll);   // bubbles in liquid move freely
-        float blend = saturate(visc * ViscosityMul * wSum * DeltaTime);
+        float free = (mi.flags & FLAG_GAS) && wAll > 0 ? saturate(1.0 - 2.0 * wLiquid / wAll) : 1.0;   // bubbles in liquid move freely
+        if (wOther > 0) free *= 1.0 - 0.8 * saturate(2.0 * wOther / wAll);  // thick drops let go of what they are stirred up with, else oil and water take minutes to part
+        // half at most: two that take over all of each other's speed only swap it, and swing instead of calming down
+        float blend = min(free * ViscosityMul * wSum * DeltaTime, 0.5);
         v = lerp(v, vSum / wSum, blend);
     }
     if ((mi.flags & FLAG_GRANULAR) && gwSum > 0)
@@ -746,6 +767,8 @@ void Integrate(uint3 tid : SV_DispatchThreadID)
     bool grain = (m.flags & FLAG_GRANULAR) != 0;
     if (gas && (np.x < 0 || np.y < 0 || np.x >= GridW || np.y >= GridH)) { Kill(id, p); return; }   // leaves the world
     float rest = (gas || grain) ? 0.0 : -0.2;
+    // what is thick clings to a floor, else it slides along in one piece as if on ice. By the square: melts have to get down a trough
+    float slide = (gas || grain) ? 0.98 : 0.98 / (1.0 + WallGrip * m.viscosity * m.viscosity);
     // entering a valve along its direction: come out on the other side of its body
     bool through = false;
     {
@@ -774,13 +797,13 @@ void Integrate(uint3 tid : SV_DispatchThreadID)
     if (!through && IsSolid(int2(floor(np.x), floor(pos.y))))
     {
         np.x = pos.x; v.x *= rest;
-        if (!gas && !grain) v.y *= 0.98;            // grains slide freely down walls
+        if (!gas && !grain) v.y *= slide;           // grains slide freely down walls
     }
     if (!through && IsSolid(int2(floor(np.x), floor(np.y))))
     {
         bool landing = v.y < 0;
         np.y = pos.y; v.y *= rest;
-        v.x *= (grain && landing) ? 0.85 : 0.98;    // grains resting on a floor resist sliding
+        v.x *= (grain && landing) ? 0.85 : slide;   // grains resting on a floor resist sliding
     }
     pos = np;
 
@@ -847,7 +870,7 @@ uint PartsForCube(uint seed, float share) { float n = PartPerCube * share; retur
 uint PartsForCube(uint seed) { return PartsForCube(seed, 1.0); }
 
 // n particles spread over a 3x3 lattice inside the cube (2x2 units), with jitter
-void SpawnInCube(int2 q, uint k, uint n, uint mat, float temp, uint seed, float store)
+void SpawnInCube(int2 q, uint k, uint n, uint mat, float temp, uint seed, float store, float2 vel)
 {
     uint idx;
     InterlockedAdd(Counters[0], 1u, idx);
@@ -856,10 +879,11 @@ void SpawnInCube(int2 q, uint k, uint n, uint mat, float temp, uint seed, float 
     float2 lat = float2(k % 3u, (k / 3u) % 3u);
     float2 pos = float2(q) * 2.0 + (lat + 0.5 + jit * 0.6) * (2.0 / 3.0);
     Particle p;
-    p.pos = pos; p.pred = pos; p.vel = 0; p.temp = temp; p.mat = mat;
+    p.pos = pos; p.pred = pos; p.vel = vel; p.temp = temp; p.mat = mat;
     Particles[idx] = p;
     Latent[idx] = store;
 }
+void SpawnInCube(int2 q, uint k, uint n, uint mat, float temp, uint seed, float store) { SpawnInCube(q, k, n, mat, temp, seed, store, 0.0); }
 void SpawnInCube(int2 q, uint k, uint n, uint mat, float temp, uint seed) { SpawnInCube(q, k, n, mat, temp, seed, 0.0); }
 
 // ---------------------------------------------------------------- heat
@@ -2231,13 +2255,75 @@ void SpoutK(uint3 gid : SV_GroupID)
         float4 ap = AirPart[i];
         uint n = min(left, (uint)max(0.0, ceil((s.full - ap.x) * PartPerCube)));
         if (n == 0u) continue;
-        for (uint k = 0; k < n; k++) SpawnInCube(q, (k * 5u + i) % 9u, n, s.mat, s.temp, i * 7u + k);
+        for (uint k = 0; k < n; k++) SpawnInCube(q, (k * 5u + i) % 9u, n, s.mat, s.temp, i * 7u + k, 0.0, s.vel);
         ap.x += n / PartPerCube;                         // until the next heat step
         AirPart[i] = ap;
         TileKeep[TileOfCube(q)] = 1;
         left -= n;
     }
     SpoutResult[gid.x] = s.count - left;
+}
+
+// How high the liquid stands around the free ends of pipes, for the heads in Hydraulics.cs: up from the end as long as four
+// cubes side by side hold liquid that does not fly (a jet or a waterfall is no surface). Under a ceiling it looks for a way
+// around it. Result: height of the surface (cubes); 1 wet, 0 dry, -1 no free cube at the end.
+#define LEVEL_WET 0.5
+#define LEVEL_STILL 14.0
+bool LevelLiquid(uint i) { float4 a = AirPart[i]; return frac(a.w) > 0.001 && dot(a.yz, a.yz) < LEVEL_STILL * LEVEL_STILL; }
+float2 LevelRow(int x, int y)        // share of liquid in the free cubes, number of free cubes
+{
+    float sum = 0.0, open = 0.0;
+    for (int k = -2; k < 2; k++)
+    {
+        int2 q = int2(x + k, y);
+        if (!InCubes(q)) continue;
+        uint i = (uint)CubeIndex(q);
+        if (CellMat[i] != 0u) continue;
+        open++;
+        if (LevelLiquid(i)) sum += AirPart[i].x;
+    }
+    return float2(open > 0.0 ? sum / open : 0.0, open);
+}
+
+int LevelWay(int x, int y, int side)    // along the ceiling to the nearest cube that is free above; 0: there is none
+{
+    int found = 0;
+    [loop] for (int d = 1; d <= 48; d++)
+    {
+        int2 q = int2(x + side * d, y);
+        if (!InCubes(q) || !InCubes(q + int2(0, 1))) break;
+        uint i = (uint)CubeIndex(q);
+        if (CellMat[i] != 0u || AirPart[i].x < 0.3) break;
+        if (CellMat[CubeIndex(q + int2(0, 1))] == 0u) { found = side * d; break; }
+    }
+    return found;
+}
+
+[numthreads(1, 1, 1)]
+void LevelK(uint3 gid : SV_GroupID)
+{
+    int2 c = LevelList[gid.x];
+    bool open = false;
+    for (int k = 0; k < 4; k++) { int2 q = c - int2(k & 1, k >> 1); open = open || (InCubes(q) && CellMat[CubeIndex(q)] == 0u); }
+    float2 low = LevelRow(c.x, c.y - 1), here = LevelRow(c.x, c.y);
+    if (!open || max(low.x, here.x) < LEVEL_WET) { LevelResult[gid.x] = float2(c.y, open ? 0.0 : -1.0); return; }
+    int x = c.x, y = here.x >= LEVEL_WET ? c.y : c.y - 1;
+    float fill = here.x >= LEVEL_WET ? here.x : low.x, over = 0.0;
+    [loop] for (int step = 0; step < 512; step++)
+    {
+        float2 up = LevelRow(x, y + 1);
+        if (up.y > 0.0)
+        {
+            if (up.x < LEVEL_WET) { over = up.x; break; }
+            y++; fill = up.x;
+            continue;
+        }
+        int right = LevelWay(x, y, 1), left = LevelWay(x, y, -1);
+        int way = right == 0 ? left : left == 0 || right <= -left ? right : left;
+        if (way == 0) break;
+        x += way;
+    }
+    LevelResult[gid.x] = float2(y + saturate(fill) + over, 1.0);
 }
 
 // Copies the block BrushMinX/Y, BrushW/H out, so that the CPU reads just that and not whole rows of the world.

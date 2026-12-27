@@ -15,8 +15,10 @@ public static class Ui
     public static Vector2 ToUi(Vector2 world) => Gfx.ToGui(world) / Scale;
     public static Rect ToUi(Rect gui) => new Rect(gui.position / Scale, gui.size / Scale);
 
-    public static void Begin() => GUI.matrix = Matrix4x4.Scale(new Vector3(Scale, Scale, 1f));
-    public static void End() => GUI.matrix = Matrix4x4.identity;
+    /// Always instead of GUI.matrix: with it Unity puts the mouse of the event back to where the real one is.
+    public static Matrix4x4 Matrix { get => GUI.matrix; set { GUI.matrix = value; Remote.Aim(); } }
+    public static void Begin() => Ui.Matrix = Matrix4x4.Scale(new Vector3(Scale, Scale, 1f));
+    public static void End() => Ui.Matrix = Matrix4x4.identity;
 
     /// The size the player set, or one that fits the monitor.
     public static void Fit()

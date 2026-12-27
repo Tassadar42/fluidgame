@@ -128,7 +128,7 @@ public partial class BuildUI
         var from = linkFrom.Value;
         var o = Signals.ThingAt(world);
         if (new RectInt(from, Vector2Int.one * SignalSystem.Side).Contains(CubeAt(world))) { linkFrom = null; return; }
-        if (o == null && !TargetPlanned(world)) { Flash("Второй конец — на то, чем управлять: бур, насос, клапан, заслонку, механизм, лампу, турбину или прибор со входом"); return; }
+        if (o == null && !TargetPlanned(world)) { Flash("Второй конец — на то, чем управлять: бур, насос, вентиль, клапан, заслонку, механизм, лампу, турбину или прибор со входом"); return; }
         if (!PlaceLink(from, o == null ? world : SignalSystem.Fix(o, world))) return;
         linkFrom = o is SignalSystem.Device d && d.Gives ? d.pos : (Vector2Int?)null;       // and on from here
     }
@@ -157,7 +157,7 @@ public partial class BuildUI
         string why = LinkBlocked(linkFrom.Value, to);
         var col = why != null ? BadCol : new Color(0.36f, 1f, 0.45f, 0.85f);
         for (int i = 0; i < 16; i++) Gfx.WorldLine(PowerSystem.At(a, to, i / 16f), PowerSystem.At(a, to, (i + 1) / 16f), 0.45f, col);
-        string what = o == null ? "<color=#aaa>ведите к тому, чем управлять</color>" : o is SignalSystem.Device ? SignalSystem.NameOf(o) : $"{SignalSystem.NameOf(o)}: сигнал {SignalSystem.Verb(o, o is WheelSystem.Wheel)}";
+        string what = o == null ? "<color=#aaa>ведите к тому, чем управлять</color>" : o is SignalSystem.Device ? SignalSystem.NameOf(o) : $"{SignalSystem.NameOf(o)}: сигнал {SignalSystem.Verb(o, SignalSystem.Stops(o))}";
         DrawCursorLabel(why != null ? $"<color=#ff7a6a>{why}</color>" : $"{what}   {CostText(SignalSystem.WirePrice(a, to))}");
     }
 }

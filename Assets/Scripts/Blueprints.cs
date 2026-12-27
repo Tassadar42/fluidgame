@@ -25,7 +25,10 @@ public class Blueprint
     public readonly List<Vector2Int> poles = new List<Vector2Int>();
     public readonly List<WireAt> wires = new List<WireAt>();        // both ends are in it
     public readonly List<PipeAt> pipes = new List<PipeAt>();
-    public readonly List<Vector2Int> pumps = new List<Vector2Int>();
+    public struct PumpAt { public Vector2Int at; public bool back; }
+    public struct TapAt { public Vector2Int at; public ulong mask; public bool hand; }
+    public readonly List<PumpAt> pumps = new List<PumpAt>();
+    public readonly List<TapAt> taps = new List<TapAt>();
     public struct DeviceAt { public Vector2Int at; public DeviceKind kind; public SignalSystem.Setup set; }
     public struct LinkAt { public Vector2Int from; public Vector2 to; public int port; public bool off; }
     public readonly List<DeviceAt> devices = new List<DeviceAt>();
@@ -137,16 +140,18 @@ public partial class BuildUI
             foreach (var p in Pipes.Pipes)
             {
                 var from = Vector2Int.Min(p.a, p.b) - Vector2Int.one;
-                if (Take(new RectInt(from, Vector2Int.Max(p.a, p.b) + Vector2Int.one - from))) b.pipes.Add(new Blueprint.PipeAt { a = p.a, b = p.b, mat = p.mat, mask = Pipes.Filters.TryGetValue(p.a, out ulong mask) ? mask : PipeSystem.AllLiquids });
+                if (Take(new RectInt(from, Vector2Int.Max(p.a, p.b) + Vector2Int.one - from))) b.pipes.Add(new Blueprint.PipeAt { a = p.a, b = p.b, mat = p.mat, mask = Pipes.Filters.TryGetValue(p.a, out ulong mask) || Pipes.Filters.TryGetValue(p.b, out mask) ? mask : PipeSystem.AllLiquids });
             }
-            foreach (var u in Pipes.Pumps) if (b.pipes.Exists(p => p.a == u.pipe.a && p.b == u.pipe.b)) b.pumps.Add(u.at);
+            foreach (var u in Pipes.Pumps) if (b.pipes.Exists(p => p.a == u.pipe.a && p.b == u.pipe.b)) b.pumps.Add(new Blueprint.PumpAt { at = u.at, back = u.back });
+            foreach (var t in Pipes.Taps) if (b.pipes.Exists(p => p.a == t.at || p.b == t.at)) b.taps.Add(new Blueprint.TapAt { at = t.at, mask = t.mask, hand = t.hand });
             bool Has(object end) => end switch
             {
                 PowerSystem.Pole p => b.poles.Contains(p.pos),
                 Machine m => b.machines.Exists(x => x.at == m.origin && x.kind == m.kind),
                 DrillSystem.Drill d => b.drills.Exists(x => x.at == d.pos),
                 WheelSystem.Wheel w => b.wheels.Exists(x => x.center == w.center),
-                PipeSystem.Pump u => b.pumps.Contains(u.at),
+                PipeSystem.Pump u => b.pumps.Exists(x => x.at == u.at),
+                PipeSystem.Tap t1 => b.taps.Exists(x => x.at == t1.at),
                 ValveSystem.Valve v1 => b.valves.Exists(x => x.at == v1.pos),
                 LampSystem.Lamp l1 => b.lamps.Exists(x => x.at == l1.pos),
                 SignalSystem.Device d1 => b.devices.Exists(x => x.at == d1.pos),
@@ -176,7 +181,8 @@ public partial class BuildUI
             for (int i = 0; i < b.wheels.Count; i++) { var w = b.wheels[i]; w.center -= (Vector2)lo * FluidSim.Cube; b.wheels[i] = w; }
             for (int i = 0; i < b.poles.Count; i++) b.poles[i] -= lo;
             for (int i = 0; i < b.pipes.Count; i++) { var p = b.pipes[i]; p.a -= lo; p.b -= lo; b.pipes[i] = p; }
-            for (int i = 0; i < b.pumps.Count; i++) b.pumps[i] -= lo;
+            for (int i = 0; i < b.pumps.Count; i++) { var p = b.pumps[i]; p.at -= lo; b.pumps[i] = p; }
+            for (int i = 0; i < b.taps.Count; i++) { var t = b.taps[i]; t.at -= lo; b.taps[i] = t; }
             for (int i = 0; i < b.devices.Count; i++) { var d = b.devices[i]; d.at -= lo; b.devices[i] = d; }
             for (int i = 0; i < b.links.Count; i++) { var l = b.links[i]; l.from -= lo; l.to -= (Vector2)lo * FluidSim.Cube; b.links[i] = l; }
             for (int i = 0; i < b.wires.Count; i++) { var w = b.wires[i]; w.from -= (Vector2)lo * FluidSim.Cube; w.to -= (Vector2)lo * FluidSim.Cube; b.wires[i] = w; }
@@ -211,6 +217,7 @@ public partial class BuildUI
         foreach (var l in b.wires) Pay(Mat.CopperIngot, PowerSystem.WirePrice(l.from, l.to));
         foreach (var p in b.pipes) Pay(MaterialDB.ItemOf[p.mat], PipeSystem.Price(p.a, p.b));
         foreach (var _ in b.pumps) PayAll(BuildCatalog.OptionOf(BuildCatalog.Kind.Pump, Mat.Metal));
+        foreach (var _ in b.taps) PayAll(BuildCatalog.OptionOf(BuildCatalog.Kind.Tap, Mat.Copper));
         foreach (var d in b.devices) PayAll(SignalSystem.PriceOf(d.kind));
         foreach (var l in b.links) Pay(Mat.CopperIngot, SignalSystem.WirePrice(DeviceMid(l.from), l.to));
     }
@@ -226,7 +233,8 @@ public partial class BuildUI
         foreach (var p in b.pipes)
             for (int i = 0; i <= 160; i++) { var q = Vector2.Lerp(p.a, p.b, i / 160f); Dot((int)q.x, (int)q.y, Color.Lerp(Col(p.mat), Color.gray, 0.4f)); }
         foreach (var d in b.devices) for (int i = 0; i < 9; i++) Dot(d.at.x + i % 3, d.at.y + i / 3, i == 4 ? new Color(0.4f, 0.9f, 0.5f) : new Color(0.5f, 0.5f, 0.54f));
-        foreach (var p in b.pumps) for (int i = 0; i < 4; i++) Dot(p.x - 1 + (i & 1), p.y - 1 + (i >> 1), new Color(0.45f, 0.62f, 0.75f));
+        foreach (var p in b.pumps) for (int i = 0; i < 4; i++) Dot(p.at.x - 1 + (i & 1), p.at.y - 1 + (i >> 1), new Color(0.45f, 0.62f, 0.75f));
+        foreach (var tap in b.taps) Dot(tap.at.x, tap.at.y, new Color(0.86f, 0.24f, 0.20f));
         foreach (var p in b.poles)
             for (int y = 0; y < PowerSystem.PoleH; y++)
             for (int x = 0; x < PowerSystem.PoleW; x++) if (x == 0 || y == PowerSystem.PoleH - 1) Dot(p.x + x, p.y + y, new Color(0.45f, 0.3f, 0.2f));
@@ -377,9 +385,10 @@ public partial class BuildUI
         foreach (var p in b.pipes)
         {
             PlacePipe(o + p.a, o + p.b, p.mat);
-            if (p.mask != PipeSystem.AllLiquids) Pipes.Filters[o + p.a] = p.mask;
+            if (p.mask != PipeSystem.AllLiquids) Pipes.Filters[o + p.a] = Pipes.Filters[o + p.b] = p.mask;
         }
-        foreach (var p in b.pumps) PlacePump(o + p);
+        foreach (var p in b.pumps) PlacePump(o + p.at, p.back);
+        foreach (var t in b.taps) PlaceTap(o + t.at, t.mask, t.hand);
         foreach (var l in b.wires) PlaceWire(off + l.from, off + l.to);
         foreach (var d in b.devices) PlaceDevice(o + d.at, d.kind, d.set);
         foreach (var l in b.links) PlaceLink(o + l.from, off + l.to, l.port, l.off);

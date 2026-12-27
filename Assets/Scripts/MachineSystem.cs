@@ -1137,13 +1137,13 @@ public partial class MachineSystem
         }
         // saws: they stand out of the roof and reach down through the log
         float spin = m.crafting ? GameClock.Now * 700f * (m.mirrored ? -1f : 1f) : 0f, size = 6.3f * Gfx.Ppc;
-        var gm = GUI.matrix;
+        var gm = Ui.Matrix;
         for (int k = 0; k < SawAt.Length; k++)
         {
             var c = Gfx.ToGui(new Vector2(L(SawAt[k]), Y0 + Roof - 0.4f));
             Gfx.Rotate(spin + k * 17f, c);
             GUI.DrawTexture(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size), ToolIcons.SawBlade);
-            GUI.matrix = gm;
+            Ui.Matrix = gm;
             Gfx.Fill(R(SawAt[k] - 0.85f, Roof - 1.25f, SawAt[k] + 0.85f, Roof + 0.45f), enamel);
             Gfx.Fill(R(SawAt[k] - 0.42f, Roof - 0.82f, SawAt[k] + 0.42f, Roof + 0.02f), SteelCol);
         }

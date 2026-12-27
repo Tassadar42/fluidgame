@@ -153,6 +153,7 @@ public partial class SandboxApp
         build.PlacePipe(At(138, 16), At(138, 44), Mat.Copper);
         build.PlacePipe(At(138, 44), At(120, 44), Mat.Metal);
         build.PlacePump(At(138, 24));
+        build.PlaceTap(At(130, 44), 1ul << Mat.Water, false);
         pipes.Filters[At(138, 16)] = 1ul << Mat.Water | 1ul << Mat.Oil;
         var well = machines.Add(MachineKind.Well, At(320, 0), 0, Mat.Steel);
         well.well.depth = 47f; well.well.rods = 3; well.well.drilling = false;
@@ -198,7 +199,7 @@ public partial class SandboxApp
         build.PlaceTurbine(new Vector2(SaveX + 150, SaveY + 60) * 2f, 20f, Mat.Tin);
         build.PlaceDynamo(new Vector2(SaveX + 150, SaveY + 60) * 2f, Mat.Steel, 20f);
         build.PlacePole(At(40, 40)); build.PlaceWire(post, PowerSystem.PoleClamp(At(40, 40)));
-        build.PlacePipe(At(340, 10), At(370, 10), Mat.Tin); build.PlacePump(At(138, 34));
+        build.PlacePipe(At(340, 10), At(370, 10), Mat.Tin); build.PlacePump(At(138, 34)); build.PlaceTap(At(126, 44));
         yield return Ticks(1.5f);
         foreach (var s in sites.List.ToArray()) if (s.need > 1) sites.Deliver(s, s.item, 1);
         yield return Ticks(1.2f);
@@ -210,7 +211,7 @@ public partial class SandboxApp
     {
         var a = new Dictionary<string, float>();
         string s = $"coins={machines.Market.Coins} left={machines.Market.Left:0} rains={weather.Count} storm={weather.Thunder}{weather.Waiting} lamps={string.Join("/", lamps.List.Select(l => l.Lit ? "lit" : "out"))}"
-            + $" valves={valves.List.Count} sites={sites.List.Count} machines={machines.List.Count} prints={build.Prints.Count} wires={power.Wires.Count} poles={power.Poles.Count} nets={power.Nets.Count} pipes={pipes.Pipes.Count}+{pipes.Pumps.Count} filters={pipes.Filters.Count} printed={string.Join("/", build.Prints.Select(p => p.pipes.Count + p.pumps.Count))} dynamo={sim.Wheels.List.Find(l => l.dynamo != 0)?.dynamo}";
+            + $" valves={valves.List.Count} sites={sites.List.Count} machines={machines.List.Count} prints={build.Prints.Count} wires={power.Wires.Count} poles={power.Poles.Count} nets={power.Nets.Count} pipes={pipes.Pipes.Count}+{pipes.Pumps.Count}+{string.Join("/", pipes.Taps.Select(t => $"{t.at.x}:{t.mask}:{t.hand}"))} filters={pipes.Filters.Count} printed={string.Join("/", build.Prints.Select(p => p.pipes.Count + p.pumps.Count + p.taps.Count))} dynamo={sim.Wheels.List.Find(l => l.dynamo != 0)?.dynamo}";
         for (int i = 0; i < machines.List.Count; i++)
         {
             var m = machines.List[i];
@@ -241,6 +242,19 @@ public partial class SandboxApp
         return s == "" ? "same" : s;
     }
 
+    /// What a wall, a belt, a crusher (cannot be of wood) and then a valve would be built of.
+    string PickedNow()
+    {
+        string s = "";
+        foreach (var it in new[] { BuildCatalog.Categories[0].Shown[0], BuildCatalog.Find(BuildCatalog.Kind.Conveyor), BuildCatalog.Find(BuildCatalog.Kind.Crusher), BuildCatalog.Find(BuildCatalog.Kind.Valve) })
+        {
+            build.Select(it);
+            s += (s == "" ? "" : "/") + MaterialDB.Ids[build.Material];
+        }
+        build.Deselect();
+        return s;
+    }
+
     IEnumerator SaveTestRun()
     {
         string dir = Path.Combine(Path.GetFullPath(shotDir ?? "shots"), "saves");
@@ -251,6 +265,10 @@ public partial class SandboxApp
         yield return Ticks(1f);
         yield return SaveScene();
         LookAt(new Vector2(SaveX + 150, SaveY + 20) * 2f, 2.4f);
+        string fresh = PickedNow();
+        build.Select(BuildCatalog.Categories[0].Shown[0]); build.PickMaterial(Mat.Granite);
+        build.Select(BuildCatalog.Find(BuildCatalog.Kind.Conveyor)); build.PickMaterial(Mat.Stone);
+        string chosen = PickedNow();
 
         // ---- saved, loaded, saved again: nothing moves meanwhile
         yield return SaveAs(A);
@@ -263,6 +281,17 @@ public partial class SandboxApp
         yield return SaveAs(B);
         saveLog += $" twice={Differ(A, B)}";
         paused = false;
+
+        // ---- the materials picked for building: of the world, not of the game
+        string back = PickedNow();
+        build.Forget();
+        string anew = PickedNow();
+        var older = SaveFile.Read(A, out var about);
+        older["build"].version = 7;                 // had no materials: the tail is not read
+        SaveFile.Write(B, about, about.picture, older.Values.ToList());
+        yield return LoadFrom(B);
+        saveLog += $" picked=[new {fresh}, chosen {chosen}, loaded {back}, forgotten {anew}, v7 {PickedNow()}{(loadWhy != null ? " " + loadWhy : "")}]";
+        yield return LoadFrom(A);
 
         // ---- twins: this world is the loaded one, its twin is loaded from the same file again
         yield return Ticks(60f);

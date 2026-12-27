@@ -144,7 +144,7 @@ public partial class SignalSystem
     {
         var d = At(w);
         if (d != null) return d.Takes ? d : null;
-        return pipes.PumpAt(w) ?? drills.At(w) ?? (object)machines.At(w) ?? valves.At(w) ?? (object)lamps.At(w)
+        return pipes.PumpAt(w) ?? (object)pipes.TapAt(w) ?? drills.At(w) ?? (object)machines.At(w) ?? valves.At(w) ?? (object)lamps.At(w)
             ?? sim.Wheels.List.Find(o => Vector2.Distance(o.center, w) < o.radius);
     }
 
@@ -155,6 +155,7 @@ public partial class SignalSystem
         DrillSystem.Drill d => drills.List.Contains(d),
         ValveSystem.Valve v => valves.List.Contains(v),
         PipeSystem.Pump p => pipes.Pumps.Contains(p),
+        PipeSystem.Tap t => pipes.Taps.Contains(t),
         LampSystem.Lamp l => lamps.List.Contains(l),
         WheelSystem.Wheel w => sim.Wheels.List.Contains(w),
         _ => false,
@@ -167,6 +168,7 @@ public partial class SignalSystem
         DrillSystem.Drill d => d.Name,
         ValveSystem.Valve v => v.filter ? "Клапан с фильтром" : "Клапан",
         PipeSystem.Pump _ => "Насос",
+        PipeSystem.Tap _ => "Вентиль",
         LampSystem.Lamp _ => "Лампа",
         WheelSystem.Wheel _ => "Турбина",
         _ => "ничего",
@@ -176,6 +178,7 @@ public partial class SignalSystem
     public static string Verb(object o, bool off) => o switch
     {
         ValveSystem.Valve _ => off ? "закрывает" : "открывает",
+        PipeSystem.Tap _ => off ? "закрывает" : "открывает",
         Machine m when m.gate != null => off ? "закрывает" : "открывает",
         WheelSystem.Wheel _ => off ? "тормозит" : "отпускает",
         _ => off ? "выключает" : "включает",
@@ -187,6 +190,7 @@ public partial class SignalSystem
         Device d => d.Center,
         WheelSystem.Wheel w => w.center,
         PipeSystem.Pump p => (Vector2)p.at * Cube,
+        PipeSystem.Tap t => (Vector2)t.at * Cube,
         ValveSystem.Valve v => v.Center,
         LampSystem.Lamp l => l.Center,
         _ => clicked,
@@ -194,11 +198,14 @@ public partial class SignalSystem
 
     public Link Between(Device from, object target) => Links.Find(l => l.from == from && l.target == target);
 
+    /// What a new wire does to a thing: a brake and a tap are there to stop something, all else to work.
+    public static bool Stops(object o) => o is WheelSystem.Wheel || o is PipeSystem.Tap;
+
     public Link Connect(Device from, Vector2 to, int port = -1, bool? off = null)
     {
         var o = ThingAt(to);
         if (from == null || o == null || !from.Gives || o == from || Between(from, o) != null) return null;
-        var l = new Link { from = from, target = o, to = Fix(o, to), off = off ?? o is WheelSystem.Wheel };
+        var l = new Link { from = from, target = o, to = Fix(o, to), off = off ?? Stops(o) };
         if (o is Device d && d.TwoInputs) l.port = port >= 0 ? port : Links.Exists(x => x.target == o && x.port == 0) ? 1 : 0;
         Links.Add(l);
         return l;
@@ -311,6 +318,7 @@ public partial class SignalSystem
             case Machine m: m.Off = !works; break;
             case DrillSystem.Drill d: d.Off = !works; break;
             case PipeSystem.Pump p: p.Off = !works; break;
+            case PipeSystem.Tap t: t.shut = !works; break;
             case ValveSystem.Valve v: valves.Shut(v, !works); break;
             case LampSystem.Lamp l: lamps.Switch(l, works); break;
             case WheelSystem.Wheel w: w.held = !works; break;
@@ -396,12 +404,13 @@ public partial class SignalSystem
         Machine _ => new[] { "внутри, шт." },
         DrillSystem.Drill _ => new[] { "стоит (1 — да)", "глубина, блоков", "ток, %" },
         PipeSystem.Pump _ => new[] { "качает (1 — да)", "ток, %" },
+        PipeSystem.Tap _ => new[] { "течёт, куб./с", "открыт (1 — да)" },
         LampSystem.Lamp _ => new[] { "горит (1 — да)", "осталось, мин" },
         WheelSystem.Wheel _ => new[] { "об/мин", "ток, Вт" },
         _ => new string[0],
     };
 
-    static bool Gauge(object o, Setup s, out float v)
+    bool Gauge(object o, Setup s, out float v)
     {
         v = 0f;
         int k = s.mode;
@@ -420,6 +429,7 @@ public partial class SignalSystem
             }
             case Machine m: v = k == 0 ? m.Total : 100f * m.Power; return true;
             case DrillSystem.Drill d: v = k == 0 ? One(d.stuck != null || !d.Runs) : k == 1 ? -d.deepest : 100f * d.Power; return true;
+            case PipeSystem.Tap t: v = k == 0 ? pipes.Through(t) / FluidSim.PartPerCube : One(!t.Closed); return true;
             case PipeSystem.Pump p: v = k == 0 ? One(p.busy && !p.Off && p.Power >= PowerSystem.Dead) : 100f * p.Power; return true;
             case LampSystem.Lamp l: v = k == 0 ? One(l.Lit && !l.off) : l.left / 60f; return true;
             case WheelSystem.Wheel w: v = k == 0 ? Mathf.Abs(w.omega) * 60f / (2f * Mathf.PI) : w.watts; return true;

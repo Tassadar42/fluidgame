@@ -412,10 +412,10 @@ public partial class MachineSystem : ISaved
 public partial class BuildUI : ISaved
 {
     public string Id => "build";
-    public int Version => 6;       // 5: big drills, 6: sensors and signal wires
+    public int Version => 8;       // 5: big drills, 6: sensors and signal wires, 7: taps, pumps that push back, 8: picked materials
 
     /// What a site is an order for. The numbers are in saved games: new ones go to the end.
-    public enum OrderKind : byte { Drill, Machine, Walls, Line, Valve, Lamp, Turbine, Dynamo, Pole, Wire, Pipe, Pump, Device, Link }
+    public enum OrderKind : byte { Drill, Machine, Walls, Line, Valve, Lamp, Turbine, Dynamo, Pole, Wire, Pipe, Pump, Device, Link, Tap }
 
     /// Set while an order is put back: nothing is checked or paid, the site is as it was.
     class Paid { public int item, need, have, also, alsoNeed, alsoHave; }
@@ -451,12 +451,18 @@ public partial class BuildUI : ISaved
             w.Write(b.pipes.Count);
             foreach (var p in b.pipes) { w.Write(p.a); w.Write(p.b); w.WriteMat(p.mat); w.WriteMask(p.mask, PipeSystem.AllLiquids); }
             w.Write(b.pumps.Count);
-            foreach (var p in b.pumps) w.Write(p);
+            foreach (var p in b.pumps) { w.Write(p.at); w.Write(p.back); }
+            w.Write(b.taps.Count);
+            foreach (var t in b.taps) { w.Write(t.at); w.WriteMask(t.mask, PipeSystem.AllLiquids); w.Write(t.hand); }
             w.Write(b.devices.Count);
             foreach (var d in b.devices) { w.Write(d.at); w.Write((byte)d.kind); SignalSystem.WriteSetup(w, d.set); }
             w.Write(b.links.Count);
             foreach (var l in b.links) { w.Write(l.from); w.Write(l.to); w.Write((sbyte)l.port); w.Write(l.off); }
         }
+
+        w.WriteMat(picked);
+        w.Write(lastMaterial.Count);
+        foreach (var l in lastMaterial) { w.Write(l.Key.ToString()); w.WriteMat(l.Value); }     // by name: the order of kinds may change
     }
 
     static void WriteSetup(SaveWriter w, Blueprint.MachineAt m)
@@ -523,7 +529,8 @@ public partial class BuildUI : ISaved
                 case OrderKind.Pole: PlacePole(r.ReadVector2Int()); break;
                 case OrderKind.Wire: PlaceWire(r.ReadVector2(), r.ReadVector2()); break;
                 case OrderKind.Pipe: PlacePipe(r.ReadVector2Int(), r.ReadVector2Int(), r.ReadMat()); break;
-                case OrderKind.Pump: PlacePump(r.ReadVector2Int()); break;
+                case OrderKind.Pump: PlacePump(r.ReadVector2Int(), r.Version >= 7 && r.ReadBoolean()); break;
+                case OrderKind.Tap: PlaceTap(r.ReadVector2Int(), r.ReadMask(PipeSystem.AllLiquids), r.ReadBoolean()); break;
                 case OrderKind.Device: PlaceDevice(r.ReadVector2Int(), (DeviceKind)r.ReadByte(), SignalSystem.ReadSetup(r)); break;
                 case OrderKind.Link:
                 {
@@ -563,22 +570,34 @@ public partial class BuildUI : ISaved
             for (int k = r.Version >= 3 ? r.ReadInt32() : 0; k > 0; k--) b.poles.Add(r.ReadVector2Int());
             for (int k = r.Version >= 3 ? r.ReadInt32() : 0; k > 0; k--) b.wires.Add(new Blueprint.WireAt { from = r.ReadVector2(), to = r.ReadVector2() });
             for (int k = r.Version >= 4 ? r.ReadInt32() : 0; k > 0; k--) b.pipes.Add(new Blueprint.PipeAt { a = r.ReadVector2Int(), b = r.ReadVector2Int(), mat = r.ReadMat(), mask = r.ReadMask(PipeSystem.AllLiquids) });
-            for (int k = r.Version >= 4 ? r.ReadInt32() : 0; k > 0; k--) b.pumps.Add(r.ReadVector2Int());
+            for (int k = r.Version >= 4 ? r.ReadInt32() : 0; k > 0; k--) b.pumps.Add(new Blueprint.PumpAt { at = r.ReadVector2Int(), back = r.Version >= 7 && r.ReadBoolean() });
+            for (int k = r.Version >= 7 ? r.ReadInt32() : 0; k > 0; k--) b.taps.Add(new Blueprint.TapAt { at = r.ReadVector2Int(), mask = r.ReadMask(PipeSystem.AllLiquids), hand = r.ReadBoolean() });
             for (int k = r.Version >= 6 ? r.ReadInt32() : 0; k > 0; k--) b.devices.Add(new Blueprint.DeviceAt { at = r.ReadVector2Int(), kind = (DeviceKind)r.ReadByte(), set = SignalSystem.ReadSetup(r) });
             for (int k = r.Version >= 6 ? r.ReadInt32() : 0; k > 0; k--) b.links.Add(new Blueprint.LinkAt { from = r.ReadVector2Int(), to = r.ReadVector2(), port = r.ReadSByte(), off = r.ReadBoolean() });
             Reckon(b);
             b.picture = Paint(b);
             Prints.Add(b);
         }
+
+        if (r.Version < 8) return;
+        picked = r.ReadMat();
+        for (int n = r.ReadInt32(); n > 0; n--)
+        {
+            string kind = r.ReadString();
+            int mat = r.ReadMat();
+            if (Enum.TryParse(kind, out BuildCatalog.Kind k)) lastMaterial[k] = mat;
+        }
     }
 
-    /// A new world has no blueprints of the old one.
-    public void ForgetPrints()
+    /// A new world has no blueprints of the old one, and everything is built of logs again.
+    public void Forget()
     {
+        Deselect();
+        lastMaterial.Clear();
+        Material = picked = Mat.Wood;
         foreach (var b in Prints) UnityEngine.Object.Destroy(b.picture);
         Prints.Clear();
         printNo = 0;
-        EndPrint();
     }
 }
 

@@ -690,6 +690,14 @@ public partial class PlayerTools
                 Gfx.Debris(world, sim.MatTable[Mat.Metal].color, 5);
                 return;
             }
+            var tap = Pipes?.TapAt(world);
+            if (tap != null)
+            {
+                Pipes.RemoveTap(tap);
+                audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
+                Gfx.Debris(world, sim.MatTable[Mat.Copper].color, 5);
+                return;
+            }
             var pipe = sweep ? null : Pipes?.At(world);
             if (pipe != null)
             {
@@ -877,11 +885,11 @@ public partial class PlayerTools
         float s = swing;
         float ang = s > 0.75f ? Mathf.Lerp(0f, 32f, (1f - s) / 0.25f) : Mathf.Lerp(0f, 32f, s / 0.75f);
         if (Current == Tool.Mine && icon == ToolIcons.Shovel) ang = -ang;
-        var m0 = GUI.matrix;
+        var m0 = Ui.Matrix;
         if (Mathf.Abs(ang) > 0.01f)
             Gfx.Rotate(ang, new Vector2(r.x + pivot.x * size, r.y + pivot.y * size));
         GUI.DrawTexture(r, icon);
-        GUI.matrix = m0;
+        Ui.Matrix = m0;
 
         if (Current == Tool.Grab && Held > 0)
         {

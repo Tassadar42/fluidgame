@@ -43,6 +43,24 @@ public class Fluid
         return n;
     }
 
+    /// The same of the first liquid that is in the mask.
+    public int TakeOf(ulong mask, int most, out int mat, out float temp)
+    {
+        mat = 0; temp = 0f;
+        for (int i = 0; i < bits.Count && most > 0; i++)
+        {
+            var b = bits[i];
+            if (((mask >> b.mat) & 1ul) == 0) continue;
+            mat = b.mat; temp = b.temp;
+            int n = Mathf.Min(most, b.n);
+            b.n -= n;
+            Total -= n;
+            if (b.n == 0) bits.RemoveAt(i); else bits[i] = b;
+            return n;
+        }
+        return 0;
+    }
+
     public int First => bits.Count > 0 ? bits[0].mat : 0;
     public int Of(int mat) { int n = 0; foreach (var b in bits) if (b.mat == mat) n += b.n; return n; }
     public void Clear() { bits.Clear(); Total = 0; }

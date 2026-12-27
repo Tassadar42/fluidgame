@@ -16,7 +16,7 @@ public partial class BuildUI
     public int OpenCategory = -1;
     public BuildCatalog.Item Selected;
     public int Rotation;                  // clockwise quarter turns
-    public int Material = Mat.Stone;
+    public int Material = Mat.Wood;       // of the selected building
     public float TurbineRadius = 40f;
     public int ForceHoverMaterial = -1;   // autotest screenshots: show this material's popup
     bool frozenHover;                     // autotest screenshots: ghost at a fixed point instead of the mouse
@@ -111,15 +111,18 @@ public partial class BuildUI
         linkFrom = null;
         EndPrint();
         if (item == null) return;
-        // the material picked for this building last time, else the current one if it can be made of it
-        int want = lastMaterial.TryGetValue(item.kind, out int last) ? last : Material;
+        // the material picked for this building last time, else the last one picked at all if it can be made of it
+        int want = lastMaterial.TryGetValue(item.kind, out int last) ? last : picked;
         Material = System.Array.Exists(item.options, o => o.mat == want && (Free || !Ups.Locked(item, o.mat))) ? want : item.options[0].mat;
         Picked?.Invoke();
     }
 
+    // What the player picked, kept with the world. Not the same as Material: a crusher is of stone only because it
+    // cannot be of wood, the wall after it is of wood again.
     readonly System.Collections.Generic.Dictionary<BuildCatalog.Kind, int> lastMaterial = new System.Collections.Generic.Dictionary<BuildCatalog.Kind, int>();
+    int picked = Mat.Wood;
 
-    void PickMaterial(int mat)
+    public void PickMaterial(int mat)
     {
         if (Selected != null && !Free && Ups.Locked(Selected, mat))
         {
@@ -127,7 +130,7 @@ public partial class BuildUI
             Flash($"{u.name}: откройте в улучшениях (U), до него {u.PathCost} мон.");
             return;
         }
-        Material = mat;
+        Material = picked = mat;
         if (Selected != null) lastMaterial[Selected.kind] = mat;
     }
 
@@ -157,6 +160,7 @@ public partial class BuildUI
                 handTurn = true;
             }
         }
+        if (Input.GetKeyDown(KeyCode.R) && Selected != null && Selected.kind == BuildCatalog.Kind.Pump) pumpBack = !pumpBack;
         if (Input.GetKeyDown(KeyCode.C) && Active) Snap = !Snap;
         if (Input.GetKeyDown(KeyCode.Escape))
         {
@@ -364,6 +368,9 @@ public partial class BuildUI
     }
 
     bool ViewKnown(Vector2Int pos) => view.Covers(pos.y - SnapRadius - 1, pos.y + GhostHeight + SnapRadius);
+
+    /// Not a pipe, a wire, a turbine: those are not laid out in blocks.
+    bool InBlocks => !PipingItem && !LinkItem && (!WiringItem || Selected.kind == BuildCatalog.Kind.Pole) && Selected.kind != BuildCatalog.Kind.Turbine;
 
     /// Cubes the ghost of the selected thing is high.
     int GhostHeight => MachineItem ? MachineSystem.CubesOf(KindOf(Selected)).y : IsDrill(Selected) ? DrillSystem.Height : N;
@@ -1298,8 +1305,15 @@ public partial class BuildUI
         DrawCursorLabel(txt);
     }
 
+    string said;            // the last caption at the cursor
+    int saidAt;
+    /// What the ghost and the messages say, for a remote player.
+    public string InWords => (Selected == null ? OpenCategory >= 0 ? $"открыт раздел {BuildCatalog.Categories[OpenCategory].name}" : "меню стройки закрыто"
+        : $"{Selected.name} ({MaterialDB.Names[Material]}) {(InBlocks ? $"@{HoverPos.x},{HoverPos.y}" : "")} {(!InBlocks ? "" : MachineItem ? TurnText(Selected) : $"поворот {(autoTurn >= 0 ? autoTurn : Rotation)}")}{(Snap ? "" : " без прилипания")}") + (saidAt >= Time.frameCount - 2 ? " · " + StripTags(said) : "") + (Time.unscaledTime < flashUntil ? " · !!! " + StripTags(flash) : "");
+
     void DrawCursorLabel(string txt)
     {
+        said = txt; saidAt = Time.frameCount;
         Styles();
         var m = cursorGui;
         float w = label.CalcSize(new GUIContent(StripTags(txt))).x + 6f;
@@ -1379,7 +1393,7 @@ public partial class BuildUI
                     }
                     string keys = it.kind != BuildCatalog.Kind.Conveyor && it.line ? "Зажать ЛКМ и вести — линия" + (it.diagonal ? ", R — наклон" : "") : it.kind == BuildCatalog.Kind.Shape || it.kind == BuildCatalog.Kind.Valve ? "R / Shift+R — поворот" : it.kind == BuildCatalog.Kind.Conveyor ? "Зажать ЛКМ и вести — линия, R — направление"
                         : it.kind == BuildCatalog.Kind.Wire ? "ЛКМ по двум зажимам, Esc — отпустить провод" : it.kind == BuildCatalog.Kind.Dynamo ? "ЛКМ по оси турбины, Shift+1–2 — ротор" : it.kind == BuildCatalog.Kind.Accumulator ? "ЛКМ — поставить"
-                        : it.kind == BuildCatalog.Kind.Pipe ? "Зажать ЛКМ и вести — труба, Shift+1–2 — материал" : it.kind == BuildCatalog.Kind.Pump ? "ЛКМ по трубе"
+                        : it.kind == BuildCatalog.Kind.Pipe ? "Зажать ЛКМ и вести — труба, Shift+1–2 — материал" : it.kind == BuildCatalog.Kind.Pump ? "ЛКМ по трубе, R — в какую сторону качать" : it.kind == BuildCatalog.Kind.Tap ? "ЛКМ по трубе, клик по готовому — настройки"
                         : it.kind == BuildCatalog.Kind.Signal ? "ЛКМ по прибору, потом по тому, чем управлять" : it.kind == BuildCatalog.Kind.Device ? "ЛКМ — поставить, клик по готовому — настройки"
                         : it.kind == BuildCatalog.Kind.Lamp ? "ЛКМ — повесить, Shift+1–2 — топливо" : it.kind == BuildCatalog.Kind.Turbine ? "[ ] — размер" : IsMachine(it) && it.kind != BuildCatalog.Kind.Launcher ? (it.kind == BuildCatalog.Kind.Crossing ? "R — куда едут потоки" : it.kind == BuildCatalog.Kind.Gate ? "R — куда выезжает, [ ] — длина" : it.kind == BuildCatalog.Kind.Cooler ? "R — повернуть" : it.kind == BuildCatalog.Kind.Mirrors ? "ЛКМ — поставить" : "R — зеркально") + ", Shift+1–9 — материал" : "ЛКМ — поставить";
                     if (locked) keys = $"</color><color=#ffb060>Закрыто: откройте в улучшениях (U), весь путь — {Ups.For(it).PathCost} мон.";

@@ -28,6 +28,7 @@
 | ☐ | Скважина | корпус — `Skin`, ветка `Well`; штанга, долото, колесо — `DrawWell` (`Wells.cs`); колесо — старый спрайт `TI.Winch` | `MakeWell` | `well` |
 | ☐ | Труба, медная и железная | `PipeSystem.ToBack` (`PipeArt.cs`): кожух, канал, жидкость, муфты, стыки, открытые концы | `MakePipe` | `pipe` |
 | ☐ | Насос | `PipeSystem.DrawPump`; спрайты `TI.PumpCase`, `TI.Impeller` | `MakePump` | `pump` |
+| ☐ | Вентиль: зелёный маховик — открыт, красный рычаг — закрыт, золотая полоска — фильтр | `PipeSystem.DrawTap` (`PipeArt.cs`) | `MakeTap` | `tap` |
 | ☐ | Нефтяная колонна | корпус — `Skin`, ветка `Column`; кипение, тарелки, градусник — `DrawColumn` (`Refinery.cs`) | `MakeColumn` | `column` |
 | ☐ | Горелка | корпус — `Skin`, ветка `Burner`; бак и сопла — `DrawBurner` (`Refinery.cs`) | `MakeBurner` | `burner` |
 | ☐ | Лампа, на бревне и на угле | `LampSystem.DrawAt`: пламя, полоска топлива; рамка — `TI.LampFrame` | `MakeLamp` | `lamp` |
@@ -76,6 +77,7 @@
 |---|---|---|
 | ☐ | «Нет тока» над постройкой | `PowerSystem.DrawBolt`, `TI.MakeBolt(true)` |
 | ☐ | Вид «Ток»: сети разными цветами | `PowerSystem.DrawNets`; значок вида — `TI.MakeBolt(false)` |
+| ☐ | Пунктир уровня «напор: досюда поднимется» у трубы и у призрака | `DrawHead` (`PipeArt.cs`), `LevelLine` (`Piping.cs`) |
 | ☐ | Концы и направление труб при стройке | `PipeSystem.DrawEnd`, `Draw` (`PipeArt.cs`) |
 | ☐ | Линейка глубины у скважины | `DrawRuler` (`Wells.cs`) |
 | ☐ | Стрелка обучения | `Guide.DrawWorld`, спрайт `Guide.Arrow` |
@@ -107,6 +109,7 @@
 
 | | Что | Что изменилось | Где |
 |---|---|---|---|
+| ☐ | Как текут нефть, мазут, лава и расплавы | нефть плещется вдвое ниже воды, мазут и лава ползут комом, тяжёлый расплав почти без брызг | `viscosity` (`Materials.cs`), `Heft`, `WallGrip` (`FluidSim.cs`) |
 | ☐ | Режим «Воздух» | цвет — температура (был — направление), стрелки по сетке, плавные штрихи | `AirField`, `AirLines`, `AirArrow` (`FluidRender.compute`) |
 | ☐ | Пар | плотность сглажена, при кипении капли тонут в пару, клубы видны по краям облака | `GasSmooth`, `foam` в `FinalPass` |
 | ☐ | Режим «Тепло» | пар окрашен своей температурой, горячий воздух без кубиков | `FinalPass` |

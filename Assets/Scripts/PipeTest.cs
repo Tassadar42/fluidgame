@@ -59,25 +59,28 @@ public partial class SandboxApp
         for (int k = 0; k < 2; k++)
         {
             int up = k == 0 ? 80 : 100, px = -20 + k * 40;
-            Tank(x + px - 8, y, 16, 12); Fill(x + px - 7, y + 1, 14, 10, Mat.Water);
+            Tank(x + px - 11, y, 22, 14); Fill(x + px - 10, y + 1, 20, 12, Mat.Water);
             build.PlacePipe(P(px, 3), P(px, 3 + up), Mat.Copper);
             build.PlacePipe(P(px, 3 + up), P(px + 10, 3 + up), Mat.Copper);
             Tank(x + px + 4, y + up - 8, 14, 10);
         }
         yield return Ticks(1f);
+        string Go(PipeSystem.Pipe p) => (p.moved / FluidSim.PartPerCube).ToString("0.0");
         var one = pipes.Pipes.Find(p => p.a == P(-20, 3));
         var two = pipes.Pipes.Find(p => p.a == P(20, 3));
         yield return Ticks(3f);
-        pipeLog += $" | none={one.live}/{two.live}";
+        pipeLog += $" | none={Go(one)}/{Go(two)}";
         build.PlacePump(P(-20, 12)); build.PlacePump(P(20, 12));
-        yield return Ticks(14f);
-        pipeLog += $" one={one.live}/{two.live} why={pipes.Why(two)}";
+        yield return Ticks(11f);
+        pipeLog += $" one={Go(one)}/{Go(two)} why={pipes.Why(two)}";
         build.PlacePump(P(20, 40));
-        yield return Ticks(16f);
+        yield return Ticks(4f);
+        string both = $"{Go(one)}/{Go(two)}";
+        yield return Ticks(12f);
         int g1 = 0, g2 = 0;
         yield return Count(new RectInt(x - 15, y + 73, 12, 9), n => g1 = n);
         yield return Count(new RectInt(x + 25, y + 93, 12, 9), n => g2 = n);
-        pipeLog += $" two={one.live}/{two.live} up={g1 / FluidSim.PartPerCube:0}/{g2 / FluidSim.PartPerCube:0}cubes sum={pipes.Taken - pipes.Given - pipes.InPipes - pipes.Leaving}";
+        pipeLog += $" two={both} up={g1 / FluidSim.PartPerCube:0}/{g2 / FluidSim.PartPerCube:0}cubes sum={pipes.Taken - pipes.Given - pipes.InPipes - pipes.Leaving}";
         ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, "pipe_up.png"));
         yield return Ticks(0.2f);
         // without current they stand

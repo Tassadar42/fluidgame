@@ -1,14 +1,14 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-/// Laying pipes (drag: a straight piece, the way of the drag is the way it flows) and cutting pumps into them. The rules
-/// of flow are in PipeSystem.
+/// Laying pipes (drag: a straight piece) and cutting pumps and taps into them. The rules of flow are in PipeSystem.
 public partial class BuildUI
 {
     public PipeSystem Pipes;
     Vector2Int? pipeFrom;
+    bool pumpBack;                      // R: the pump on the cursor pushes the other way
 
-    bool PipingItem => Selected != null && (Selected.kind == BuildCatalog.Kind.Pipe || Selected.kind == BuildCatalog.Kind.Pump);
+    bool PipingItem => Selected != null && (Selected.kind == BuildCatalog.Kind.Pipe || Selected.kind == BuildCatalog.Kind.Pump || Selected.kind == BuildCatalog.Kind.Tap);
     /// The section or a thing of it is open: pipes shine through everything, their ends and ways show.
     public bool Piping => PipingItem || (OpenCategory >= 0 && OpenCategory != PrintsCategory && BuildCatalog.Categories[OpenCategory].items.Exists(i => i.kind == BuildCatalog.Kind.Pipe));
 
@@ -89,7 +89,15 @@ public partial class BuildUI
             if (!down) return;
             var at = PipePoint(world, 4f);
             if (at == null) Flash("Насос врезается в готовую трубу: наведите курсор на неё");
-            else PlacePump(at.Value);
+            else PlacePump(at.Value, PushesBack(Pipes.PipeOver(at.Value)));
+            return;
+        }
+        if (Selected.kind == BuildCatalog.Kind.Tap)
+        {
+            if (!down) return;
+            var at = PipePoint(world, 4f);
+            if (at == null) Flash("Вентиль врезается в готовую трубу: наведите курсор на неё");
+            else PlaceTap(at.Value);
             return;
         }
         if (down) { pipeFrom = PipeStart(world); stroke = true; }
@@ -99,9 +107,12 @@ public partial class BuildUI
         var a = pipeFrom.Value;
         var b = PipeEnd(a, world);
         pipeFrom = null;
-        if (a == b) { Flash("Зажмите ЛКМ и ведите: труба ляжет туда, куда ведёте, и туда же потечёт"); return; }
+        if (a == b) { Flash("Зажмите ЛКМ и ведите: труба ляжет туда, куда ведёте"); return; }
         PlacePipe(a, b, Material);
     }
+
+    /// Upwards, else the way the pipe was drawn; R turns it round.
+    bool PushesBack(PipeSystem.Pipe p) => p != null && (p.b.y < p.a.y) != pumpBack;
 
     FluidPort PortAt(Vector2Int at)
     {
@@ -153,19 +164,19 @@ public partial class BuildUI
         return true;
     }
 
-    public bool PlacePump(Vector2Int at)
+    public bool PlacePump(Vector2Int at, bool back = false)
     {
         if (Pipes.Pumps.Exists(u => (u.at - at).sqrMagnitude < 4)) { Flash("Здесь уже стоит насос"); return false; }
         if (paid == null && Sites.List.Exists(s => s.order == OrderKind.Pump && s.behind && (s.Center - (Vector2)at * FluidSim.Cube).sqrMagnitude < 9f)) { Flash("Здесь уже идёт стройка"); return false; }
         var o = BuildCatalog.OptionOf(BuildCatalog.Kind.Pump, Mat.Metal);
         var site = new Site { name = "Насос", cubes = new RectInt(at.x - 1, at.y - 1, 2, 2), cell = (x, y) => true, behind = true, spill = (Vector2)at * FluidSim.Cube, clamp = PipeSystem.Clamp(at) };
         site.order = OrderKind.Pump;
-        site.write = w => w.Write(at);
+        site.write = w => { w.Write(at); w.Write(back); };
         site.ready = () => Pipes.PipeOver(at) != null;
-        site.alive = () => Pipes.PipeOver(at) != null || Sites.List.Exists(s => s.order == OrderKind.Pipe && s.behind && s.ends is (Vector2Int a, Vector2Int b) && new PipeSystem.Pipe { a = a, b = b }.On(at));
+        site.alive = () => PipeOrOrder(at);
         bool free = Free;
         PipeSystem.Pump made = null;
-        site.finish = () => { made = Pipes.AddPump(at); if (made == null) Sites.Return(site); };
+        site.finish = () => { made = Pipes.AddPump(at, back); if (made == null) Sites.Return(site); };
         site.revert = () =>
         {
             if (made == null || !Pipes.Pumps.Contains(made)) return;
@@ -176,9 +187,71 @@ public partial class BuildUI
         return true;
     }
 
+    bool PipeOrOrder(Vector2Int at) => Pipes.PipeOver(at) != null || Sites.List.Exists(s => s.order == OrderKind.Pipe && s.behind && s.ends is (Vector2Int a, Vector2Int b) && new PipeSystem.Pipe { a = a, b = b }.On(at));
+
+    public bool PlaceTap(Vector2Int at, ulong mask = ulong.MaxValue, bool hand = false)
+    {
+        if (Pipes.Taps.Exists(t => t.at == at)) { Flash("Здесь уже стоит вентиль"); return false; }
+        if (Pipes.Pumps.Exists(u => (u.at - at).sqrMagnitude < 4)) { Flash("Вентиль: здесь стоит насос"); return false; }
+        if (paid == null && Sites.List.Exists(s => s.order == OrderKind.Tap && s.behind && (s.Center - (Vector2)at * FluidSim.Cube).sqrMagnitude < 1f)) { Flash("Здесь уже идёт стройка"); return false; }
+        var o = BuildCatalog.OptionOf(BuildCatalog.Kind.Tap, Mat.Copper);
+        mask &= PipeSystem.AllLiquids;
+        var site = new Site { name = "Вентиль", cubes = new RectInt(at.x - 1, at.y - 1, 2, 2), cell = (x, y) => true, behind = true, spill = (Vector2)at * FluidSim.Cube };
+        site.order = OrderKind.Tap;
+        site.write = w => { w.Write(at); w.WriteMask(mask, PipeSystem.AllLiquids); w.Write(hand); };
+        site.ready = () => Pipes.PipeOver(at) != null;
+        site.alive = () => PipeOrOrder(at);
+        bool free = Free;
+        PipeSystem.Tap made = null;
+        site.finish = () =>
+        {
+            made = Pipes.AddTap(at);
+            if (made == null) { Sites.Return(site); return; }
+            made.mask = mask;
+            made.hand = hand;
+        };
+        site.revert = () =>
+        {
+            if (made == null || !Pipes.Taps.Contains(made)) return;
+            Pipes.RemoveTap(made, false);
+            GiveBack(site.Center, o, true, free);
+        };
+        Order(site, o, o.count);
+        return true;
+    }
+
     string PipingStatus() => Selected.kind == BuildCatalog.Kind.Pump
-        ? "<b>Насос</b>   <color=#aaa>ЛКМ по трубе, линия — докуда поднимет, Esc — отмена</color>"
-        : $"<b>Труба</b> · {MaterialDB.Names[Material]}   <color=#aaa>зажать ЛКМ и вести туда, куда должно течь; прямо, вверх, вниз или под 45°; Esc — отмена</color>";
+        ? "<b>Насос</b>   <color=#aaa>ЛКМ по трубе, R — в другую сторону, пунктир — докуда поднимет, Esc — отмена</color>"
+        : Selected.kind == BuildCatalog.Kind.Tap
+        ? "<b>Вентиль</b>   <color=#aaa>ЛКМ по трубе; открыть, закрыть и что пропускать — клик по готовому; Esc — отмена</color>"
+        : $"<b>Труба</b> · {MaterialDB.Names[Material]}   <color=#aaa>зажать ЛКМ и вести: прямо, вверх, вниз или под 45°; пунктир — докуда поднимется сама; Esc — отмена</color>";
+
+    /// A dashed line at a height of the world.
+    static void LevelLine(float cubes, float atX, string text, GUIStyle style)
+    {
+        float y = Gfx.ToGui(new Vector2(0f, cubes * FluidSim.Cube)).y, x = Gfx.ToGui(new Vector2(atX * FluidSim.Cube, 0f)).x;
+        for (int k = -14; k < 14; k++) Fill(new Rect(x + k * 14f, y - 1f, 8f, 2f), new Color(0.5f, 0.85f, 1f, 0.9f));
+        GUI.Label(new Rect(x + 16f, y - 22f, 320, 20), text, style);
+    }
+
+    /// How high liquid would rise in a pipe that begins here.
+    float HeadFrom(Vector2Int at, out bool known)
+    {
+        if (Pipes.PipeOver(at) != null || PortAt(at) != null) return HeadIn(at, out known);
+        known = Pipes.Surface(at, out float level);
+        return known ? level : at.y;
+    }
+
+    /// The same at a point of what is built already. A pipe that is still empty counts by what it begins in.
+    float HeadIn(Vector2Int at, out bool known)
+    {
+        float head = at.y;
+        known = Pipes.PipeOver(at) != null && Pipes.Promise(at, out head);
+        if (known) return head;
+        var port = Pipes.PipeOver(at) == null ? PortAt(at) : null;
+        known = port != null && port.output;
+        return known ? Pipes.HeadAt(at) : at.y;
+    }
 
     void DrawPipingGhost()
     {
@@ -188,20 +261,27 @@ public partial class BuildUI
             var on = PipePoint(hoverWorld, 4f);
             var at = on ?? Vector2Int.RoundToInt(hoverWorld / C);
             var pipe = on != null ? Pipes.PipeOver(at) : null;
-            PipeSystem.DrawPump(at, pipe, 0f, pipe != null ? 0.75f : 0.35f);
+            bool back = PushesBack(pipe);
+            PipeSystem.DrawPump(at, pipe, 0f, pipe != null ? 0.75f : 0.35f, back);
             if (pipe == null) { DrawCursorLabel("<color=#ff7a6a>нужна труба</color>"); return; }
-            float reach = Pipes.HeadAt(pipe) + PipeSystem.Lift;
-            float y = Gfx.ToGui(new Vector2(0f, reach * C)).y, x = Gfx.ToGui((Vector2)at * C).x;
-            for (int k = -14; k < 14; k++) Fill(new Rect(x + k * 14f, y - 1f, 8f, 2f), new Color(0.5f, 0.85f, 1f, 0.9f));
-            GUI.Label(new Rect(x + 16f, y - 22f, 260, 20), "досюда поднимет", label);
-            DrawCursorLabel(CostText(Option.count) + $"   +{PipeSystem.Lift} куб. вверх, {PipeSystem.PumpWatts:0} Вт");
+            LevelLine(Pipes.HeadAt(back ? pipe.b : pipe.a) + PipeSystem.Lift, at.x, "досюда поднимет", label);
+            DrawCursorLabel(CostText(Option.count) + $"   +{PipeSystem.Lift} куб. вверх, до {PipeSystem.PumpWatts:0} Вт   <color=#aaa>R — в другую сторону</color>");
+            return;
+        }
+        if (Selected.kind == BuildCatalog.Kind.Tap)
+        {
+            var on = PipePoint(hoverWorld, 4f);
+            PipeSystem.DrawTap(on ?? Vector2Int.RoundToInt(hoverWorld / C), false, false, on != null ? 0.8f : 0.35f);
+            DrawCursorLabel(on != null ? CostText(Option.count) : "<color=#ff7a6a>нужна труба</color>");
             return;
         }
         var a = pipeFrom != null && stroke ? pipeFrom.Value : PipeStart(hoverWorld);
         if (!stroke || pipeFrom == null)
         {
             PipeSystem.DrawEnd(a, false, 0.8f);
-            DrawCursorLabel(Pipes.PipeOver(a) != null || PortAt(a) != null ? "отсюда" : "<color=#aaa>начало: заберёт жидкость вокруг</color>");
+            float from = HeadFrom(a, out bool wet);
+            if (wet) LevelLine(from, a.x, "досюда поднимется сама", label);
+            DrawCursorLabel(Pipes.PipeOver(a) != null || PortAt(a) != null ? "отсюда" : wet ? "отсюда: конец в жидкости" : "<color=#aaa>начало трубы: здесь сухо</color>");
             return;
         }
         var b = PipeEnd(a, hoverWorld);
@@ -209,13 +289,19 @@ public partial class BuildUI
         string no = PipeBlocked(a, b);
         Color mc = sim.MatTable[Material].color;
         Gfx.WorldLine((Vector2)a * C, (Vector2)b * C, PipeSystem.Width, no != null ? BadCol : new Color(Mathf.Lerp(mc.r, 1f, 0.3f), Mathf.Lerp(mc.g, 1f, 0.3f), Mathf.Lerp(mc.b, 1f, 0.3f), 0.8f));
-        bool swap = PortAt(a) is FluidPort pa && !pa.output || PortAt(b) is FluidPort pb && pb.output;
+        float headA = HeadFrom(a, out bool knownA);
+        float headB = HeadIn(b, out bool knownB);
+        bool swap = knownB && (!knownA || headB > headA);           // it will run the other way
         var dir = ((Vector2)(swap ? a - b : b - a)).normalized;
-        Gfx.FlowArrow(Gfx.ToGui((Vector2)(a + b) * 0.5f * C), new Vector2(dir.x, -dir.y), Mathf.Clamp(Gfx.Ppc * 6f, 14f, 30f), Color.white);
+        if (knownA || knownB)
+        {
+            Gfx.FlowArrow(Gfx.ToGui((Vector2)(a + b) * 0.5f * C), new Vector2(dir.x, -dir.y), Mathf.Clamp(Gfx.Ppc * 6f, 14f, 30f), Color.white);
+            LevelLine(Mathf.Max(headA, headB), swap ? a.x : b.x, "досюда поднимется сама", label);
+        }
         PipeSystem.DrawEnd(a, swap, 0.9f);
         PipeSystem.DrawEnd(b, !swap, 0.9f);
-        int up = (swap ? a.y : b.y) - Mathf.FloorToInt(Pipes.HeadAt(swap ? b : a));
+        int up = (swap ? a.y : b.y) - Mathf.FloorToInt(Mathf.Max(headA, headB));
         DrawCursorLabel(no != null ? $"<color=#ff7a6a>{no}</color>" : $"{((Vector2)(b - a)).magnitude:0} куб.: {CostText(PipeSystem.Price(a, b))}"
-            + (up > 0 ? $"   <color=#ffc060>вверх на {up}: насосов {Mathf.CeilToInt(up / (float)PipeSystem.Lift)}</color>" : "   <color=#9fe08a>потечёт сама</color>"));
+            + (!knownA && !knownB ? "" : up > 0 ? $"   <color=#ffc060>выше напора на {up}: насосов {Mathf.CeilToInt(up / (float)PipeSystem.Lift)}</color>" : "   <color=#9fe08a>потечёт сама</color>"));
     }
 }

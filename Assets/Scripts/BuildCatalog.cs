@@ -11,7 +11,7 @@ public static class BuildCatalog
     /// of a dragged wall. Masks support up to 8.
     public const int N = 4;
 
-    public enum Kind { Shape, Turbine, Conveyor, Drill, BigDrill, Valve, Storage, Sawmill, Launcher, Caster, Nursery, Planter, Splitter, Crossing, Lamp, Doser, Dynamo, Accumulator, Pole, Wire, Well, Pipe, Pump, Column, Burner, Crusher, Mirrors, Cooler, Gate, Signal, Device }
+    public enum Kind { Shape, Turbine, Conveyor, Drill, BigDrill, Valve, Storage, Sawmill, Launcher, Caster, Nursery, Planter, Splitter, Crossing, Lamp, Doser, Dynamo, Accumulator, Pole, Wire, Well, Pipe, Pump, Column, Burner, Crusher, Mirrors, Cooler, Gate, Signal, Device, Tap }
 
     /// One material a building can be made of, its price in loose materials and what it does to the building.
     public class Option
@@ -182,9 +182,11 @@ public static class BuildCatalog
             hint = $"4×4 куба. Копит лишний ток, до {PowerSystem.CellRoom / 1000f:0} кДж, и отдаёт, когда его не хватает. Расплавится — заряд пропадёт." });
         var pipes = Cat("Трубы", "Трубы, клапаны, насосы");
         pipes.items.Add(new Item { name = "Труба", kind = Kind.Pipe, icon = ToolIcons.Pipe, options = new[] { Price(Mat.Copper, 1), Price(Mat.Metal, 1) },
-            hint = $"Зажмите ЛКМ и ведите туда, куда должна течь жидкость: прямо, вверх, вниз или под 45°. Идёт на заднем плане, сквозь стены и породу. Свободное начало забирает жидкость вокруг, конец выливает; у механизмов прилипает к их выходам и входам. Течёт сама, если конец ниже начала, вверх — с насосом. Концы соединяются, ответвление делит поток поровну. Один слиток на {PipeSystem.CubesPerIngot} кубов. Расплавы не берёт. Клик по началу без инструмента — что забирать" });
+            hint = $"Зажмите ЛКМ и ведите: прямо, вверх, вниз или под 45°. Идёт на заднем плане, сквозь стены и породу; у механизмов прилипает к их выходам и входам. Сообщающиеся сосуды: жидкость течёт в любую сторону оттуда, где стоит выше, туда, где ниже, хоть вниз и снова вверх, но сама не поднимается выше уровня в баке. Выше — с насосом. Конец, который смотрит вверх, бьёт фонтаном. Один слиток на {PipeSystem.CubesPerIngot} кубов. Расплавы не берёт. Клик по трубе без инструмента — напор и что забирать свободному концу" });
         pipes.items.Add(new Item { name = "Насос", kind = Kind.Pump, icon = ToolIcons.Pump, options = new[] { Wired(PipeSystem.PumpWatts, Price2(Mat.Metal, 4, Mat.CopperIngot, 4)) },
-            hint = $"2×2 куба, врезается в трубу кликом. Поднимает жидкость ещё на {PipeSystem.PumpLift} кубов, несколько насосов складываются. Нужен ток" });
+            hint = $"2×2 куба, врезается в трубу кликом, R — в какую сторону качать. Поднимает жидкость ещё на {PipeSystem.PumpLift} кубов, несколько насосов складываются. Назад не пускает и без тока: бак наверху не вытечет. Чем больше качает, тем больше берёт тока" });
+        pipes.items.Add(new Item { name = "Вентиль", kind = Kind.Tap, icon = ToolIcons.Tap, options = new[] { Price(Mat.Copper, 2) },
+            hint = "Врезается в трубу кликом. Закрыт — в этом месте не течёт ни туда, ни обратно. Клик по готовому без инструмента: открыть, закрыть и какие жидкости пропускать. Сигнальный провод открывает и закрывает его сам. Два вентиля с разными фильтрами после развилки разведут воду и нефть по разным трубам" });
         var store = Cat("Склады", "Хранилища и отправка товаров");
         store.items.Add(new Item { name = "Склад", kind = Kind.Storage, icon = ToolIcons.Crate, options = new[] { Price(Mat.Wood, 20), Price(Mat.Stone, 40) },
             hint = $"6×4 блока, стены — кольцо в один блок. Деревянный вмещает {MachineSystem.CapacityOf(Mat.Wood)} кубов сыпучего и горит, каменный — {MachineSystem.CapacityOf(Mat.Stone)}, не горит и не плавится. Каменный можно поставить прямо поверх деревянного: груз и фильтры останутся. Входы слева сверху и справа снизу, выходы слева снизу и справа сверху (R — зеркально). У каждого порта фильтр: сначала отмечено всё. Подведите к выходу ленту, идущую от склада, — и груз поедет сам; без ленты ничего не выходит. Клик без инструмента — настройки. Со складов сами берутся материалы для стройки. Разобрать можно только пустой" });

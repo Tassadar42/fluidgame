@@ -99,8 +99,12 @@ public class BlockTip
         if (lamp != null) return new Target { mat = lamp.mat, owner = lamp, temp = d[7] };
         var pole = cube == 0 && part == 0 ? tools.Net.PoleAt(world) : null;
         if (pole != null) return new Target { mat = Mat.Wood, owner = pole, temp = d[7] };
-        var pump = cube == 0 ? tools.Pipes.PumpAt(world) : null;
+        // they are drawn over the ground they stand in; with a tool in hand the ground is what matters
+        bool device = cube == 0 || (!t.Is(FluidSim.ProbeBuilt) && tools.Current == PlayerTools.Tool.None);
+        var pump = device ? tools.Pipes.PumpAt(world) : null;
         if (pump != null) return new Target { mat = Mat.Metal, owner = pump, temp = d[7] };
+        var tap = device ? tools.Pipes.TapAt(world) : null;
+        if (tap != null) return new Target { mat = Mat.Copper, owner = tap, temp = d[7] };
         var pipe = cube == 0 && part == 0 && tools.Machines.At(world) == null ? tools.Pipes.At(world) : null;
         if (pipe != null) return new Target { mat = pipe.mat, owner = pipe, temp = d[7] };
         var wire = cube == 0 && part == 0 ? tools.Net.WireAt(world) : null;
@@ -142,7 +146,7 @@ public class BlockTip
         ? $"С током ×{o.boost:0.#}, нужно {PowerSystem.Watts(o.watts)}" : $"Ток: {PowerSystem.Watts(u.Wants * u.Power)} из {PowerSystem.Watts(o.watts)}, скорость ×{o.Rate(u.Power):0.#}";
 
     /// What a signal has to say to a thing.
-    string Signal(object o) => tools.Signals.Told(o) is bool goes ? $"\n<color={(goes ? Good : Bad)}>{(o is Machine m && m.gate != null || o is ValveSystem.Valve ? goes ? "Открыто сигналом" : "Закрыто сигналом" : goes ? "Сигнал разрешает работу" : "Остановлено сигналом")}</color>" : "";
+    string Signal(object o) => tools.Signals.Told(o) is bool goes ? $"\n<color={(goes ? Good : Bad)}>{(o is Machine m && m.gate != null || o is ValveSystem.Valve || o is PipeSystem.Tap ? goes ? "Открыто сигналом" : "Закрыто сигналом" : goes ? "Сигнал разрешает работу" : "Остановлено сигналом")}</color>" : "";
 
     string Describe(Target t)
     {
@@ -153,6 +157,7 @@ public class BlockTip
         if (t.owner is PowerSystem.Pole pole) return $"<b><size=14>Опора</size></b>\nСеть: {PowerSystem.About(tools.Net.NetOf(pole))}\n<color={Good}>Можно разобрать (X)</color>";
         if (t.owner is PowerSystem.Wire wire) return $"<b><size=14>Провод</size></b> <color={Grey}>· {PowerSystem.Length(wire.from, wire.to):0} куб.</color>\nСеть: {PowerSystem.About(wire.net)}\n<color={Good}>Можно разобрать (X)</color>";
         if (t.owner is PipeSystem.Pipe pipe) return $"<b><size=14>Труба</size></b> <color={Grey}>· {MaterialDB.Names[pipe.mat]}, {pipe.Len:0} куб.</color>\n{tools.Pipes.About(pipe)}\n<color={Good}>Можно разобрать (X)</color>";
+        if (t.owner is PipeSystem.Tap tap) return $"<b><size=14>Вентиль</size></b>\n{tools.Pipes.About(tap)}\n<color={Good}>Можно разобрать (X)</color>{Signal(tap)}";
         if (t.owner is PipeSystem.Pump pu) return $"<b><size=14>Насос</size></b>\nПоднимает на {PipeSystem.Lift} куб.\n<color=#ffd070>Ток: {PowerSystem.Watts(pu.Wants * pu.Power)} из {PowerSystem.Watts(PipeSystem.PumpWatts)}</color>{(pu.busy ? "" : "\nПоднимать нечего")}\n<color={Good}>Можно разобрать (X)</color>{Signal(pu)}";
         var p = sim.MatTable[t.mat];
         string mat = MaterialDB.Names[t.mat];

@@ -42,6 +42,10 @@ public partial class MachineSystem
     public const int WellW = 6, WellH = 10, RodCubes = 20;
     public const float WellRate = 5f * FluidSim.PartPerCube, WellHead = 20f;      // particles a second; how high above the outlet it pushes
     const int WellBatch = 6, WellTank = 90;
+    /// The motor does as much work from any depth: down to WellFull cubes at the full rate, from deeper in proportion less.
+    /// Pumps do better: 30 W lift 6 cubes a second by 80 cubes, 16 cubes a second by a cube for a watt, a well makes 12.
+    public const float WellFull = 144f;
+    public static float WellPace(float lift) => Mathf.Min(1f, WellFull / Mathf.Max(1f, lift));
     const float WaterFirst = 0.2f, WaterLast = 0.6f;        // share of water in what an oil deposit gives, full and nearly empty
 
     public Deposits Deposits;
@@ -194,9 +198,10 @@ public partial class MachineSystem
         var w = m.well;
         var tank = m.fluids[0].tank;
         int room = m.fluids[0].cap - tank.Total, ready = 0;
+        float deepest = 0f;
         foreach (var s in w.sources)
         {
-            if (s.on && s.Any) ready++;
+            if (s.on && s.Any) { ready++; deepest = Mathf.Max(deepest, m.origin.y - s.top); }
             if (s.deposit != null || GameClock.Now < s.look || !Intakes.Ready) continue;
             // what stands in the cave now
             s.look = GameClock.Now + 2f;
@@ -207,8 +212,8 @@ public partial class MachineSystem
         if (ready == 0) { if (!w.drilling && w.sources.Count > 0) w.status = w.sources.Exists(s => s.on) ? "Источник пуст" : "Насос выключен: отметьте слой"; return; }
         if (room < WellBatch) { if (!w.drilling) w.status = m.fluids[0].blocked ?? "Выход полон: жидкость некуда девать"; return; }
         w.busy = true;
-        if (!w.drilling) w.status = $"Качает {Fluid.Cubes(w.flow)} куб./с";
-        w.budget = Mathf.Min(w.budget + WellRate * Upgrades.Now.Flow * m.Power * dt, 24f);
+        if (!w.drilling) w.status = $"Качает {Fluid.Cubes(w.flow)} куб./с" + (deepest > WellFull ? $" <color=#aaa>с глубины {deepest:0}: чем глубже, тем медленнее</color>" : "");
+        w.budget = Mathf.Min(w.budget + WellRate * WellPace(deepest) * Upgrades.Now.Flow * m.Power * dt, 24f);
         for (int k = 0; k < w.sources.Count && w.budget >= WellBatch && room >= WellBatch; k++)
         {
             var s = w.sources[w.turn++ % w.sources.Count];

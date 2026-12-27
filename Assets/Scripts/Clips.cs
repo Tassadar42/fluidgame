@@ -87,7 +87,8 @@ public static class Films
         ["valveFilter"] = "Люк на ленте: отмеченное проваливается, остальное едет",
         ["turbine"] = "Струя воды или пара крутит колесо",
         ["well"] = "Бурит до воды или нефти и качает наверх",
-        ["pipe"] = "Вниз жидкость течёт сама",
+        ["pipe"] = "Бак повыше гонит воду сам: внизу бьёт фонтан",
+        ["tap"] = "Вода дошла до датчика — вентиль закрыл трубу",
         ["pump"] = "Наверх — насосом: 80 кубов на один",
         ["burner"] = "Топливо по трубе, пламя греет то, что над ним",
         ["column"] = "Нефть кипит: мазут внизу, дизель, бензин, газ",
@@ -319,17 +320,33 @@ public partial class SandboxApp
                     machines.WellHaste = 3.6f;
                     Fill(x + 8, y, 20, 1, Mat.Stone); Fill(x + 8, y, 1, 3, Mat.Stone); Fill(x + 27, y, 1, 7, Mat.Stone);
                 }, live = t => { var w = machines.List[0].well; if (w.depth > 18f) w.drilling = false; } },
-            ["pipe"] = new Scene { mid = new Vector2(x, y + 11), wide = 52, warm = 5f,
+            ["pipe"] = new Scene { mid = new Vector2(x, y + 11), wide = 52, warm = 12f,
                 build = () =>
                 {
                     Ground();
                     Fill(x - 25, y + 14, 16, 1, Mat.Stone); Fill(x - 25, y + 14, 1, 9, Mat.Stone); Fill(x - 10, y + 14, 1, 9, Mat.Stone);
-                    Fill(x + 6, y, 18, 1, Mat.Stone); Fill(x + 6, y, 1, 11, Mat.Stone); Fill(x + 23, y, 1, 11, Mat.Stone);
+                    Fill(x + 1, y, 24, 1, Mat.Stone); Fill(x + 1, y, 1, 5, Mat.Stone); Fill(x + 24, y, 1, 5, Mat.Stone);
                     Fill(x - 24, y + 15, 14, 7, Mat.Water);
-                    build.PlacePipe(new Vector2Int(x - 13, y + 17), new Vector2Int(x + 3, y + 17), Mat.Copper);
-                    build.PlacePipe(new Vector2Int(x + 3, y + 17), new Vector2Int(x + 14, y + 6), Mat.Copper);
+                    build.PlacePipe(new Vector2Int(x - 17, y + 17), new Vector2Int(x - 17, y + 3), Mat.Copper);
+                    build.PlacePipe(new Vector2Int(x - 17, y + 3), new Vector2Int(x - 13, y - 1), Mat.Copper);
+                    build.PlacePipe(new Vector2Int(x - 13, y - 1), new Vector2Int(x + 13, y - 1), Mat.Copper);
+                    build.PlacePipe(new Vector2Int(x + 13, y - 1), new Vector2Int(x + 13, y + 4), Mat.Copper);
                 },
-                live = t => sim.Paint(new Vector2(x - 19, y + 24) * C, 1f, Mat.Water) },
+                live = t => { sim.Paint(new Vector2(x - 21, y + 23) * C, 1.4f, Mat.Water); } },
+            ["tap"] = new Scene { mid = new Vector2(x, y + 11), wide = 52, warm = 2f, step = 9,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 25, y + 14, 16, 1, Mat.Stone); Fill(x - 25, y + 14, 1, 9, Mat.Stone); Fill(x - 10, y + 14, 1, 9, Mat.Stone);
+                    Fill(x + 9, y, 10, 1, Mat.Stone); Fill(x + 9, y, 1, 11, Mat.Stone); Fill(x + 18, y, 1, 11, Mat.Stone);
+                    Fill(x - 24, y + 15, 14, 7, Mat.Water);
+                    build.PlacePipe(new Vector2Int(x - 13, y + 17), new Vector2Int(x + 14, y + 17), Mat.Copper);
+                    build.PlacePipe(new Vector2Int(x + 14, y + 17), new Vector2Int(x + 14, y + 12), Mat.Copper);
+                    build.PlaceTap(new Vector2Int(x, y + 17), PipeSystem.AllLiquids, false);
+                    var d = signals.Add(new Vector2Int(x + 2, y + 5), DeviceKind.Matter, null);
+                    d.set.mask = 1ul << Mat.Water; d.set.at = 1f; d.set.eye = new Vector2Int(x + 11, y + 4) - d.Mid;
+                    signals.Connect(d, new Vector2(x, y + 17) * C);
+                } },
             ["pump"] = new Scene { mid = new Vector2(x, y + 13), wide = 60, warm = 6f,
                 build = () =>
                 {
@@ -581,6 +598,7 @@ public partial class SandboxApp
         machines.InfoMode = true;
         lamps.Draw(null);
         power.Draw(null, false);
+        pipes.Draw(null, false);
         drills.Draw(sim, null);
         valves.Draw(null);
         machines.Draw(null, small);

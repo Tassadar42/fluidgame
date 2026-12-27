@@ -80,8 +80,8 @@ public partial class Upgrades
         Add("valveFilter", "Клапан с фильтром", valve, 1, 3f, -0.6f, 50, 1, ToolIcons.ValveFilter, "Клапан, который пропускает только выбранные материалы. Раздел «Логистика».");
         Add("gate", "Заслонка", valve, 1, 2f, 0.2f, 60, 1, ToolIcons.Gate, "Балка, которая выезжает из корпуса: закрывает печь, держит насыпь, перекрывает воду. Тянется мышью. Раздел «Механизмы».");
         Add("doser", "Дозатор", valve, 1, 3f, -1.4f, 180, 1, ToolIcons.Doser, "Выдаёт сыпучее партиями в нужной пропорции: для бронзы и стали. Раздел «Логистика».");
-        var pipe = Add("pipe", "Трубы", valve, 1, 3f, 0.2f, 160, 1, ToolIcons.Pipe, "Несут жидкость сквозь стены и породу, вниз — сами. Раздел «Трубы».");
-        var pump = Add("pump", "Насос", pipe, 1, 4f, 0.2f, 450, 1, ToolIcons.Pump, "Гонит жидкость по трубе вверх, нужен ток. Раздел «Трубы».");
+        var pipe = Add("pipe", "Трубы", valve, 1, 3f, 0.2f, 160, 1, ToolIcons.Pipe, "Трубы и вентили. Несут жидкость сквозь стены и породу в любую сторону: из бака повыше — без тока. Раздел «Трубы».");
+        var pump = Add("pump", "Насос", pipe, 1, 4f, 0.2f, 450, 1, ToolIcons.Pump, "Гонит жидкость по трубе вверх, например в водонапорную башню. Нужен ток. Раздел «Трубы».");
         Add("cooler", "Охладитель", pump, 1, 4f, -0.6f, 600, 1, ToolIcons.Cooler, "Забирает тепло с одной стороны и отдаёт на другой: одно остывает, другое греется. Нужен ток. Раздел «Тепло».");
         Add("lift", "Напор насоса", pump, 1, 5f, -0.6f, 200, 4, ToolIcons.Pump, "Каждый насос поднимает жидкость выше.", l => $"{PipeSystem.PumpLift + LiftStep * l} кубов вверх");
         var well = Add("well", "Скважина", pump, 1, 5f, 0.2f, 1500, 1, ToolIcons.Well, "Бурит вниз сквозь всё, находит подземную воду и нефть и качает их. Нужен ток. Раздел «Механизмы».");
@@ -191,7 +191,7 @@ public partial class Upgrades
             case BuildCatalog.Kind.Turbine: case BuildCatalog.Kind.Dynamo: case BuildCatalog.Kind.Wire: case BuildCatalog.Kind.Pole: return byId["dynamo"];
             case BuildCatalog.Kind.Accumulator: return byId["cell"];
             case BuildCatalog.Kind.Doser: return byId["doser"];
-            case BuildCatalog.Kind.Pipe: return byId["pipe"];
+            case BuildCatalog.Kind.Pipe: case BuildCatalog.Kind.Tap: return byId["pipe"];
             case BuildCatalog.Kind.Pump: return byId["pump"];
             case BuildCatalog.Kind.Well: return byId["well"];
             case BuildCatalog.Kind.Column: case BuildCatalog.Kind.Burner: return byId["column"];
@@ -281,7 +281,7 @@ public class UpgradeScreen
 
     Vector2 Mid => new Vector2(Ui.W * 0.5f, (Ui.H + TopH) * 0.5f);
     Vector2 ToScreen(Vector2 at) => Mid + (at * Step - look) * zoom;
-    Rect NodeRect(Upgrade u) { var c = ToScreen(u.at); float s = NodeSize * zoom; return new Rect(c.x - s * 0.5f, c.y - s * 0.5f, s, s); }
+    public Rect NodeRect(Upgrade u) { var c = ToScreen(u.at); float s = NodeSize * zoom; return new Rect(c.x - s * 0.5f, c.y - s * 0.5f, s, s); }
 
     GUIStyle title, text, center, popup;
 

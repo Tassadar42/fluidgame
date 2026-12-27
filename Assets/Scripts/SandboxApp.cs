@@ -1886,6 +1886,8 @@ public partial class SandboxApp : MonoBehaviour
         springTest = Given("-springtest");
         powerTest = Given("-powertest");
         pipeTest = Given("-pipetest");
+        vesselTest = Given("-vesseltest");
+        flowTest = Given("-flowtest");
         wellTest = Given("-welltest");
         oilTest = Given("-oiltest");
         columnTest = Given("-columntest");
@@ -1917,7 +1919,7 @@ public partial class SandboxApp : MonoBehaviour
     {
         ClearMachines();
         tools.Empty();
-        build.ForgetPrints();
+        build.Forget();
         guide.Clear();
         GameClock.Set(0);
         Alerts.Clear();
@@ -2021,6 +2023,7 @@ public partial class SandboxApp : MonoBehaviour
             if (args[i] == "-makesaves") makeSaves = Path.GetFullPath(args[i + 1]);
             if (args[i] == "-onlyworld") onlyWorld = args[i + 1];
             if (args[i] == "-saves") SaveSystem.Folder = Path.GetFullPath(args[i + 1]);
+            if (args[i] == "-remote") { remoteDir = Path.GetFullPath(args[i + 1]); Remote.On = true; }
             if (args[i] == "-clip") clipIds = args[i + 1];
             if (args[i] == "-clipdir") clipDir = args[i + 1];
             if (args[i] == "-load") loadAtStart = args[i + 1];
@@ -2088,7 +2091,10 @@ public partial class SandboxApp : MonoBehaviour
         if (rockTest) StartCoroutine(RockRun());
         if (springTest) StartCoroutine(SpringRun());
         if (powerTest) StartCoroutine(PowerRun());
+        if (Remote.On) StartCoroutine(RemoteRun());
         if (pipeTest) StartCoroutine(PipeRun());
+        if (vesselTest) StartCoroutine(VesselRun());
+        if (flowTest) StartCoroutine(FlowRun());
         if (wellTest) StartCoroutine(WellRun());
         if (oilTest) StartCoroutine(OilRun());
         if (columnTest) StartCoroutine(ColumnRun());
@@ -2214,8 +2220,10 @@ public partial class SandboxApp : MonoBehaviour
         GpuTimer.Mark("Misc");
         // behind another window the world goes on, but every third picture is enough
         if (Application.isFocused || autotestSeconds > 0 || Recording || Time.frameCount % 3 == 0)
-        WiresToBack();
-        render.Render(viewPos, ppc, heatView ? 1 : airView ? 2 : 0, ViewW, ViewH, ScenePresets.BaseSurface);
+        {
+            WiresToBack();
+            render.Render(viewPos, ppc, heatView ? 1 : airView ? 2 : 0, ViewW, ViewH, ScenePresets.BaseSurface);
+        }
         if (Recording) { CaptureVideoFrame(); return; }
         Autotest();
         Bench();
@@ -2411,6 +2419,7 @@ public partial class SandboxApp : MonoBehaviour
             valves.Selected = box == null && drills.Selected == null && machines.Selected == null ? valves.At(world) : null;
             power.Selected = box == null && drills.Selected == null && machines.Selected == null && valves.Selected == null ? WheelAt(world) : null;
             pipes.Selected = box == null ? PipeAt(world) : null;
+            if (pipes.Selected != null) pipes.SelectedTap = pipes.TapAt(world);
         }
         bool idle = !build.Active && !build.PrintMode && tools.Current == PlayerTools.Tool.None && tool == Tool.None;
         hoverSite = !overUI ? sites.At(world) : null;
@@ -2452,7 +2461,9 @@ public partial class SandboxApp : MonoBehaviour
     Springs springs;
 
     /// Pipes hang behind: only where nothing is in front of them.
-    PipeSystem.Pipe PipeAt(Vector2 p) => drills.At(p) != null || machines.At(p) != null || valves.At(p) != null || WheelAt(p) != null || sim.ProbeData[0] > 0f ? null : pipes.At(p);
+    PipeSystem.Pipe PipeAt(Vector2 p) => drills.At(p) != null || machines.At(p) != null || valves.At(p) != null || WheelAt(p) != null || (sim.ProbeData[0] > 0f && !DeviceInRock(p)) ? null : pipes.At(p);
+    /// A pump or a tap laid through the ground still answers: it is drawn over it.
+    bool DeviceInRock(Vector2 p) => ((int)sim.ProbeData[4] & FluidSim.ProbeBuilt) == 0 && (pipes.PumpAt(p) != null || pipes.TapAt(p) != null);
     WheelSystem.Wheel WheelAt(Vector2 p) => sim.Wheels.List.Find(w => Vector2.Distance(w.center, p) < w.radius);
 
     void PickTool(PlayerTools.Tool t)
@@ -2475,7 +2486,9 @@ public partial class SandboxApp : MonoBehaviour
     // ------------------------------------------------------------ UI
     GUIStyle small, title;
 
-    void OnGUI()
+    void OnGUI() { if (Remote.On) Remote.Gui(DrawGui); else DrawGui(); }
+
+    void DrawGui()
     {
         if (Event.current.type == EventType.Repaint && render?.Output != null)
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), render.Output, ScaleMode.StretchToFill, false);
@@ -2811,6 +2824,8 @@ public partial class SandboxApp : MonoBehaviour
             if (clipLog != "") line = line.TrimEnd('\n') + $" | clips=[{clipLog}]\n";
             if (powerTest || engineDynamo > 0) line = line.TrimEnd('\n') + $" | power=[{powerLog}]{(sim.Wheels.List.Count > 0 ? $" now={sim.Wheels.List[0].Rpm:0.0}rpm/{sim.Wheels.List[0].watts:0}W" : "")}\n";
             if (pipeTest || wellTest) line = line.TrimEnd('\n') + $" | pipe=[{pipeLog}]\n";
+            if (vesselTest) line = line.TrimEnd('\n') + $" | vessel=[{vesselLog}]\n";
+            if (flowTest) line = line.TrimEnd('\n') + $" | flow=[{flowLog}]\n";
             if (oilTest) line = line.TrimEnd('\n') + $" | oil=[{oilLog}]\n";
             if (columnTest) line = line.TrimEnd('\n') + $" | column=[{columnLog}]\n";
             if (webTest) line = line.TrimEnd('\n') + $" | web=[{webLog}]\n";

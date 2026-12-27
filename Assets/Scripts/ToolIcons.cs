@@ -10,7 +10,7 @@ public static class ToolIcons
     public const int S = 24;   // logical icon grid, sampled at 3x for tool and build silhouettes
 
     public static Texture2D FlowArrow, FilterArrow;
-    public static Texture2D Pickaxe, Axe, Shovel, Hook, Wrench, Hammer, Drill, BigDrill, Conveyor, ConveyorDiag, Torch, Valve, ValveFilter, Crate, Workbench, Sawmill, SawBlade, Launcher, Coin, Lock, Bucket, Blueprint, Info, Menu, Heat, Air, Caster, Trough, TroughDiag, Nursery, Planter, Splitter, Crossing, Doser, Lamp, LampFrame, Disk, Current, NoPower, Dynamo, DynamoRing, RotorIron, RotorSteel, Glow, Accumulator, Pole, Wire, Well, Pipe, Pump, PumpCase, Impeller, Column, Burner, Crusher, Shredder, Mirrors, Cooler, Gate;
+    public static Texture2D Pickaxe, Axe, Shovel, Hook, Wrench, Hammer, Drill, BigDrill, Conveyor, ConveyorDiag, Torch, Valve, ValveFilter, Tap, Crate, Workbench, Sawmill, SawBlade, Launcher, Coin, Lock, Bucket, Blueprint, Info, Menu, Heat, Air, Caster, Trough, TroughDiag, Nursery, Planter, Splitter, Crossing, Doser, Lamp, LampFrame, Disk, Current, NoPower, Dynamo, DynamoRing, RotorIron, RotorSteel, Glow, Accumulator, Pole, Wire, Well, Pipe, Pump, PumpCase, Impeller, Column, Burner, Crusher, Shredder, Mirrors, Cooler, Gate;
     public static Texture2D[] Cracks;   // stages of a breaking block, 32 x 32 over a 4 x 4 cube tile
     static bool ready;
 
@@ -81,6 +81,7 @@ public static class ToolIcons
         Pump = MakePump(true, true);
         PumpCase = MakePump(true, false);
         Impeller = MakePump(false, true);
+        Tap = MakeTap();
         Lamp = MakeLamp(true);
         LampFrame = MakeLamp(false);
         Disk = MakeDisk();
@@ -1080,6 +1081,17 @@ public static class ToolIcons
         c.Shape(p => Mathf.Min(Box(p, 1f, 13f, 17f, 20f), Box(p, 10f, 2f, 17f, 20f)), CopperCol);
         c.Shape(p => Mathf.Min(Box(p, 1f, 14.9f, 15.1f, 18.1f), Box(p, 11.9f, 2f, 15.1f, 18.1f)), Flow);
         c.Shape(p => Mathf.Min(Box(p, 1f, 12f, 3.6f, 21f), Box(p, 9f, 1.4f, 18f, 4f)), SteelDark);
+        return c.Bake();
+    }
+
+    /// Tap: a red hand wheel on a stub over a piece of pipe.
+    static Texture2D MakeTap()
+    {
+        var c = new Canvas();
+        c.Shape(p => Box(p, 1f, 4f, 23f, 11f), CopperCol);
+        c.Shape(p => Box(p, 1f, 5.9f, 23f, 9.1f), Flow);
+        c.Shape(p => Mathf.Min(Box(p, 6.5f, 2.5f, 17.5f, 12.5f), Box(p, 10.6f, 12f, 13.4f, 18f)), SteelDark);
+        c.Shape(p => Mathf.Min(Box(p, 5f, 17f, 19f, 20.4f), Circle(p, new Vector2(12f, 18.7f), 2.6f)), C(0.86f, 0.24f, 0.20f));
         return c.Bake();
     }
 

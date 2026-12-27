@@ -148,7 +148,10 @@ public static class SaveFile
         string part = path + ".part";
         using (var f = new FileStream(part, FileMode.Create, FileAccess.Write)) { f.Write(s.GetBuffer(), 0, (int)s.Length); f.Flush(true); }
         if (new FileInfo(part).Length != s.Length) throw new IOException("записано не всё");
-        if (File.Exists(path)) File.Replace(part, path, null); else File.Move(part, path);
+        // an antivirus or an indexer may hold the old file for a moment
+        for (int k = 0; ; k++)
+            try { if (File.Exists(path)) File.Replace(part, path, null); else File.Move(part, path); break; }
+            catch (IOException) when (k < 5) { System.Threading.Thread.Sleep(200); }
     }
 
     static SaveInfo Head(BinaryReader r, string path)
