@@ -9,8 +9,9 @@ public class Blueprint
     public class MachineAt { public Vector2Int at; public MachineKind kind; public int turn, mat; public Recipe recipe; public ulong[] masks; public int[] cells; }
     public struct DrillAt { public Vector2Int at; public int mat, w; }
     public class ValveAt { public Vector2Int at; public int rot, mat, belt; public bool filter; public ulong mask, cells; }
-    public struct WheelAt { public Vector2 center; public float radius; public int mat, dynamo; }
-    public struct WireAt { public Vector2 from, to; }
+    public struct WheelAt { public Vector2 center; public float radius; public int mat, dynamo, rows; }
+    public struct WireAt { public Vector2 from, to; public int mat; }
+    public struct SwitchAt { public Vector2Int at; public float limit; }
     public struct PipeAt { public Vector2Int a, b; public int mat; public ulong mask; }     // mask: what its free beginning lets in
 
     public string name;
@@ -23,6 +24,7 @@ public class Blueprint
     public readonly List<LampAt> lamps = new List<LampAt>();
     public readonly List<WheelAt> wheels = new List<WheelAt>();
     public readonly List<Vector2Int> poles = new List<Vector2Int>();
+    public readonly List<SwitchAt> switches = new List<SwitchAt>();
     public readonly List<WireAt> wires = new List<WireAt>();        // both ends are in it
     public readonly List<PipeAt> pipes = new List<PipeAt>();
     public struct PumpAt { public Vector2Int at; public bool back; }
@@ -35,7 +37,7 @@ public class Blueprint
     public readonly List<LinkAt> links = new List<LinkAt>();        // both ends are in it
     public readonly SortedDictionary<int, int> price = new SortedDictionary<int, int>();    // item -> pieces, about
     public Texture2D picture;                                                              // one pixel per cube
-    public bool Empty => cubes.Count + machines.Count + drills.Count + valves.Count + wheels.Count + lamps.Count + poles.Count + pipes.Count + devices.Count == 0;
+    public bool Empty => cubes.Count + machines.Count + drills.Count + valves.Count + wheels.Count + lamps.Count + poles.Count + switches.Count + pipes.Count + devices.Count == 0;
 }
 
 /// Blueprints: a frame dragged over buildings saves what the player built there, a click puts all of it up elsewhere.
@@ -134,9 +136,9 @@ public partial class BuildUI
                 const float C = FluidSim.Cube;
                 var a = new Vector2Int(Mathf.FloorToInt((w.center.x - w.radius) / C), Mathf.FloorToInt((w.center.y - w.radius) / C));
                 var z = new Vector2Int(Mathf.CeilToInt((w.center.x + w.radius) / C), Mathf.CeilToInt((w.center.y + w.radius) / C));
-                if (Take(new RectInt(a, z - a))) b.wheels.Add(new Blueprint.WheelAt { center = w.center, radius = w.radius, mat = w.mat, dynamo = w.dynamo });
+                if (Take(new RectInt(a, z - a))) b.wheels.Add(new Blueprint.WheelAt { center = w.center, radius = w.radius, mat = w.mat, dynamo = w.dynamo, rows = w.rows });
             }
-            foreach (var p in Current.Poles) if (Take(p.Rect)) b.poles.Add(p.pos);
+            foreach (var p in Current.Poles) if (Take(p.Rect)) { if (p.sw == null) b.poles.Add(p.pos); else b.switches.Add(new Blueprint.SwitchAt { at = p.pos, limit = p.sw.limit }); }
             foreach (var p in Pipes.Pipes)
             {
                 var from = Vector2Int.Min(p.a, p.b) - Vector2Int.one;
@@ -147,6 +149,8 @@ public partial class BuildUI
             bool Has(object end) => end switch
             {
                 PowerSystem.Pole p => b.poles.Contains(p.pos),
+                PowerSystem.Switch s => b.switches.Exists(x => x.at == s.pole.pos),
+                Terminal side => Has(side.owner),
                 Machine m => b.machines.Exists(x => x.at == m.origin && x.kind == m.kind),
                 DrillSystem.Drill d => b.drills.Exists(x => x.at == d.pos),
                 WheelSystem.Wheel w => b.wheels.Exists(x => x.center == w.center),
@@ -157,7 +161,7 @@ public partial class BuildUI
                 SignalSystem.Device d1 => b.devices.Exists(x => x.at == d1.pos),
                 _ => false,
             };
-            foreach (var l in Current.Wires) if (Has(l.a) && Has(l.b)) b.wires.Add(new Blueprint.WireAt { from = l.from, to = l.to });
+            foreach (var l in Current.Wires) if (Has(l.a) && Has(l.b)) b.wires.Add(new Blueprint.WireAt { from = l.from, to = l.to, mat = l.mat });
             foreach (var l in Lamps.List) if (Take(l.Rect)) b.lamps.Add(new Blueprint.LampAt { at = l.pos, mat = l.mat });
             foreach (var d in Signals.List) if (Take(d.Rect)) b.devices.Add(new Blueprint.DeviceAt { at = d.pos, kind = d.kind, set = d.set.Copy() });
             foreach (var l in Signals.Links) if (Has(l.from) && Has(l.target)) b.links.Add(new Blueprint.LinkAt { from = l.from.pos, to = l.to, port = l.port, off = l.off });
@@ -180,6 +184,7 @@ public partial class BuildUI
             for (int i = 0; i < b.lamps.Count; i++) { var l = b.lamps[i]; l.at -= lo; b.lamps[i] = l; }
             for (int i = 0; i < b.wheels.Count; i++) { var w = b.wheels[i]; w.center -= (Vector2)lo * FluidSim.Cube; b.wheels[i] = w; }
             for (int i = 0; i < b.poles.Count; i++) b.poles[i] -= lo;
+            for (int i = 0; i < b.switches.Count; i++) { var s = b.switches[i]; s.at -= lo; b.switches[i] = s; }
             for (int i = 0; i < b.pipes.Count; i++) { var p = b.pipes[i]; p.a -= lo; p.b -= lo; b.pipes[i] = p; }
             for (int i = 0; i < b.pumps.Count; i++) { var p = b.pumps[i]; p.at -= lo; b.pumps[i] = p; }
             for (int i = 0; i < b.taps.Count; i++) { var t = b.taps[i]; t.at -= lo; b.taps[i] = t; }
@@ -210,11 +215,12 @@ public partial class BuildUI
         foreach (var l in b.lamps) { var o = BuildCatalog.OptionOf(BuildCatalog.Kind.Lamp, l.mat); Pay(o.item, o.count); }
         foreach (var w in b.wheels)
         {
-            Pay(MaterialDB.ItemOf[w.mat], TurbinePrice(w.radius));
+            Pay(MaterialDB.ItemOf[w.mat], TurbinePrice(w.radius, w.rows));
             if (w.dynamo != 0) PayAll(BuildCatalog.OptionOf(BuildCatalog.Kind.Dynamo, w.dynamo));
         }
-        foreach (var _ in b.poles) PayAll(BuildCatalog.OptionOf(BuildCatalog.Kind.Pole, Mat.Wood));
-        foreach (var l in b.wires) Pay(Mat.CopperIngot, PowerSystem.WirePrice(l.from, l.to));
+        foreach (var _ in b.poles) PayAll(PolePrice(false));
+        foreach (var _ in b.switches) PayAll(PolePrice(true));
+        foreach (var l in b.wires) Pay(MaterialDB.ItemOf[l.mat], PowerSystem.WirePrice(l.from, l.to));
         foreach (var p in b.pipes) Pay(MaterialDB.ItemOf[p.mat], PipeSystem.Price(p.a, p.b));
         foreach (var _ in b.pumps) PayAll(BuildCatalog.OptionOf(BuildCatalog.Kind.Pump, Mat.Metal));
         foreach (var _ in b.taps) PayAll(BuildCatalog.OptionOf(BuildCatalog.Kind.Tap, Mat.Copper));
@@ -229,7 +235,7 @@ public partial class BuildUI
         void Dot(int x, int y, Color c) { if (x >= 0 && y >= 0 && x < w && y < h) { c.a = 1f; px[y * w + x] = c; } }
         Color Col(int mat) => sim.MatTable[mat].color;
         foreach (var l in b.wires)
-            for (int i = 0; i <= 80; i++) { var q = CubeAt(PowerSystem.At(l.from, l.to, i / 80f)); Dot(q.x, q.y, new Color(0.62f, 0.38f, 0.26f)); }
+            for (int i = 0; i <= 80; i++) { var q = CubeAt(PowerSystem.At(l.from, l.to, i / 80f)); Dot(q.x, q.y, PowerSystem.LookOf(l.mat).c); }
         foreach (var p in b.pipes)
             for (int i = 0; i <= 160; i++) { var q = Vector2.Lerp(p.a, p.b, i / 160f); Dot((int)q.x, (int)q.y, Color.Lerp(Col(p.mat), Color.gray, 0.4f)); }
         foreach (var d in b.devices) for (int i = 0; i < 9; i++) Dot(d.at.x + i % 3, d.at.y + i / 3, i == 4 ? new Color(0.4f, 0.9f, 0.5f) : new Color(0.5f, 0.5f, 0.54f));
@@ -238,6 +244,9 @@ public partial class BuildUI
         foreach (var p in b.poles)
             for (int y = 0; y < PowerSystem.PoleH; y++)
             for (int x = 0; x < PowerSystem.PoleW; x++) if (x == 0 || y == PowerSystem.PoleH - 1) Dot(p.x + x, p.y + y, new Color(0.45f, 0.3f, 0.2f));
+        foreach (var s in b.switches)
+            for (int y = 0; y < PowerSystem.PoleH; y++)
+            for (int x = 0; x < PowerSystem.SwitchW; x++) if (y == PowerSystem.PoleH - 1 || x == 1 || x == 2) Dot(s.at.x + x, s.at.y + y, y == PowerSystem.PoleH - 1 || y == 0 ? new Color(0.45f, 0.3f, 0.2f) : new Color(0.4f, 0.46f, 0.55f));
         foreach (var l in b.wheels)
             for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
@@ -300,10 +309,12 @@ public partial class BuildUI
         foreach (var d in b.drills) none ??= Shut(ItemOf(d.w > N ? BuildCatalog.Kind.BigDrill : BuildCatalog.Kind.Drill), d.mat);
         foreach (var w in b.wheels)
         {
-            none ??= Shut(ItemOf(BuildCatalog.Kind.Turbine), w.mat);
+            none ??= Shut(ItemOf(w.rows > 1 ? BuildCatalog.Kind.BigTurbine : BuildCatalog.Kind.Turbine), w.mat);
             if (w.dynamo != 0) none ??= Shut(ItemOf(BuildCatalog.Kind.Dynamo), w.dynamo);
         }
         if (b.poles.Count > 0) none ??= Shut(ItemOf(BuildCatalog.Kind.Pole));
+        if (b.switches.Count > 0) none ??= Shut(ItemOf(BuildCatalog.Kind.Switch));
+        foreach (var l in b.wires) none ??= Shut(ItemOf(BuildCatalog.Kind.Wire), l.mat);
         foreach (var p in b.pipes) none ??= Shut(ItemOf(BuildCatalog.Kind.Pipe), p.mat);
         if (b.pumps.Count > 0) none ??= Shut(ItemOf(BuildCatalog.Kind.Pump));
         foreach (var d in b.devices) none ??= Shut(BuildCatalog.DeviceItem(d.kind));
@@ -355,6 +366,7 @@ public partial class BuildUI
         foreach (var l in b.lamps) { why ??= LampBlocked(o + l.at) is string s ? "лампа: " + s : null; }
         foreach (var d in b.devices) { why ??= DeviceBlocked(o + d.at) is string s ? "прибор: " + s : null; }
         foreach (var p in b.poles) { why ??= PoleBlocked(o + p) is string s ? "опора: " + s : null; }
+        foreach (var p in b.switches) { why ??= PoleBlocked(o + p.at, true) is string s ? "выключатель: " + s : null; }
         foreach (var p in b.pipes) { why ??= PipeBlocked(o + p.a, o + p.b) is string s ? "труба: " + s : null; }
         if (lane) return "здесь пролетает снаряд пушки доставки";
         if (sky != null) return sky;
@@ -377,11 +389,12 @@ public partial class BuildUI
         var off = (Vector2)o * FluidSim.Cube;
         foreach (var w in b.wheels)
         {
-            PlaceTurbine(off + w.center, w.radius, w.mat);
+            PlaceTurbine(off + w.center, w.radius, w.mat, w.rows);
             if (w.dynamo != 0) PlaceDynamo(off + w.center, w.dynamo, w.radius);
         }
         foreach (var l in b.lamps) PlaceLamp(o + l.at, l.mat);
         foreach (var p in b.poles) PlacePole(o + p);
+        foreach (var p in b.switches) PlacePole(o + p.at, true, p.limit);
         foreach (var p in b.pipes)
         {
             PlacePipe(o + p.a, o + p.b, p.mat);
@@ -389,7 +402,7 @@ public partial class BuildUI
         }
         foreach (var p in b.pumps) PlacePump(o + p.at, p.back);
         foreach (var t in b.taps) PlaceTap(o + t.at, t.mask, t.hand);
-        foreach (var l in b.wires) PlaceWire(off + l.from, off + l.to);
+        foreach (var l in b.wires) PlaceWire(off + l.from, off + l.to, l.mat);
         foreach (var d in b.devices) PlaceDevice(o + d.at, d.kind, d.set);
         foreach (var l in b.links) PlaceLink(o + l.from, off + l.to, l.port, l.off);
         // cubes: a site for every 8 x 8 square of one material and kind

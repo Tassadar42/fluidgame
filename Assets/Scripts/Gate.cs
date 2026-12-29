@@ -88,21 +88,28 @@ public partial class MachineSystem
     int dragExt;
     bool dragMoved;
 
-    public void StartDrag(Machine m, Vector2 world) { Dragged = m; dragFrom = world; dragExt = m.gate.ext; dragMoved = false; }
+    /// Whether it is pulled by the mouse: a gate, a drive.
+    public static bool Slides(Machine m) => m.gate != null || m.drive != null;
+    static void Want(Machine m, int cubes)
+    {
+        if (m.gate != null) m.gate.want = Mathf.Clamp(cubes, 0, GateLength(m.turn));
+        else m.drive.want = Mathf.Clamp(cubes, 0, DriveLength(m.turn));
+    }
+
+    public void StartDrag(Machine m, Vector2 world) { Dragged = m; dragFrom = world; dragExt = m.gate?.ext ?? m.drive.ext; dragMoved = false; }
 
     public void Drag(Vector2 world)
     {
         if (Dragged == null) return;
         float along = Vector2.Dot(world - dragFrom, GateDir(Dragged.turn)) / Cube;
         if (Mathf.Abs(along) > 0.6f) dragMoved = true;
-        if (dragMoved) Dragged.gate.want = Mathf.Clamp(dragExt + Mathf.RoundToInt(along), 0, GateLength(Dragged.turn));
+        if (dragMoved) Want(Dragged, dragExt + Mathf.RoundToInt(along));
     }
 
     /// Let go; true if it was only a click.
     public bool EndDrag()
     {
         bool click = Dragged != null && !dragMoved;
-        if (Dragged != null && dragMoved) Dragged.gate.want = Mathf.Clamp(Dragged.gate.want, 0, GateLength(Dragged.turn));
         Dragged = null;
         return click;
     }

@@ -97,7 +97,7 @@ public class Guide : ISaved
             } },
             new Chain { name = "Копаем", steps = new[]
             {
-                new Step { id = "gravel", title = "Накопайте щебня", text = "Земля сыпучая, её убирает захват (G). Серый камень под ней — «Сбор» (Q), 6 ударов. Нужно 10 щебня", marks = new[] { "tool:Mine", "tool:Grab" }, clip = "dig",
+                new Step { id = "gravel", title = "Накопайте щебня", text = "«Сбор» (Q) по серому камню под землёй: земля — 3 удара, камень — 6. Нужно 10 щебня", marks = new[] { "tool:Mine" }, clip = "dig",
                     done = () => All(Mat.Gravel) >= 10, count = () => Of(All(Mat.Gravel), 10) },
                 new Step { id = "stonestore", title = "Каменный склад", text = "Поставьте каменный склад прямо поверх деревянного, 40 щебня: он вдвое больше и не горит, а груз останется", marks = new[] { "cat:Склады", "item:Storage" }, where = () => At(store),
                     done = () => Of(store, Mat.Stone) != null, count = () => Plan(store) is Site s ? $"{s.Have} / {s.Need}" : null },

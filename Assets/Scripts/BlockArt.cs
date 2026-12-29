@@ -64,22 +64,23 @@ public static class BlockArt
             " 33      333"," 332    3322","  222  4222","   22442","    44  222",
             "  24422222"," 244 2221"," 44","44" };
         string[] flake = {" 3333","222221"," 1111"};
+        string[] tablet = { " 33333", "3333333", "1333331", "2211112", "2222221", "2222221", " 11111" };     // a short cylinder
         for (int m=1;m<Mat.Count;m++)
         {
             bool wet = m==Mat.WaterSand, oily = m==Mat.OilRock;      // ground with something in its pores
-            bool seam = oily || m==Mat.Copper || m==Mat.Tin || m==Mat.IronVein || m==Mat.GoldVein || m==Mat.Coal || m==Mat.BauxiteVein;
-            bool green = m==Mat.Leaves || m==Mat.Litter;
+            bool seam = oily || m==Mat.Copper || m==Mat.Tin || m==Mat.IronVein || m==Mat.GoldVein || m==Mat.Coal || m==Mat.BauxiteVein || m==Mat.UraniumVein;
+            bool green = m==Mat.Leaves || m==Mat.Litter, pellet = m==Mat.Uranium || m==Mat.SpentFuel;
             bool fine = wet || m==Mat.LooseDirt || m==Mat.Sand || m==Mat.Ash;
             if (!seam && !green && !fine && m!=Mat.Gravel && m!=Mat.BasaltGravel && !(m>=Mat.SlateRubble && m<=Mat.ObsidianRubble) &&
                 m!=Mat.CoalLump && m!=Mat.Charcoal && m!=Mat.CopperOre && m!=Mat.TinOre && m!=Mat.IronOre && m!=Mat.GoldOre && m!=Mat.BronzeScrap && m!=Mat.SteelScrap &&
-                m!=Mat.Coke && m!=Mat.Graphite && m!=Mat.Plastic && m!=Mat.Bauxite) continue;
+                m!=Mat.Coke && m!=Mat.Graphite && m!=Mat.Plastic && m!=Mat.Bauxite && m!=Mat.UraniumOre && !pellet) continue;
             stamped[m] = true;
             Color b = (Color)table[m].color;
             if (m==Mat.Leaves) b = new Color(.21f,.365f,.263f);
             Color shadow = b * (fine ? .95f : .82f);
             for (int i=0;i<4096;i++) pixels[m*4096+i]=shadow;
             var rng = new System.Random(317*m);
-            var rows = seam ? vein : fine ? flake : m==Mat.Leaves ? fan : m==Mat.Litter ? twig : chip;
+            var rows = seam ? vein : fine ? flake : m==Mat.Leaves ? fan : m==Mat.Litter ? twig : pellet ? tablet : chip;
             int nx = seam || green ? 5 : 8, ny = m==Mat.Leaves ? 8 : 10;
             for (int j=0;j<ny;j++)
             for (int i=0;i<nx;i++)

@@ -3,8 +3,8 @@ using System.IO;
 using System.Linq;
 using UnityEngine;
 
-/// -earthtest (-autotest 110 -fast -showui -hidedebug): the loose ground of the world. A new world has to stand still, for
-/// several seeds; a shaft without supports caves in at its sides; a tree stands on loose ground and falls when it is cut.
+/// -earthtest (-autotest 110 -fast -showui -hidedebug): the ground of the world. It is solid: a new world stands still, for several
+/// seeds; a bare shaft keeps its walls; earth dug by the pick turns loose and falls; a tree falls when it is cut.
 /// Numbers: README.md.
 public partial class SandboxApp
 {
@@ -16,6 +16,7 @@ public partial class SandboxApp
         const int C = FluidSim.Cube, W = FluidSim.CubesW, H = FluidSim.CubesH;
         void Say(string s) => earthLog += s + " ";
         IEnumerator Shot(string name) { yield return Ticks(0.3f); ScreenCapture.CaptureScreenshot(Path.Combine(shotDir, $"earth_{name}.png")); yield return null; yield return null; }
+        bool Ground(uint m) => m == Mat.Dirt || MaterialDB.IsGround((int)m);
         engine = false;
         // what is not where it was made; the crowns of the trees and the lakes are left out
         foreach (int seed in new[] { 1234, 7, 991 })
@@ -32,9 +33,9 @@ public partial class SandboxApp
             int moved = 0, ground = 0, x0 = -1, y0 = 0;
             for (int i = 0; i < was.Length; i++)
             {
-                bool a = MaterialDB.IsGround((int)was[i]), b = MaterialDB.IsGround((int)now[i]);
+                bool a = Ground(was[i]);
                 if (a) ground++;
-                if (a == b) continue;
+                if (was[i] == now[i] || !(a || Ground(now[i]))) continue;
                 if (moved++ == 0) { x0 = i % W; y0 = i / W; }
             }
             Say($"seed{seed}=moved{moved}/{ground / 1000}k,steep{steep}" + (moved > 0 ? $"@{x0}:{y0}" : ""));
@@ -59,6 +60,16 @@ public partial class SandboxApp
         while (pit == null) yield return null;
         for (int x = 0; x < 60; x++) while (top[x] < 40 && pit[(39 - top[x]) * 60 + x] == 0) top[x]++;
         Say($"mined={mined} shaft={top.Max()} wide={top.Count(d => d > 0)}");
+        // three blows of the pick on the flat ground: the earth there is loose now, and so it can be taken with the grab
+        var dig = new Vector2Int(mid - 24, y - 2);
+        LookAt(new Vector2(dig.x, dig.y) * C, 14f);
+        for (int k = 0; k < 3; k++) { tools.Current = PlayerTools.Tool.Mine; tools.TestClick(new Vector2(dig.x + 0.5f, dig.y + 0.5f) * C); yield return Ticks(0.25f); }
+        yield return Ticks(1f);
+        uint[] hole = null;
+        sim.ReadBlock(dig.x - 8, dig.y - 8, 17, 17, (m, f) => hole = m);
+        while (hole == null) yield return null;
+        Say($"loose={hole.Count(m => m == Mat.LooseDirt)}");
+        yield return Shot("dug");
         // a tree of the world: a bite out of its crown leaves it standing, a cut at the root does not
         var tree = HomeTree();
         LookAt(new Vector2(tree.x, tree.y + 10) * C, 7f);

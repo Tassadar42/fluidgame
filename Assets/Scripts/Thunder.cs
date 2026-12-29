@@ -139,7 +139,7 @@ public partial class Weather
 
             Burn(c, y);
             var m = sim.MatTable[Mats(c, y)];
-            bool burns = MaterialDB.Burns(m);
+            bool burns = MaterialDB.IsFuel(m);
             int px = c, py = y;
             for (int step = 1, points = 1; burns && points < 5; step++)
             {
@@ -148,7 +148,7 @@ public partial class Weather
                 foreach (int nx in new[] { px, px - 1, px + 1 })
                 {
                     int n = Mats(nx, py - 1);
-                    if (n != 0 && MaterialDB.Burns(sim.MatTable[n]) && sim.MatTable[n].burnHeat > heat) { heat = sim.MatTable[n].burnHeat; next = nx; }
+                    if (n != 0 && MaterialDB.IsFuel(sim.MatTable[n]) && sim.MatTable[n].burnHeat > heat) { heat = sim.MatTable[n].burnHeat; next = nx; }
                 }
                 if (next < 0) break;
                 px = next; py--;

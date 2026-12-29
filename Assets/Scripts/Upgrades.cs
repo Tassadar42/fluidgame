@@ -81,9 +81,11 @@ public partial class Upgrades
         var drill = Add("drill", "Бур", planter, 0, 1f, -0.6f, 100, 1, ToolIcons.Drill, "Сам бурит шахту под собой и поднимает породу. Раздел «Механизмы».");
         Add("caster", "Литейная машина", drill, 1, 2f, -1.4f, 150, 1, ToolIcons.Caster, "Разливает расплав в слитки. Раздел «Тепло».");
         Add("crusher", "Дробилка", byId["caster"], 1, 2f, -2.2f, 150, 1, ToolIcons.Crusher, "Размалывает щебень в песок, а слитки обратно в руду. Раздел «Механизмы».");
+        Add("enricher", "Обогатитель", byId["crusher"], 1, 3f, -2.2f, 2500, 1, ToolIcons.Enricher, "Делает из урановой руды топливо для реактора. Нужен сильный ток, 500 В: без трансформатора не заработает. Раздел «Механизмы».");
         var valve = Add("valve", "Клапан", drill, 1, 2f, -0.6f, 35, 1, ToolIcons.Valve, "Пропускает жидкости, пар и сыпучее только в одну сторону. Раздел «Логистика».");
         Add("valveFilter", "Клапан с фильтром", valve, 1, 3f, -0.6f, 50, 1, ToolIcons.ValveFilter, "Клапан, который пропускает только выбранные материалы. Раздел «Логистика».");
         Add("gate", "Заслонка", valve, 1, 2f, 0.2f, 60, 1, ToolIcons.Gate, "Балка, которая выезжает из корпуса: закрывает печь, держит насыпь, перекрывает воду. Тянется мышью. Раздел «Механизмы».");
+        Add("drive", "Привод", byId["gate"], 1, 1f, 0.2f, 200, 1, ToolIcons.Drive, "Поршень: двигает любые блоки, поставленные перед ним, до 8 блоков в любую сторону, и стержень реактора, и электрод дуговой печи. Мышью, рычагом или по датчику. Раздел «Механизмы».");
         Add("doser", "Дозатор", valve, 1, 3f, -1.4f, 180, 1, ToolIcons.Doser, "Выдаёт сыпучее партиями в нужной пропорции: для бронзы и стали. Раздел «Логистика».");
         var pipe = Add("pipe", "Трубы", valve, 1, 3f, 0.2f, 160, 1, ToolIcons.Pipe, "Трубы и вентили. Несут жидкость сквозь стены и породу в любую сторону: из бака повыше — без тока. Раздел «Трубы».");
         var pump = Add("pump", "Насос", pipe, 1, 4f, 0.2f, 450, 1, ToolIcons.Pump, "Гонит жидкость по трубе вверх, например в водонапорную башню. Нужен ток. Раздел «Трубы».");
@@ -111,13 +113,16 @@ public partial class Upgrades
             "Приборы с золотыми контактами: И и ИЛИ, компаратор, вычислитель, память, таймер. Раздел «Автоматика».");
 
         var dynamo = Add("dynamo", "Турбина и динамо", planter, 0, 1f, 2.8f, 250, 1, BuildCatalog.TurbineIcon,
-            "Колесо с лопастями крутится от потока, динамо на его оси даёт ток, провода и опоры несут его к механизмам. Раздел «Электрика».");
-        var cell = Add("cell", "Аккумулятор", dynamo, 1, 2f, 2.8f, 300, 1, ToolIcons.Accumulator, "Копит лишний ток и отдаёт, когда его не хватает. Раздел «Электрика».");
+            "Колесо с лопастями крутится от потока, динамо на его оси даёт ток, 100 В, медные провода и опоры несут его к механизмам. Раздел «Электрика».");
+        Add("bigTurbine", "Большая турбина", dynamo, 1, 1f, 3.6f, 1500, 1, ToolIcons.BigTurbine, "Четыре ряда лопастей на одном валу: раскрутить труднее, а тока в несколько раз больше. Раздел «Электрика».");
+        var cell = Add("cell", "Аккумулятор", dynamo, 1, 2f, 2.8f, 300, 1, ToolIcons.Accumulator, "Копит лишний ток и отдаёт, когда его не хватает. Вместе с ним — выключатель: размыкает линию рукой, по сигналу или сам, когда ток слишком сильный. Раздел «Электрика».");
         Add("cellRoom", "Ёмкость аккумулятора", cell, 1, 3f, 2.8f, 200, 5, ToolIcons.Accumulator, "Каждый аккумулятор держит больше.", l => PowerSystem.Joules(PowerSystem.CellRoom * (1f + RoomStep * l)));
-        Add("mirrors", "Массив зеркал", cell, 1, 3f, 3.6f, 500, 1, ToolIcons.Mirrors, "Собирает солнце в одну точку и греет её без топлива, но медленно. Нужно стекло. Раздел «Тепло».");
-        var arc = Add("arc", "Дуговая печь", cell, 1, 3f, 4.4f, 1500, 1, ToolIcons.Electrode, "Рубильник подводит ток к металлу, между электродом и дном печи горит дуга до 3000 °C. Только так из боксита выходит алюминий. Раздел «Электрика».");
-        Add("aluminium", "Стройка из алюминия", arc, 1, 4f, 3.6f, 600, 1, ToolIcons.Item(Mat.AluminiumIngot), "Стены, турбины и клапаны из алюминия: лёгкий металл, который плавится уже при 660 °C.");
-        Add("wind", "Ветряк", arc, 1, 4f, 4.4f, 1200, 1, ToolIcons.Wind, "Даёт ток от ветра: ни топлива, ни воды. Нужны простор и 40 алюминиевых слитков. Раздел «Электрика».");
+        Add("mirrors", "Массив зеркал", cell, 1, 3f, 4.4f, 500, 1, ToolIcons.Mirrors, "Собирает солнце в одну точку и греет её без топлива, но медленно. Нужно стекло. Раздел «Тепло».");
+        var transformer = Add("transformer", "Трансформатор", cell, 1, 3f, 3.6f, 500, 1, ToolIcons.Transformer, "Поднимает напряжение со 100 до 500 В и опускает обратно, до 300 Вт. Та же мощность идёт впятеро меньшим током: дальняя линия почти ничего не теряет, а обогатитель наконец получает свои 500 В. Раздел «Электрика».");
+        var gold = Add("gold", "Стройка из золота", transformer, 1, 4f, 3.6f, 900, 1, ToolIcons.Item(Mat.GoldIngot), "Золотой провод: вдвое больше тока, чем у медного, и меньше всех теряет. Аккумулятор на 500 В, впятеро больше обычного. Трансформатор из стали и золота: до 2500 В и 2000 Вт — для дуговой печи и реактора. Раздел «Электрика».");
+        var arc = Add("arc", "Дуговая печь", gold, 1, 5f, 3.6f, 1500, 1, ToolIcons.Electrode, "Рубильник подводит ток, 2500 В, к металлу, между электродом и дном печи горит дуга до 3000 °C. Только так из боксита выходит алюминий. Раздел «Электрика».");
+        Add("aluminium", "Стройка из алюминия", arc, 1, 6f, 3.6f, 600, 1, ToolIcons.Item(Mat.AluminiumIngot), "Алюминиевый провод: держит вчетверо больше тока, чем медный, но больше всех теряет — для коротких толстых линий и высокого напряжения. Стены, турбины и клапаны из алюминия: лёгкий металл, который плавится уже при 660 °C.");
+        Add("wind", "Ветряк", arc, 1, 6f, 4.4f, 1200, 1, ToolIcons.Wind, "Даёт ток от ветра: ни топлива, ни воды. Нужны простор и 40 алюминиевых слитков. Раздел «Электрика».");
         Add("coil", "Обмотка динамо", dynamo, 1, 2f, 3.6f, 200, 5, ToolIcons.Dynamo, "Динамо дают больше тока при том же ходе колеса.", l => $"{100f * (1f + CoilStep * l):0} %");
         Add("rotor", "Магнитный ротор", dynamo, 1, 2f, 4.4f, 1200, 1, ToolIcons.RotorSteel, "Стальной ротор: в полтора раза больше тока. Ставится в готовое динамо, нужна сталь.");
     }
@@ -188,12 +193,14 @@ public partial class Upgrades
         if (mat != 0 && mat != it.options[0].mat)
         {
             if (it.kind == BuildCatalog.Kind.Dynamo) return byId["rotor"];
+            if (it.kind == BuildCatalog.Kind.Transformer) return byId["gold"];
             switch (mat)
             {
                 case Mat.Copper: return byId["copper"];
                 case Mat.Bronze: return byId["bronze"];
                 case Mat.Metal: return byId["iron"];
                 case Mat.Steel: return byId["steel"];
+                case Mat.Gold: return byId["gold"];
                 case Mat.Aluminium: return byId["aluminium"];
                 case Mat.CokeRod: case Mat.GraphiteRod: return byId["arc"];
             }
@@ -201,7 +208,9 @@ public partial class Upgrades
         switch (it.kind)
         {
             case BuildCatalog.Kind.Turbine: case BuildCatalog.Kind.Dynamo: case BuildCatalog.Kind.Wire: case BuildCatalog.Kind.Pole: return byId["dynamo"];
-            case BuildCatalog.Kind.Accumulator: return byId["cell"];
+            case BuildCatalog.Kind.BigTurbine: return byId["bigTurbine"];
+            case BuildCatalog.Kind.Accumulator: case BuildCatalog.Kind.Switch: return byId["cell"];
+            case BuildCatalog.Kind.Transformer: return byId["transformer"];
             case BuildCatalog.Kind.Doser: return byId["doser"];
             case BuildCatalog.Kind.Pipe: case BuildCatalog.Kind.Tap: return byId["pipe"];
             case BuildCatalog.Kind.Pump: return byId["pump"];
@@ -212,9 +221,11 @@ public partial class Upgrades
             case BuildCatalog.Kind.BigDrill: return byId["bigDrill"];
             case BuildCatalog.Kind.Caster: return byId["caster"];
             case BuildCatalog.Kind.Crusher: return byId["crusher"];
+            case BuildCatalog.Kind.Enricher: return byId["enricher"];
             case BuildCatalog.Kind.Mirrors: return byId["mirrors"];
             case BuildCatalog.Kind.Cooler: return byId["cooler"];
             case BuildCatalog.Kind.Gate: return byId["gate"];
+            case BuildCatalog.Kind.Drive: return byId["drive"];
             case BuildCatalog.Kind.Knife: case BuildCatalog.Kind.Electrode: return byId["arc"];
             case BuildCatalog.Kind.WindTurbine: return byId["wind"];
             case BuildCatalog.Kind.Signal: return byId["signals"];

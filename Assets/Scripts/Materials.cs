@@ -4,7 +4,8 @@ using UnityEngine;
 /// Material ids. Must match SimCommon.hlsl (materials with the Solid flag are grid cells, the rest are particles).
 public static class Mat
 {
-    public const int Empty = 0, Stone = 1, Metal = 2, Basalt = 3, Copper = 4, Tin = 5, Bronze = 6;
+    public const int Empty = 0, Stone = 1, Metal = 2, Basalt = 3, Copper = 4, Bronze = 6;
+    public const int UraniumOre = 5, Uranium = 40, SpentFuel = 46;      // the ore does nothing, the cleaned metal makes neutrons (NeutronK)
     public const int Water = 7, Steam = 8, Lava = 9, Slag = 10, Oil = 11;
     public const int MoltenCopper = 12, MoltenTin = 13, MoltenBronze = 14;
     public const int MoltenAluminium = 15, Wood = 16, Leaves = 17, Sand = 18;
@@ -19,8 +20,8 @@ public static class Mat
     public const int Sapling = 35;               // grown in the nursery from branches, planted by the planter
     public const int Bauxite = 36, IronOre = 37;    // hematite (iron itself is Metal)
     public const int BronzeScrap = 38;           // what set bronze crumbles into: an alloy has no ore, this is not in the ground
-    public const int MoltenSteel = 39, Steel = 40, SteelIngot = 41, SteelScrap = 42;
-    public const int MoltenBauxite = 43, GoldOre = 44, MoltenGold = 45, Gold = 46, GoldIngot = 47;     // melt that only current makes metal of
+    public const int MoltenSteel = 39, SteelIngot = 41, SteelScrap = 42;
+    public const int MoltenBauxite = 43, GoldOre = 44, MoltenGold = 45, GoldIngot = 47;     // melt that only current makes metal of
     public const int AluminiumIngot = 48, Graphite = 49;     // graphite: coke that got very hot without air
     public const int Petrol = 50, Diesel = 51, Mazut = 52, OilGas = 53;   // what the column makes of oil
     public const int Plastic = 54;               // granules that ethylene sets into
@@ -37,7 +38,9 @@ public static class Mat
     public const int Dirt = 70, WaterSand = 71, IronVein = 72, GoldVein = 73, Coal = 74, OilRock = 75;     // WaterSand, OilRock: ground with a liquid in it, only a well gets it out
     public const int Aluminium = 76, BauxiteVein = 77, SetBauxite = 78;
     public const int CokeRod = 79, GraphiteRod = 80;     // electrodes (Arcs.cs)
-    public const int Count = 84;
+    public const int Steel = 81, Gold = 82, Tin = 83;    // metals that have set, and the vein of tin: moved up here to make room below
+    public const int UraniumVein = 84;
+    public const int Count = 96;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -94,6 +97,11 @@ public struct MatProps
     public float setFrom, setUpTo, setSeconds;
     public float setHeat;          // ... giving off so much heat a particle
     public int arcTo;              // what an electric arc from a coal electrode makes of this melt
+    // neutrons (NeutronK): how easily they get through a cube, 1 = as through air, and the share it swallows
+    public float neutronPass, neutronLoss;
+    public float moderates;        // slows them down: fuel within a few cubes of it splits better
+    public float fission;          // fuel: neutrons it gives for each one it swallows, without anything that slows them down. 0 = is none
+    public int spentTo;            // ... and what it is when it is used up
 }
 
 public static class MaterialDB
@@ -139,8 +147,8 @@ public static class MaterialDB
     const float GlassMelts = 1050f;     // a little below copper: a furnace on logs manages it
     const float GlassSets = 800f;       // well below: sand that has only just melted must run together before any of it sets
     public const float WoodFlame = 1350f, CoalFlame = 2100f;
-    /// Melting point of a cube of a rich vein, whatever its ore: out of reach for now. RICH_MELT in SimCommon.hlsl.
-    public const float RichMeltT = 9999f;
+    /// Melting point of a cube of a rich vein, whatever its ore: nothing gets so hot, the player reads that it cannot be melted. RICH_MELT in SimCommon.hlsl.
+    public const float RichMeltT = 99999f;
 
     static void Burn(ref MatProps m, float ignite, float flame, float heat, float seconds, float ashShare)
     {
@@ -153,6 +161,8 @@ public static class MaterialDB
     const float SteamHeat = 170f;
     public const float GasExpansion = 16f;      // 1 particle of water boils into so many of steam, and as many make one again (really ~1700)
     public static bool Burns(MatProps m) => m.igniteT > 0;
+    /// Catches fire easily, unlike graphite (HARD_TO_LIGHT).
+    public static bool IsFuel(MatProps m) => m.igniteT > 0 && m.igniteT < 1000f;
     /// All that burns, as a mask for filters: goods by the table, liquids by what a burner takes.
     public static ulong Fuels { get; private set; }
 
@@ -174,7 +184,7 @@ public static class MaterialDB
     public static string AshLine(MatProps m) => $"Сгорая, оставляет золу: {m.ash * 100f:0} % кубов";
 
     public static bool IsPowder(int id) => id > 0 && id < Mat.Count && powder[id];
-    /// Loose, but it is what the world stands on: trees and springs hold on to it.
+    /// Loose, but it can be what the world stands on (lake beds, all ground in saves of December 2026): trees and springs hold on to it.
     public static bool IsGround(int id) => id == Mat.LooseDirt || id == Mat.Sand;
 
     static MatProps Base(string name, int id, Color c, int flags, float spawnTemp)
@@ -185,7 +195,7 @@ public static class MaterialDB
             color = c, mass = 1, restScale = 1, stiffness = 1, viscosity = 1, gravity = 1,
             heatCap = 2, conductivity = 1, hotT = 1e9f, coldT = -1e9f,
             flags = flags, spawnTemp = spawnTemp, cohesion = 1f, coldKeep = 1f, airContact = 1f, windDrag = 0.05f, yield = 1f, beltSpeed = 1f,
-            reactT = -1e9f, reactKeep = 1f,
+            reactT = -1e9f, reactKeep = 1f, neutronPass = 0.5f, neutronLoss = 0.12f,
         };
     }
 
@@ -234,8 +244,8 @@ public static class MaterialDB
         m.beltSpeed = 1.25f;
         t[Mat.Bronze] = m;
 
-        // solid soil: worlds made before the ground was loose, and the ground of some test scenes
-        m = Base("Плотная земля", Mat.Dirt, new Color(0.443f, 0.271f, 0.220f), Solid, 20);
+        // the ground of the world: holds until it is dug, then it is LooseDirt
+        m = Base("Земля", Mat.Dirt, new Color(0.443f, 0.271f, 0.220f), Solid, 20);
         m.heatCap = 2.0f; m.conductivity = 0.8f; m.ambient = 0.0005f; m.emissive = 0.6f;
         m.yield = 2f;
         t[Mat.Dirt] = m;
@@ -263,7 +273,7 @@ public static class MaterialDB
         // ---- loose materials (powder cubes: fall and pile up). Real bulk values: a heap holds 30-45 % air,
         // so it is lighter, stores less heat per volume and conducts far worse than the solid rock it came from.
         // mass = bulk density relative to water (below 1: floats on liquids instead of sinking).
-        m = Base("Земля", Mat.LooseDirt, new Color(0.443f, 0.271f, 0.220f), Solid | Powder, 20);     // the ground of the world
+        m = Base("Рыхлая земля", Mat.LooseDirt, new Color(0.533f, 0.337f, 0.263f), Solid | Powder, 20);
         m.mass = 1.3f; m.heatCap = 1.3f; m.conductivity = 0.3f; m.ambient = 0.0005f; m.emissive = 0.6f;
         t[Mat.LooseDirt] = m;
 
@@ -396,14 +406,14 @@ public static class MaterialDB
         t[Mat.Coke] = m;
 
         m = Base("Графит", Mat.Graphite, new Color(0.405f, 0.430f, 0.480f), Solid | Powder, 20);
-        m.mass = 1.3f; m.heatCap = 1.5f; m.conductivity = 12f; m.ambient = 0.001f; m.emissive = 1f;     // neither burns nor melts here
+        m.mass = 1.3f; m.heatCap = 1.5f; m.conductivity = 12f; m.ambient = 0.001f; m.emissive = 0.35f;     // it bears more than anything else: a full glow would leave only white of a reactor
         t[Mat.Graphite] = m;
 
-        // pressed carbon, for electrodes and for the bottoms of electric furnaces: conducts, and nothing here can melt it (Arcs.cs)
+        // pressed carbon, for electrodes and for the bottoms of electric furnaces: conducts and never melts (Arcs.cs)
         foreach (var (id, item, name) in new[] { (Mat.CokeRod, Mat.Coke, "Коксовый блок"), (Mat.GraphiteRod, Mat.Graphite, "Графитовый блок") })
         {
             m = Base(name, id, t[item].color, Solid, 20);
-            m.heatCap = 2.4f; m.conductivity = 15f; m.ambient = 0.002f; m.emissive = 1f;
+            m.heatCap = 2.4f; m.conductivity = 15f; m.ambient = 0.002f; m.emissive = id == Mat.GraphiteRod ? 0.35f : 1f;
             t[id] = m;
             ItemOf[id] = item;
         }
@@ -424,6 +434,33 @@ public static class MaterialDB
         m.heatCap = 2.4f; m.conductivity = 1.5f; m.ambient = 0.001f; m.emissive = 1f;
         m.hotT = 960; m.hotTo = Mat.MoltenBauxite;
         t[Mat.SetBauxite] = m;
+
+        // uranium. Only what the enricher has cleaned makes neutrons: a vein in the ground would keep the whole world awake.
+        // The fuel does not melt: it is loose already, and falls through a floor that has given way
+        m = Base("Урановая жила", Mat.UraniumVein, new Color(0.560f, 0.660f, 0.200f), Solid, 20);
+        m.heatCap = 2.4f; m.conductivity = 4f; m.ambient = 0.0005f; m.emissive = 0.8f; m.yield = 5f;
+        t[Mat.UraniumVein] = m;
+
+        m = Base("Урановая руда", Mat.UraniumOre, new Color(0.630f, 0.730f, 0.250f), Solid | Powder, 20);
+        m.mass = 3f; m.heatCap = 1.8f; m.conductivity = 1.5f; m.ambient = 0.0005f; m.emissive = 0.8f;
+        t[Mat.UraniumOre] = m;
+
+        m = Base("Очищенный уран", Mat.Uranium, new Color(0.420f, 0.780f, 0.380f), Solid | Powder, 20);
+        m.mass = 9f; m.heatCap = 6f; m.conductivity = 10f; m.ambient = 0.0005f; m.emissive = 0.5f;
+        m.neutronPass = 1f; m.neutronLoss = 0.06f; m.fission = 1.7f; m.spentTo = Mat.SpentFuel;
+        t[Mat.Uranium] = m;
+
+        m = Base("Отработанное топливо", Mat.SpentFuel, new Color(0.400f, 0.415f, 0.375f), Solid | Powder, 20);
+        m.mass = 9f; m.heatCap = 6f; m.conductivity = 10f; m.ambient = 0.0005f; m.emissive = 0.5f;
+        m.neutronPass = 1f; m.neutronLoss = 0.03f;      // hardly in the way: a reactor runs on until about half of its fuel is gone
+        t[Mat.SpentFuel] = m;
+
+        // graphite does not melt. An arc of 3000 °C does not light it, only a reactor gets hotter; without air it bears that too
+        foreach (int id in new[] { Mat.Graphite, Mat.GraphiteRod })
+        {
+            t[id].neutronPass = 0.8f; t[id].neutronLoss = 0.015f; t[id].moderates = 1f;
+            Burn(ref t[id], 3100f, 3300f, 60000f, 300f, 0.02f);
+        }
 
         m = Base("Алюминий", Mat.Aluminium, new Color(0.735f, 0.775f, 0.820f), Solid, 20);
         m.heatCap = 2.4f; m.conductivity = 60f; m.ambient = 0.002f; m.emissive = 1f;
@@ -504,6 +541,7 @@ public static class MaterialDB
         Mine(Mat.Coal, 8, Mat.CoalLump, HitSound.Stone);
         Mine(Mat.BauxiteVein, 12, Mat.Bauxite, HitSound.Stone, 2);
         Mine(Mat.SetBauxite, 8, Mat.Bauxite, HitSound.Stone);
+        Mine(Mat.UraniumVein, 14, Mat.UraniumOre, HitSound.Stone, 3);
         Mine(Mat.Aluminium, 10, Mat.AluminiumIngot, HitSound.Stone);     // there is no scrap of it
         Mine(Mat.CokeRod, 8, Mat.Coke, HitSound.Stone);
         Mine(Mat.GraphiteRod, 8, Mat.Graphite, HitSound.Stone);
@@ -517,7 +555,7 @@ public static class MaterialDB
         Mine(Mat.Glass, 6, Mat.Sand, HitSound.Stone);
         Sound[Mat.Sand] = HitSound.Dirt;
         for (int i = Mat.LooseDirt; i <= Mat.TinOre; i++) Sound[i] = HitSound.Dirt;
-        Sound[Mat.Coke] = Sound[Mat.Graphite] = Sound[Mat.Bauxite] = Sound[Mat.CoalLump] = Sound[Mat.Charcoal] = Sound[Mat.IronOre] = Sound[Mat.GoldOre] = Sound[Mat.BronzeScrap] = Sound[Mat.SteelScrap] = HitSound.Dirt;
+        Sound[Mat.UraniumOre] = Sound[Mat.Uranium] = Sound[Mat.SpentFuel] = Sound[Mat.Coke] = Sound[Mat.Graphite] = Sound[Mat.Bauxite] = Sound[Mat.CoalLump] = Sound[Mat.Charcoal] = Sound[Mat.IronOre] = Sound[Mat.GoldOre] = Sound[Mat.BronzeScrap] = Sound[Mat.SteelScrap] = HitSound.Dirt;
         Sound[Mat.Planks] = HitSound.Wood;
 
         // ---- liquids & gases (particles)
@@ -671,7 +709,7 @@ public static class MaterialDB
             grain[i] = (t[i].flags & Granular) != 0;
             gas[i] = (t[i].flags & Gas) != 0;
             if (powder[i]) ItemOf[i] = i;
-            if (Burns(t[i]) && i < 64) Fuels |= 1ul << i;
+            if (IsFuel(t[i]) && i < 64) Fuels |= 1ul << i;
         }
         foreach (var f in MachineSystem.Fuels) Fuels |= 1ul << f.mat;
         for (int i = 0; i < Mat.Count; i++) t[i].wallShare = BuildCatalog.WallPaid(t, i, ItemOf[i]);

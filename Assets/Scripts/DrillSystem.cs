@@ -17,6 +17,7 @@ public partial class DrillSystem
     static int BodyCubes(int w) => 2 * Height + w;
     public static int ShaftW(bool big) => big ? BigW : N;
     public const int MaxDepth = 120;              // tiles below the rig: down to the hardest rock (WorldConfig.strata)
+    public const int Reach = 2;                   // cubes the head goes further down when the top of the row is empty
     public const float HitsPerSecond = 0.5f;      // player: 1 / PlayerTools.HitInterval = 5
     public const float HeadSpeed = 16f;           // units/s along the shaft
     const float DumpTime = 0.7f;
@@ -35,6 +36,7 @@ public partial class DrillSystem
         public bool Big => w > N;
         public string Name => Big ? "Большой бур" : "Бур";
         public RectInt Foot => Footprint(pos, w);
+        public Rect WorldRect { get { var f = Foot; return new Rect((Vector2)f.position * Cube, (Vector2)f.size * Cube); } }
         public int cut;                  // blocks of the row dug out, and those whose count has come back
         public int counted;
         public bool running = true;
@@ -44,6 +46,7 @@ public partial class DrillSystem
         public float headY;              // world units, bottom of the head
         public float timer, need;
         public int target;               // row being drilled (negative: below the rig)
+        public int lower;                // cubes the head stands below that row (Reach): it digs as many layers of the next one
         public readonly List<int> rich = new List<int>();   // cubes of a rich vein in that row (index in the world)
         public readonly List<int> seep = new List<int>();   // cubes of a deposit in it: their liquid runs out
         public int deepest;              // lowest row cleared so far
@@ -63,6 +66,7 @@ public partial class DrillSystem
 
         public int ShaftX => pos.x;                         // first cube of the shaft
         public int RowY(int row) => pos.y + row * N;        // bottom cube of a row
+        public int DigY => RowY(target) - lower;            // bottom cube of the block being drilled
         public float ParkY => RowY(0) * Cube;      // head parked between the legs, under the bowl
         public int dropping;                       // drops into the bowl whose result is not read yet
         public float CenterX => (ShaftX + w * 0.5f) * Cube;
@@ -217,7 +221,7 @@ public partial class DrillSystem
             case State.Down:
                 d.status = $"Спуск к блоку {1 - d.target}";
                 d.headY -= HeadSpeed * dt;
-                float stop = d.RowY(d.target + 1) * Cube;
+                float stop = (d.DigY + N) * Cube;
                 if (d.headY <= stop) { d.headY = stop; d.state = State.Dig; d.timer = 0; d.nextHit = 0; }
                 break;
             case State.Dig:
@@ -232,7 +236,7 @@ public partial class DrillSystem
                     if (view.Contains(hitAt)) audio.PlayHit(d.digSound, 0.35f);
                 }
                 if (d.timer < d.need) break;
-                while (d.cut * N < d.w && sim.DrillOut(d.ShaftX + d.cut * N, d.RowY(d.target), N, Spent(d, d.cut * N), counts => OnDug(d, counts))) d.cut++;
+                while (d.cut * N < d.w && sim.DrillOut(d.ShaftX + d.cut * N, d.DigY, N, Spent(d, d.cut * N), counts => OnDug(d, counts))) d.cut++;
                 if (d.cut * N >= d.w) d.state = State.WaitDig;
                 break;
             case State.Up:
@@ -255,7 +259,9 @@ public partial class DrillSystem
     }
 
     /// Finds the next tile to drill: the highest one in the shaft holding anything (loose material that slid
-    /// back in is taken first), else the next tile below the deepest cleared one.
+    /// back in is taken first), else the next tile below the deepest cleared one. When only the lower layers of that tile
+    /// hold something, the head goes down through the empty ones, Reach at most, and digs as much of the tile below:
+    /// a bump or a handful of earth does not cost a trip of its own. What it cannot dig there stops it, not the drill.
     void Probe(Drill d)
     {
         if (-d.deepest >= MaxDepth || d.RowY(d.deepest - 1) < N)
@@ -267,40 +273,43 @@ public partial class DrillSystem
             return;
         }
         d.state = State.WaitProbe;
-        int r0 = d.deepest - 1, rows = (1 - r0) * N;
-        sim.ReadBlock(d.ShaftX, d.RowY(r0), d.w, rows, (mats, flags) =>
+        int r0 = d.deepest - 1;
+        int under = r0 > -MaxDepth ? Mathf.Clamp(d.RowY(r0) - N, 0, Reach) : 0;      // layers read below the lowest row
+        int y0 = d.RowY(r0) - under, w = d.w;
+        sim.ReadBlock(d.ShaftX, y0, w, (1 - r0) * N + under, (mats, flags) =>
         {
             if (!List.Contains(d) || d.state != State.WaitProbe) return;
+            bool Empty(int y) { for (int x = 0; x < w; x++) if (mats[y * w + x] != 0) return false; return true; }
+            bool Built(int y) { for (int x = 0; x < w; x++) if (mats[y * w + x] != 0 && (flags[y * w + x] & 1u) != 0) return true; return false; }
+            int Tough(int y)        // the hardest of what this drill does not take; 0: takes all
+            {
+                int tough = 0;
+                for (int x = 0; x < w; x++)
+                {
+                    int m = (int)mats[y * w + x];
+                    if (m != 0 && MaterialDB.Grade[m] > d.Price.grade && (tough == 0 || MaterialDB.Grade[m] > MaterialDB.Grade[tough])) tough = m;
+                }
+                return tough;
+            }
             for (int r = 0; r >= r0; r--)
             {
-                bool any = false, built = false;
-                int hits = 0;
-                int hardest = 0, tough = 0;
-                d.rich.Clear();
-                d.seep.Clear();
-                for (int y = 0; y < N; y++)
-                for (int x = 0; x < d.w; x++)
+                int row = d.RowY(r) - y0, free = 0;       // layers of what was read
+                while (free < N && Empty(row + N - 1 - free)) free++;
+                if (free == N) continue;
+                int tough = 0;
+                for (int y = row; y < row + N; y++)
                 {
-                    int i = ((r - r0) * N + y) * d.w + x;
-                    int m = (int)mats[i];
-                    if (m == 0) continue;
-                    if ((flags[i] & 1u) != 0) { built = true; continue; }
-                    any = true;
-                    if (MaterialDB.Grade[m] > d.Price.grade && (tough == 0 || MaterialDB.Grade[m] > MaterialDB.Grade[tough])) tough = m;
-                    if (Deposits != null && Deposits.Holds(m)) d.seep.Add((d.RowY(r) + y) * FluidSim.CubesW + d.ShaftX + x);
-                    if ((flags[i] & FluidSim.FlagRich) != 0) d.rich.Add((d.RowY(r) + y) * FluidSim.CubesW + d.ShaftX + x);
-                    int h = Mathf.Max(1, MaterialDB.MineHits[m]);
-                    if (h > hits) { hits = h; hardest = m; }
+                    if (Built(y))
+                    {
+                        d.status = "Упёрся в постройку";
+                        d.stuck = "Бур встал: под ним постройка";
+                        d.state = State.Blocked;
+                        d.timer = 2f;
+                        return;
+                    }
+                    int m = Tough(y);
+                    if (m != 0 && (tough == 0 || MaterialDB.Grade[m] > MaterialDB.Grade[tough])) tough = m;
                 }
-                if (built)
-                {
-                    d.status = "Упёрся в постройку";
-                    d.stuck = "Бур встал: под ним постройка";
-                    d.state = State.Blocked;
-                    d.timer = 2f;
-                    return;
-                }
-                if (!any) continue;
                 if (tough != 0)
                 {
                     d.status = $"<color=#ffc060>{MaterialDB.Names[tough]}</color>: {Needs(tough)}";
@@ -309,12 +318,28 @@ public partial class DrillSystem
                     d.timer = 2f;
                     return;
                 }
+                int lower = 0;
+                while (lower < Mathf.Min(free, Reach) && lower < row && !Built(row - lower - 1) && Tough(row - lower - 1) == 0) lower++;
+                int hits = 0, hardest = 0;
+                d.rich.Clear();
+                d.seep.Clear();
+                for (int i = (row - lower) * w; i < (row - lower + N) * w; i++)
+                {
+                    int m = (int)mats[i];
+                    if (m == 0) continue;
+                    int cube = (y0 + i / w) * FluidSim.CubesW + d.ShaftX + i % w;
+                    if (Deposits != null && Deposits.Holds(m)) d.seep.Add(cube);
+                    if ((flags[i] & FluidSim.FlagRich) != 0) d.rich.Add(cube);
+                    int h = Mathf.Max(1, MaterialDB.MineHits[m]);
+                    if (h > hits) { hits = h; hardest = m; }
+                }
                 d.stuck = null;
                 d.target = r;
+                d.lower = lower;
                 d.need = hits / HitsPerSecond;
                 d.digSound = MaterialDB.Sound[hardest];
                 d.digColor = sim.MatTable[hardest].color;
-                d.state = d.headY > d.RowY(r + 1) * Cube ? State.Down : State.Dig;
+                d.state = d.headY > (d.DigY + N) * Cube ? State.Down : State.Dig;
                 d.timer = 0; d.nextHit = 0; d.cut = d.counted = 0;
                 return;
             }
@@ -334,7 +359,7 @@ public partial class DrillSystem
         foreach (int q in d.rich)
         {
             int x = q % FluidSim.CubesW - d.ShaftX - from;
-            if (x >= 0 && x < N && LeftIn(q) <= 1) mask |= 1ul << ((q / FluidSim.CubesW - d.RowY(d.target)) * N + x);
+            if (x >= 0 && x < N && LeftIn(q) <= 1) mask |= 1ul << ((q / FluidSim.CubesW - d.DigY) * N + x);
         }
         return mask;
     }

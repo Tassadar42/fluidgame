@@ -97,6 +97,7 @@ public partial class PipeSystem
         public bool back;                       // pushes from b to a
         public bool busy;                       // there is something it could lift
         public bool Off;                        // told to stand still by a signal
+        public float cook;                      // s it has had a voltage it is not made for
         /// The more it moves, the more it takes.
         public float Wants => busy && !Off ? PumpWatts * Mathf.Lerp(0.2f, 1f, pipe.moved / (Rate * Upgrades.Now.Flow)) : 0f;
         public float Power { get; set; }

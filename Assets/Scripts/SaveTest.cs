@@ -120,6 +120,9 @@ public partial class SandboxApp
         // two belts short of an outlet: it stands full and must come back so
         var crush = machines.Add(MachineKind.Crusher, At(350, 0), 0, Mat.Metal);
         crush.stock[Mat.Gravel] = 4; crush.output[Mat.Sand] = 7; crush.crusher.crushed = 21;
+        // no current: it stands with a craft begun
+        var rich = machines.Add(MachineKind.Enricher, At(350, 20), 1, Mat.Steel);
+        rich.stock[Mat.UraniumOre] = 14; rich.output[Mat.Uranium] = 3; rich.output[Mat.Gravel] = 9; rich.crafted = 3;
         // a belt of logs through a splitter and a crossing
         var source = machines.Add(MachineKind.Storage, At(190, 10), 0, Mat.Wood);
         source.stock[Mat.Logs] = 300; source.stock[Mat.Planks] = 300;
@@ -149,6 +152,15 @@ public partial class SandboxApp
         Vector2 axle = PowerSystem.ClampOf(sim.Wheels.List[0]).Value, post = PowerSystem.PoleClamp(At(66, 34)), box = PowerSystem.ClampOf(cell).Value;
         power.AddWire(axle, post); power.AddWire(post, box); power.AddWire(box, PowerSystem.ClampOf(drills.List[0]).Value);
         lamps.Add(At(76, 24), Mat.Wood, 40f);
+        // a second net: a gold accumulator behind a transformer, a switch that has tripped, wires of other metals, one half melted
+        var step = machines.Add(MachineKind.Transformer, At(660, 0), 1, Mat.Steel);
+        var gold = machines.Add(MachineKind.Accumulator, At(676, 0), 0, Mat.Gold);
+        gold.charge = 21000f;
+        var sw = power.AddPole(At(690, 8), true).sw;
+        sw.limit = 2.5f; sw.on = false; sw.tripped = true;
+        power.AddWire(PowerSystem.ClampOf(step.trafo.high).Value, PowerSystem.ClampOf(gold).Value, Mat.Gold);
+        var worn = power.AddWire(PowerSystem.ClampOf(gold).Value, PowerSystem.ClampOf(sw.left).Value, Mat.Aluminium);
+        worn.heat = 0.6f; worn.lost = 0.12f; worn.dripped = 3;
         // a pump lifts the water of the box into a pipe with a filter; a well with something in its tank; a spring half empty
         build.PlacePipe(At(138, 16), At(138, 44), Mat.Copper);
         build.PlacePipe(At(138, 44), At(120, 44), Mat.Metal);
@@ -178,6 +190,12 @@ public partial class SandboxApp
         again.fluids[0].tank.Put(Mat.Mazut, 50, 60f); again.column.Feed = Mat.Mazut; again.column.coke = 3f; again.output[Mat.Coke] = 9;
         SaveBox(540, 0, 14, 1, Mat.Stone); SaveBox(540, 11, 14, 1, Mat.Stone); SaveBox(540, 1, 1, 10, Mat.Stone); SaveBox(553, 1, 1, 10, Mat.Stone);
         SaveBox(541, 1, 12, 10, Mat.Ethylene); SaveBox(541, 1, 4, 2, Mat.Plastic);
+        // a small reactor in graphite, a rod on a drive, a big turbine that turns
+        SaveBox(570, 0, 18, 16, Mat.GraphiteRod); SaveBox(574, 4, 10, 8, Mat.Uranium);
+        SaveBox(600, 14, 4, 8, Mat.GraphiteRod);
+        machines.Add(MachineKind.Drive, At(600, 22), MachineSystem.DriveTurn(0, 9), Mat.Steel).drive.want = 5;
+        sim.Wheels.Add(new Vector2(SaveX + 640, SaveY + 40) * 2f, 40f, WheelSystem.BigBlades, Mat.Steel, WheelSystem.BigRows);
+        sim.Wheels.List[1].omega = 2f;
         // a gate half out, told by a lever; mirrors that look at something, a cooler, ash in the planter
         var gate = machines.Add(MachineKind.Gate, At(404, 6), MachineSystem.GateTurn(1, 10), Mat.Metal);
         machines.AimAt(machines.Add(MachineKind.Mirrors, At(412, 0), 0, Mat.Glass), At(406, 8));
@@ -209,7 +227,9 @@ public partial class SandboxApp
         build.PlaceValve(At(270, 30), BuildCatalog.Categories[6].items[3], 1, Mat.Tin, null, 0, 1ul << Mat.Sand);
         build.PlaceLamp(At(280, 30), Mat.Coal);
         build.PlaceTurbine(new Vector2(SaveX + 150, SaveY + 60) * 2f, 20f, Mat.Tin);
+        build.PlaceTurbine(new Vector2(SaveX + 700, SaveY + 40) * 2f, 48f, Mat.Bronze, WheelSystem.BigRows);
         build.PlaceDynamo(new Vector2(SaveX + 150, SaveY + 60) * 2f, Mat.Steel, 20f);
+        build.PlacePole(At(710, 8), true, 4f); build.PlaceWire(PowerSystem.ClampOf(sw.right).Value, PowerSystem.SwitchClamp(At(710, 8), 0), Mat.Gold);
         build.PlacePole(At(40, 40)); build.PlaceWire(post, PowerSystem.PoleClamp(At(40, 40)));
         build.PlacePipe(At(340, 10), At(370, 10), Mat.Tin); build.PlacePump(At(138, 34)); build.PlaceTap(At(126, 44));
         yield return Ticks(1.5f);
@@ -224,7 +244,9 @@ public partial class SandboxApp
         var a = new Dictionary<string, float>();
         string s = $"coins={machines.Market.Coins} rains={weather.Count} storm={weather.Thunder}{weather.Waiting} lamps={string.Join("/", lamps.List.Select(l => l.Lit ? "lit" : "out"))}"
             + $" valves={valves.List.Count} sites={sites.List.Count} machines={machines.List.Count} prints={build.Prints.Count} wires={power.Wires.Count} poles={power.Poles.Count} nets={power.Nets.Count} pipes={pipes.Pipes.Count}+{pipes.Pumps.Count}+{string.Join("/", pipes.Taps.Select(t => $"{t.at.x}:{t.mask}:{t.hand}"))} filters={pipes.Filters.Count} printed={string.Join("/", build.Prints.Select(p => p.pipes.Count + p.pumps.Count + p.taps.Count))} dynamo={sim.Wheels.List.Find(l => l.dynamo != 0)?.dynamo}"
-            + string.Concat(machines.List.Select(m => m.knife != null ? $" knife={m.knife.on}:{m.knife.at[0]}:{m.knife.at[1]}:{m.knife.arcs.Count}" : m.column != null ? $" feed={m.column.Feed}+{m.output[Mat.Coke]}" : ""));
+            + $" power={string.Join("/", power.Wires.Select(w => $"{MaterialDB.Ids[w.mat]}{w.dripped}"))}+{string.Join("/", power.Poles.Where(p => p.sw != null).Select(p => $"{p.sw.on}{p.sw.tripped}{p.sw.limit}"))}+{string.Join("/", machines.List.Where(m => m.trafo != null).Select(m => $"{m.turn}{m.trafo.why}"))}"
+            + $" wheels={string.Join("/", sim.Wheels.List.Select(l => $"{l.radius:0}x{l.rows}"))}"
+            + string.Concat(machines.List.Select(m => m.drive != null ? $" drive={m.drive.ext}:{m.drive.want}:{m.drive.why}" : m.knife != null ? $" knife={m.knife.on}:{m.knife.at[0]}:{m.knife.at[1]}:{m.knife.arcs.Count}" : m.column != null ? $" feed={m.column.Feed}+{m.output[Mat.Coke]}" : ""));
         a["left"] = 1000f + machines.Market.Left;        // a second more or less is within reason
         for (int i = 0; i < machines.List.Count; i++)
         {
@@ -239,6 +261,8 @@ public partial class SandboxApp
         foreach (var m in machines.List) if (m.well != null) { a["well"] = m.well.depth * 10f; a["tank"] = m.fluids[0].tank.Total; }
         foreach (var m in machines.List) if (m.column != null && m.column.made > 0) { a["made"] = m.column.made; a["distilled"] = m.fluids.Sum(f => f.tank.Total); }
         foreach (var m in machines.List) if (m.burner != null) a["burner"] = (float)m.burner.used * FluidSim.PartPerCube;     // not its flame: that goes up and down all the time
+        foreach (var w in power.Wires) if (w.lost > 0f) { a["wireheat"] = w.heat * 100f; a["wirelost"] = w.lost * 1000f; }
+        a["fission"] = sim.Fission * 10f;
         a["piped"] = pipes.InPipes; a["pumped"] = pipes.Taken;
         if (deposits.List.Count > 0) a["spring"] = (float)deposits.List[0].left;
         for (int m = 1; m < Mat.Count; m++) if (sim.MatCount[m] > 300) a[MaterialDB.Ids[m]] = sim.MatCount[m];
@@ -301,7 +325,11 @@ public partial class SandboxApp
         string back = PickedNow();
         build.Forget();
         string anew = PickedNow();
-        var older = SaveFile.Read(A, out var about);
+        // an order for a turbine is longer since version 9, for a pole or a wire and any blueprint since 10
+        foreach (var s in sites.List.Where(s => s.name.Contains("урбина") || s.name == "Опора" || s.name == "Выключатель" || s.name == "Провод").ToArray()) sites.Cancel(s);
+        build.Prints.Clear();
+        yield return SaveAs(B);
+        var older = SaveFile.Read(B, out var about);
         older["build"].version = 7;                 // had no materials: the tail is not read
         SaveFile.Write(B, about, about.picture, older.Values.ToList());
         yield return LoadFrom(B);

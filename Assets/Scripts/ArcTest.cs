@@ -353,15 +353,18 @@ public partial class SandboxApp
         // current from accumulators, two pieces of coke for three rods: one goes out and the log says so
         var shed = machines.Add(MachineKind.Storage, new Vector2Int(x - 60, y), 0, Mat.Stone);
         shed.stock[Mat.Coke] = 2;
-        var cells = new Machine[3];
-        for (int k = 0; k < 3; k++) { cells[k] = machines.Add(MachineKind.Accumulator, new Vector2Int(x - 34 + k * 5 - 5, y), 0, Mat.Metal); cells[k].charge = PowerSystem.Room; }
-        for (int k = 0; k < 3; k++) power.AddWire(PowerSystem.ClampOf(cells[k]).Value, PowerSystem.ClampOf(k < 2 ? cells[k + 1] : bath).Value);
+        var cells = new Machine[2];
+        for (int k = 0; k < 2; k++) { cells[k] = machines.Add(MachineKind.Accumulator, new Vector2Int(x - 44 + k * 5, y), 0, Mat.Gold); cells[k].charge = PowerSystem.RoomOf(Mat.Gold); }
+        var step = machines.Add(MachineKind.Transformer, new Vector2Int(x - 34, y), 0, Mat.Steel);
+        power.AddWire(PowerSystem.ClampOf(cells[0]).Value, PowerSystem.ClampOf(cells[1]).Value);
+        power.AddWire(PowerSystem.ClampOf(cells[1]).Value, PowerSystem.ClampOf(step.trafo.low).Value);
+        power.AddWire(PowerSystem.ClampOf(step.trafo.high).Value, PowerSystem.ClampOf(bath).Value);
         yield return Ticks(1f);
         foreach (var m in rods) m.electrode.worn = 0.97f;
         float full = cells[0].charge;
         build.Free = false;
         yield return Ticks(5f);
-        Say($"net={bath.Power * 100f:0}% took={full - cells[0].charge:0}J coke={shed.stock[Mat.Coke]} out={rods.Count(m => m.electrode.empty)}");
+        Say($"net={bath.Power * 100f:0}% through={step.trafo.watts:0}W took={full - cells[0].charge:0}J coke={shed.stock[Mat.Coke]} out={rods.Count(m => m.electrode.empty)}");
         yield return null; Shot("out"); yield return null;
         yield return Ticks(32f);
         Say($"log={Alerts.History.Count(e => e.Text.StartsWith("Электрод"))} bad={sim.BadTemp}/{sim.BadAir}");

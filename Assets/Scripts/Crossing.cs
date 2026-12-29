@@ -56,8 +56,9 @@ public partial class MachineSystem
     public void Turn(Machine m, int turn)
     {
         if (m.gate != null) DropBolt(m);
+        if (m.drive != null && GateDir(m.turn) != GateDir(turn)) DropShaft(m);       // a new length alone changes nothing
         m.turn = turn;
-        if (m.splitter == null) return;       // a gate, a cooler
+        if (m.splitter == null) return;       // a gate, a drive, a cooler
         m.ports.Clear();
         m.ports.AddRange(LayoutPorts(m.kind, m.origin, turn));
         m.splitter.open[0] = m.splitter.open[1] = false;       // the ports will tell

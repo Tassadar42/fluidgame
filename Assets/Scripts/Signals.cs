@@ -93,6 +93,7 @@ public partial class SignalSystem
     readonly ValveSystem valves;
     readonly PipeSystem pipes;
     readonly LampSystem lamps;
+    public PowerSystem Power;           // its switches can be told, its wires looked at
     int tick = Every * 5 - 1;           // the first time everything is looked up
     int gen;
     public System.Action<string> Say = _ => { };
@@ -145,7 +146,14 @@ public partial class SignalSystem
         var d = At(w);
         if (d != null) return d.Takes ? d : null;
         return pipes.PumpAt(w) ?? (object)pipes.TapAt(w) ?? drills.At(w) ?? (object)machines.At(w) ?? valves.At(w) ?? (object)lamps.At(w)
-            ?? sim.Wheels.List.Find(o => Vector2.Distance(o.center, w) < o.radius);
+            ?? (object)sim.Wheels.List.Find(o => Vector2.Distance(o.center, w) < o.radius) ?? Power?.PoleAt(w)?.sw;
+    }
+
+    /// What a gauge can look at: also poles and wires, which nobody can tell anything.
+    object SightAt(Vector2 w, float near = 0f)
+    {
+        var o = ThingAt(w);
+        return o is Device || At(w) != null ? null : o ?? Power?.PoleAt(w) ?? (object)Power?.WireAt(w, near);
     }
 
     bool Alive(object o) => o switch
@@ -158,6 +166,9 @@ public partial class SignalSystem
         PipeSystem.Tap t => pipes.Taps.Contains(t),
         LampSystem.Lamp l => lamps.List.Contains(l),
         WheelSystem.Wheel w => sim.Wheels.List.Contains(w),
+        PowerSystem.Switch s => Power.Poles.Contains(s.pole),
+        PowerSystem.Pole l => Power.Poles.Contains(l),
+        PowerSystem.Wire l => Power.Wires.Contains(l),
         _ => false,
     };
 
@@ -170,7 +181,10 @@ public partial class SignalSystem
         PipeSystem.Pump _ => "Насос",
         PipeSystem.Tap _ => "Вентиль",
         LampSystem.Lamp _ => "Лампа",
-        WheelSystem.Wheel _ => "Турбина",
+        WheelSystem.Wheel big => big.Big ? "Большая турбина" : "Турбина",
+        PowerSystem.Switch _ => "Выключатель",
+        PowerSystem.Pole _ => "Сеть у опоры",
+        PowerSystem.Wire _ => "Провод",
         _ => "ничего",
     };
 
@@ -180,7 +194,9 @@ public partial class SignalSystem
         ValveSystem.Valve _ => off ? "закрывает" : "открывает",
         PipeSystem.Tap _ => off ? "закрывает" : "открывает",
         Machine m when m.gate != null => off ? "закрывает" : "открывает",
+        Machine m when m.drive != null => off ? "втягивает" : "выдвигает",
         WheelSystem.Wheel _ => off ? "тормозит" : "отпускает",
+        PowerSystem.Switch _ => off ? "размыкает" : "замыкает",
         _ => off ? "выключает" : "включает",
     };
 
@@ -193,6 +209,7 @@ public partial class SignalSystem
         PipeSystem.Tap t => (Vector2)t.at * Cube,
         ValveSystem.Valve v => v.Center,
         LampSystem.Lamp l => l.Center,
+        PowerSystem.Switch s => s.pole.Center,
         _ => clicked,
     };
 
@@ -294,15 +311,31 @@ public partial class SignalSystem
     {
         (told, before) = (before, told);
         told.Clear();
+        pushed.Clear();
         foreach (var l in Links)
         {
             if (l.target == null || l.target is Device) continue;
             told.TryGetValue(l.target, out int bits);
             bool on = l.from.value > 0f;
+            if (l.target is Machine { drive: not null } m) { Push(m, l); continue; }
             told[l.target] = bits | (l.off ? on ? 4 : 8 : on ? 3 : 1);
         }
         foreach (var kv in told) Tell(kv.Key, Goes(kv.Value));
         foreach (var o in before.Keys) if (!told.ContainsKey(o)) Tell(o, true, true);
+    }
+
+    readonly Dictionary<Machine, int> pushed = new Dictionary<Machine, int>();
+
+    /// A drive takes numbers too: so many cubes out; 1 is all the way. Of several wires the one that wants most has its way.
+    void Push(Machine m, Link l)
+    {
+        int length = MachineSystem.DriveLength(m.turn);
+        float v = l.from.value;
+        int n = v <= 0f ? 0 : v < 1.01f ? length : Mathf.Min(length, Mathf.RoundToInt(v));
+        if (l.off) n = length - n;
+        pushed.TryGetValue(m, out int most);
+        pushed[m] = Mathf.Max(most, n);
+        told[m] = pushed[m] > 0 ? 3 : 1;
     }
 
     static bool Goes(int bits) => (bits & 4) == 0 && ((bits & 1) == 0 || (bits & 2) != 0);
@@ -314,6 +347,7 @@ public partial class SignalSystem
     {
         switch (o)
         {
+            case Machine m when m.drive != null: if (!free) m.drive.want = pushed[m]; break;
             case Machine m when m.gate != null: if (!free) m.gate.want = works ? 0 : MachineSystem.GateLength(m.turn); break;
             case Machine m: m.Off = !works; break;
             case DrillSystem.Drill d: d.Off = !works; break;
@@ -322,6 +356,7 @@ public partial class SignalSystem
             case ValveSystem.Valve v: valves.Shut(v, !works); break;
             case LampSystem.Lamp l: lamps.Switch(l, works); break;
             case WheelSystem.Wheel w: w.held = !works; break;
+            case PowerSystem.Switch s: Power.Tell(s, works); break;
         }
     }
 
@@ -373,8 +408,7 @@ public partial class SignalSystem
 
     object SeenBy(Device d)
     {
-        var o = ThingAt(((Vector2)d.Eye + Vector2.one * 0.5f) * Cube);
-        return o is Device ? null : o;
+        return SightAt(((Vector2)d.Eye + Vector2.one * 0.5f) * Cube, 2f * Cube);
     }
 
     /// A gauge that looks at nothing takes the nearest thing around.
@@ -396,8 +430,10 @@ public partial class SignalSystem
     public static string[] Readings(object o) => o switch
     {
         Machine m when m.kind == MachineKind.Storage => new[] { "заполнен, %", "лежит, шт." },
-        Machine m when m.kind == MachineKind.Accumulator => new[] { "заряд, %" },
+        Machine m when m.kind == MachineKind.Accumulator => new[] { "заряд, %", "заряжается, Вт", "отдаёт, Вт" },
+        Machine m when m.trafo != null => new[] { "мощность, Вт", "загрузка, %", "нагрев, %" },
         Machine m when m.gate != null => new[] { "выдвинута, куб." },
+        Machine m when m.drive != null => new[] { "выдвинут, куб.", "упёрся (1 — да)" },
         Machine m when m.wind != null => new[] { "ток, Вт", "ветер, %" },
         Machine m when m.knife != null => new[] { "дуг", "под дугой, °C", "ток, %" },
         Machine m when m.electrode != null => new[] { "осталось куска, %" },
@@ -410,6 +446,9 @@ public partial class SignalSystem
         PipeSystem.Tap _ => new[] { "течёт, куб./с", "открыт (1 — да)" },
         LampSystem.Lamp _ => new[] { "горит (1 — да)", "осталось, мин" },
         WheelSystem.Wheel _ => new[] { "об/мин", "ток, Вт" },
+        PowerSystem.Wire _ => new[] { "ток, А", "загрузка, %", "нагрев, °C", "напряжение, В", "потери, Вт" },
+        PowerSystem.Switch _ => new[] { "ток, А", "замкнут (1 — да)", "напряжение, В" },
+        PowerSystem.Pole _ => new[] { "напряжение, В", "нужно, Вт", "могут дать, Вт", "запас, %", "потери, Вт" },
         _ => new string[0],
     };
 
@@ -420,8 +459,10 @@ public partial class SignalSystem
         switch (o)
         {
             case Machine m when m.kind == MachineKind.Storage: v = k == 0 ? 100f * m.Total / Mathf.Max(1, m.Capacity) : s.item > 0 ? m.stock[s.item] : m.Total; return true;
-            case Machine m when m.kind == MachineKind.Accumulator: v = 100f * m.charge / Upgrades.Now.CellRoom; return true;
+            case Machine m when m.kind == MachineKind.Accumulator: v = k == 0 ? 100f * m.charge / PowerSystem.RoomOf(m.mat) : Mathf.Max(0f, k == 1 ? m.flow : -m.flow); return true;
+            case Machine m when m.trafo != null: v = k == 0 ? Mathf.Abs(m.trafo.watts) : k == 1 ? 100f * Mathf.Abs(m.trafo.watts) / PowerSystem.WattsOf(m.mat) : 100f * m.trafo.heat; return true;
             case Machine m when m.gate != null: v = m.gate.ext; return true;
+            case Machine m when m.drive != null: v = k == 0 ? m.drive.ext : One(m.drive.why != Drive.Why.None); return true;
             case Machine m when m.wind != null: v = k == 0 ? m.wind.watts : 100f * m.wind.force; return true;
             case Machine m when m.knife != null: v = k == 0 ? (m.knife.temp > 21f ? m.knife.arcs.Count : 0) : k == 1 ? m.knife.temp : 100f * m.Power; return true;
             case Machine m when m.electrode != null: v = m.electrode.empty ? 0f : 100f * Mathf.Max(0f, 1f - m.electrode.worn); return true;
@@ -439,6 +480,14 @@ public partial class SignalSystem
             case PipeSystem.Pump p: v = k == 0 ? One(p.busy && !p.Off && p.Power >= PowerSystem.Dead) : 100f * p.Power; return true;
             case LampSystem.Lamp l: v = k == 0 ? One(l.Lit && !l.off) : l.left / 60f; return true;
             case WheelSystem.Wheel w: v = k == 0 ? Mathf.Abs(w.omega) * 60f / (2f * Mathf.PI) : w.watts; return true;
+            case PowerSystem.Wire w: v = k switch { 0 => w.amps, 1 => 100f * w.Load, 2 => w.Temp(sim.MatTable[w.mat].hotT), 3 => Power.VoltsOf(w), _ => w.loss }; return true;
+            case PowerSystem.Switch w: v = k == 0 ? w.amps : k == 1 ? One(w.Closed) : Mathf.Max(Power.VoltsAt(w.left), Power.VoltsAt(w.right)); return true;
+            case PowerSystem.Pole p:
+            {
+                var g = Power.NetOf(p)?.grid;
+                v = k == 0 ? Power.VoltsAt(p) : g == null ? 0f : k switch { 1 => g.asked, 2 => g.could, 3 => g.room > 0f ? 100f * g.stored / g.room : 0f, _ => g.lost };
+                return true;
+            }
             default: return false;
         }
     }
@@ -455,15 +504,23 @@ public partial class SignalSystem
         if (!Reaches(d, q)) { Say($"Датчик: слишком далеко, до точки не больше {EyeReach} кубов"); return; }
         if (d.kind == DeviceKind.Gauge)
         {
-            var o = ThingAt(world);
-            if (o == null || o is Device) { Say("Датчик механизма: наведите на склад, аккумулятор, турбину или другой механизм"); return; }
-            if (o != d.seen) { d.set.mode = 0; d.set.item = 0; }
-            d.seen = o;
+            var o = SightAt(world);
+            if (o == null) { Say("Датчик механизма: наведите на склад, аккумулятор, турбину, провод или другой механизм"); return; }
+            if (o != d.seen) { d.set.item = 0; Look(d, o, 0); }
         }
         d.set.eye = q - d.Mid;
         d.known = d.kind == DeviceKind.Gauge;
         Aiming = null;
         Selected = d;
+    }
+
+    /// Points a gauge at one reading of a thing. Amps are small numbers: they get marks of their own.
+    static void Look(Device d, object seen, int mode)
+    {
+        bool Small(object o, int k) { var names = Readings(o); return k < names.Length && names[k].EndsWith(", А"); }
+        bool was = Small(d.seen, d.set.mode), now = Small(seen, mode);
+        d.seen = seen; d.set.mode = mode;
+        if (was != now) { d.set.at = now ? 2.5f : 90f; d.set.gap = now ? 0.2f : 10f; }
     }
 
     /// A click on a lever moves it.

@@ -146,6 +146,7 @@ public partial class MachineSystem
         {
             if (m.doser != null && m.doser.ride < 1f) return 0;
             if (m.crusher != null) return CrusherGive(m, p, mask);
+            if (m.kind == MachineKind.Enricher) mask &= EnricherLets(m, p);
             for (int mat = 1; mat < Mat.Count; mat++) if (m.output[mat] > m.flying[mat] && Has(mask, mat)) { m.flying[mat]++; return mat; }
             return 0;
         }

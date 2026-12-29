@@ -36,6 +36,7 @@ StructuredBuffer<Particle> Particles;
 StructuredBuffer<MatProps> Mats;
 StructuredBuffer<uint> CellMat;
 StructuredBuffer<float> CellTemp;
+StructuredBuffer<float2> Flux;      // neutrons in a cube, power of a cube of fuel
 StructuredBuffer<uint> CellFlags;   // CELL_BUILT / CELL_CONVEYOR / CELL_LEFT / CELL_VALVE / CELL_BURNING ...
 StructuredBuffer<Wheel> Wheels;
 StructuredBuffer<uint> Counters;
@@ -96,7 +97,8 @@ int2 LightShift;         // window move since last frame (first light step reads
 float BaseSurface;       // generated ground level of the start area
 int OutW, OutH;
 int WheelCount;
-int ViewMode;            // 0 normal, 1 temperature, 2 air flow
+int ViewMode;            // 0 normal, 1 temperature, 2 air flow, 3 neutrons
+int Reactors;            // 1: there is fuel in the world, the water at it glows
 float LiquidRadius;
 float GasRadius;
 float GlowStrength;
@@ -265,11 +267,36 @@ float3 HeatColor(float t)
     c = lerp(c, float3(0.1, 0.9, 0.35), saturate(x * 4.0 - 1.0));
     c = lerp(c, float3(1.0, 0.9, 0.1), saturate(x * 4.0 - 2.0));
     c = lerp(c, float3(1.0, 0.12, 0.05), saturate(x * 4.0 - 3.0));
-    return c;
+    return lerp(c, float3(1.0, 0.92, 0.85), saturate(log2(max(t, 1.0) / 1500.0) / 2.6));     // red at 1500 °C, white at 9000: only a reactor gets there
+}
+
+// Neutrons at a point, smoothed between the cubes.
+float NeutronsAt(float2 w)
+{
+    float2 p = w * 0.5 - 0.5, f = frac(p);
+    int2 q = int2(floor(p));
+    float s = 0;
+    for (int k = 0; k < 4; k++)
+    {
+        int2 o = int2(k & 1, k >> 1), n = q + o;
+        if (InCubes(n)) s += Flux[CubeIndex(n)].x * (o.x ? f.x : 1.0 - f.x) * (o.y ? f.y : 1.0 - f.y);
+    }
+    return s;
+}
+// They differ by thousands of times, so by the logarithm: a quiet heap is a dim violet, one at work turquoise to white.
+float3 NeutronColor(float n)
+{
+    float x = saturate((log2(max(n, 1e-6)) + 10.0) / 13.5);
+    float3 c = lerp(float3(0, 0, 0), float3(0.16, 0.04, 0.42), saturate(x * 4.0));
+    c = lerp(c, float3(0.05, 0.38, 0.85), saturate(x * 4.0 - 1.0));
+    c = lerp(c, float3(0.20, 0.90, 0.78), saturate(x * 4.0 - 2.0));
+    return lerp(c, float3(1.0, 1.0, 0.85), saturate(x * 4.0 - 3.0));
 }
 
 // returns 0 = no wheel, otherwise shade factor; n2 = surface normal of the hit part,
 // wt = temperature of the wheel sector under the point, wm = wheel material
+#define ROW_STEP float2(0.055, 0.04)     // of the radius, from one row of blades to the next
+#define ROW_SHRINK 0.04
 float WheelShade(float2 world, out float2 n2, out float wt, out uint wm)
 {
     n2 = float2(0, 1);
@@ -297,6 +324,44 @@ float WheelShade(float2 world, out float2 n2, out float wt, out uint wm)
             n2 = n * sign(wd + 1e-4);
             return abs(wd) < wh.halfThick * 0.68 ? 0.82 : 0.62;
         }
+    }
+    return 0;
+}
+
+// The rows of a big turbine behind the first one: each a little up and to the right, smaller and turned on by a share of a
+// step, on a shaft that joins them. Only looks: the flow meets the first row, what the others add is in Wheel.push.
+// x: how light, y: 1 the shaft, 2 its bright middle. They lie behind the cubes.
+float2 RearRows(float2 world, out float wt, out uint wm)
+{
+    wt = AMBIENT_T;
+    wm = 0;
+    for (int w = 0; w < WheelCount; w++)
+    {
+        Wheel wh = Wheels[w];
+        if (wh.rows < 1.5) continue;
+        float2 rel = world - wh.center, step = ROW_STEP * wh.radius;
+        float last = wh.rows - 1.0;
+        if (length(rel) > wh.radius + length(step) * last + 1.0) continue;
+        wm = (uint)wh.mat;
+        float stepA = 6.2831853 / max(wh.bladeCount, 1.0);
+        for (float k = 1.0; k <= last; k += 1.0)
+        {
+            float2 d = rel - step * k;
+            float r = length(d), size = 1.0 - ROW_SHRINK * k, turn = wh.angle + stepA * k / wh.rows;
+            wt = WheelTemp[w * WHEEL_SECTORS + min((uint)(frac((atan2(d.y, d.x) - wh.angle) / 6.2831853) * WHEEL_SECTORS), WHEEL_SECTORS - 1)];
+            float dark = 0.62 - 0.12 * k;
+            if (r < wh.hub * 1.25) return float2(dark * (r > wh.hub * 1.08 ? 0.5 : 1.1), 0);
+            float ba = turn + round((atan2(d.y, d.x) - turn) / stepA) * stepA;
+            float2 a = float2(cos(ba), sin(ba));
+            float u = dot(d, a), wd = dot(d, float2(-a.y, a.x));
+            if (u > 0 && u < wh.radius * size && abs(wd) < wh.halfThick * 0.9) return float2(dark * (wd > 0 ? 1.15 : 0.75), 0);
+            // a rim holds the blades of a row together
+            if (abs(r - wh.radius * size + 0.7) < 0.55) return float2(dark * 0.8, 0);
+        }
+        // the shaft
+        float2 dir = normalize(step);
+        float along = clamp(dot(rel, dir), 0.0, length(step) * last), off = length(rel - dir * along);
+        if (off < wh.hub * 0.7) return float2(off < wh.hub * 0.25 ? 0.75 : 0.45, off < wh.hub * 0.25 ? 2 : 1);
     }
     return 0;
 }
@@ -740,9 +805,8 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
         if (min(rim.x,rim.y) < 0.33) shade *= w.y > w.x ? 1.22 : 0.72;
         return baseColor * shade;
     }
-    bool soil = m == MAT_DIRT || m == MAT_LOOSE_DIRT;
-    if (soil || (!built && (m == MAT_STONE || m == MAT_BASALT)))
-        return baseColor * lerp(1.0,Strata(w,soil),detail);
+    if (m == MAT_DIRT || (!built && (m == MAT_STONE || m == MAT_BASALT)))
+        return baseColor * lerp(1.0,Strata(w,m == MAT_DIRT),detail);
     if (!built && IsDeepRock(m)) return baseColor * lerp(1.0,DeepRock(m,w),detail);
     if (m == MAT_WOOD)
     {
@@ -756,11 +820,11 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
         if (built) baseColor *= float3(1.26,1.34,1.22) * (uv.y < 0.075 ? 0.68 : uv.y > 0.88 ? 1.12 : 1);
         return baseColor * lerp(1.0,k,detail);
     }
-    if ((!built && (m == MAT_COPPER || m == MAT_TIN || m == MAT_IRON_VEIN || m == MAT_GOLD_VEIN || m == MAT_COAL || m == MAT_BAUXITE_VEIN)) ||
+    if ((!built && (m == MAT_COPPER || m == MAT_TIN || m == MAT_IRON_VEIN || m == MAT_GOLD_VEIN || m == MAT_COAL || m == MAT_BAUXITE_VEIN || m == MAT_URANIUM_VEIN)) ||
         m == MAT_LEAVES || m == MAT_LITTER || m == MAT_SAND || m == MAT_ASH ||
-        IsRubble(m) ||
+        IsRubble(m) || m == MAT_LOOSE_DIRT ||
         m == MAT_COPPER_ORE || m == MAT_TIN_ORE || m == MAT_IRON_ORE || m == MAT_GOLD_ORE || m == MAT_BRONZE_SCRAP || m == MAT_STEEL_SCRAP || m == MAT_COAL_LUMP || m == MAT_CHARCOAL ||
-        m == MAT_COKE || m == MAT_GRAPHITE || m == MAT_PLASTIC || m == MAT_BAUXITE)
+        m == MAT_COKE || m == MAT_GRAPHITE || m == MAT_PLASTIC || m == MAT_BAUXITE || m == MAT_URANIUM_ORE || m == MAT_URANIUM || m == MAT_SPENT_FUEL)
     {
         int2 at = int2(floor(w * 8.0)) & 63;
         at.y += int(m) * 64;
@@ -793,7 +857,7 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
         paint = baseColor * (y < 0.16 || x < 0.06 ? 0.65 : y > 0.76 ? 1.18 : 0.95);
         if (board && abs(y-0.53)<0.11 && frac(x+floor(uv.y*3)*0.38)<0.4) paint *= 0.88;
     }
-    else if (built && (m == MAT_STONE || m == MAT_BASALT || m <= MAT_BRONZE || m == MAT_STEEL || IsDeepRock(m)))
+    else if (built && (m == MAT_STONE || m == MAT_BASALT || m <= MAT_BRONZE || m == MAT_STEEL || m == MAT_TIN || IsDeepRock(m)))
     {
         // Dressed faces are one build tile wide, not one simulation cell.
         float2 d = min(tile, 1.0 - tile);
@@ -863,8 +927,7 @@ float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, floa
         if (west && f.x < 0.55) pigment *= 1.16;
         if (east) pigment *= 0.82;
     }
-    // grass: on the ground of the world, not on what has been heaped onto it
-    if ((m == MAT_DIRT || (m == MAT_LOOSE_DIRT && c.y < (int)SurfaceAt(w.x))) && c.y >= (int)SurfaceAt(w.x) - 6 && (up || !SolidAt(c + int2(0,2))))
+    if (m == MAT_DIRT && c.y >= (int)SurfaceAt(w.x) - 6 && (up || !SolidAt(c + int2(0,2))))
     {
         float depth = (up ? 1.0 : 2.0) - f.y;
         float lip = 0.88 + 0.36 * Rand01(HashI(int2(floor(pixel.x * 1.15),0)));
@@ -890,7 +953,7 @@ float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, floa
         else alb = ToLin(float3(0.10, 0.16, 0.08));
     }
     float3 col = alb * (Ambient * 0.96 + L * (0.33 + 0.63 * diff));
-    if ((m == MAT_DIRT || m == MAT_LOOSE_DIRT || m == MAT_STONE || m == MAT_BASALT || IsDeepRock(m)) && !(cf & CELL_BUILT))
+    if ((m == MAT_DIRT || m == MAT_STONE || m == MAT_BASALT || IsDeepRock(m)) && !(cf & CELL_BUILT))
         col = alb * (Ambient + L * (0.59 + 0.24 * diff));
     else if (edge < 0.13 && m != MAT_DIRT) col *= lerp(0.84,0.235,detail);
     else if (bottomEdge < 0.4 || rightEdge < 0.3) col *= 0.73;
@@ -1182,6 +1245,9 @@ void ScenePass(uint3 tid : SV_DispatchThreadID)
             float4 b = BackTexR[tid.xy];
             if (b.a > 0.0) col = lerp(col, ToLin(b.rgb) * (amb + L * 0.75), b.a);
         }
+        float rt; uint rm;
+        float2 row = RearRows(world, rt, rm);
+        if (row.x > 0.0) col = ToLin(lerp(float3(0.22, 0.275, 0.38), Mats[rm].color.rgb, 0.44)) * row.x * (amb + L * 0.9) + HeatEmission(rt) * Mats[rm].emissive * 0.7;
         col += Flames(c, world);
     }
 
@@ -1334,6 +1400,27 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
+    if (ViewMode == 3)
+    {
+        float3 hc = SceneAt(px) * 0.25;
+        if (inside)
+        {
+            float n = NeutronsAt(world);
+            hc += NeutronColor(n) * (0.85 + 0.15 * VNoise(world * 0.8 + float2(Time * 3.0, -Time * 2.0)));
+            if (m != 0u && (Mats[m].fission > 0.0 || Mats[m].moderates > 0.0))       // what the reaction is made of stands out
+            {
+                float2 e = abs(frac(world * 0.5) - 0.5);
+                bool fuel = Mats[m].fission > 0.0;
+                float3 ink = fuel ? lerp(float3(0.10, 0.42, 0.12), float3(1.0, 0.85, 0.25), saturate(Flux[CellIndex(c)].y)) : float3(0.62, 0.66, 0.74);
+                hc = lerp(hc, ink, max(e.x, e.y) > 0.40 ? 0.7 : fuel ? 0.35 : 0.2);
+            }
+        }
+        if (!inside) hc *= 0.3;
+        else hc *= sight;
+        Output[tid.xy] = float4(saturate(hc), 1);
+        return;
+    }
+
     // heat haze: hot air wobbles everything behind it
     float haze = (m == 0 && inside) ? saturate((air.z - 70.0) / 350.0) : 0;
     float2 hz = (float2(VNoise(world * 0.35 + float2(0, -Time * 2.5)), VNoise(world * 0.35 + float2(31.7, -Time * 2.5))) - 0.5) * haze * 1.4;
@@ -1417,6 +1504,7 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
         float solidK = smoothstep(0.75, 0.95, max(op, grainF));
         float3 liq = lerp(clear, opaque, solidK);
         col = lerp(col, liq, alpha * (1.0 - 0.85 * foam * (1.0 - solidK)));      // thin water in thick steam is lost in it
+        [branch] if (Reactors != 0) col += float3(0.03, 0.30, 1.0) * alpha * (1.0 - solidK) * saturate(NeutronsAt(world) * 0.35);      // the blue light of a reactor under water
     }
 
     if (fog > 0.001)

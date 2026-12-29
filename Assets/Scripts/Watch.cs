@@ -6,6 +6,7 @@ using UnityEngine;
 /// - fire: a red entry in the log with a sound, everything that burns blinks, and at the start of a new fire the edges of
 ///   the screen too; a world that ran faster drops to x1;
 /// - metal machines that are about to melt or do;
+/// - fuel of a reactor that is nearly too hot for the graphite around it;
 /// - goods that swim in water over a belt instead of riding on it: one yellow entry for all the places.
 public class Watch
 {
@@ -45,7 +46,7 @@ public class Watch
     public void Update()
     {
         if (sim.StatsRead > read) { read = sim.StatsRead; LookForFire(); LookForWater(); }
-        if (Time.frameCount % Every == 0) { ReportFire(); ReportWater(); }
+        if (Time.frameCount % Every == 0) { ReportFire(); ReportReactor(); ReportWater(); }
     }
 
     // ------------------------------------------------------------ fire
@@ -134,6 +135,19 @@ public class Watch
             e.counts = false;
             if (e.kind == Alerts.Kind.Fire) e.text = text;
             if (e.glow) Alerts.Ring(Alerts.Level.Red);      // until the player has seen it
+        }
+    }
+
+    void ReportReactor()
+    {
+        foreach (var s in sim.HotFuel)
+        {
+            const float C = FluidSim.Cube;
+            string text = $"Топливо раскалено до {sim.MatMaxT[Mat.Uranium]} °C. С {sim.MatTable[Mat.GraphiteRod].igniteT:0} °C на воздухе горит графит: выньте стержни или добавьте воды";
+            var e = Alerts.Trouble(Alerts.Kind.Reactor, Alerts.Level.Yellow, text, new Rect(s.box.x * C, s.box.y * C, s.box.width * C, s.box.height * C), "reactor", new Vector2Int(s.zone, -3));
+            if (e == null) continue;
+            e.counts = false;
+            e.text = text;
         }
     }
 

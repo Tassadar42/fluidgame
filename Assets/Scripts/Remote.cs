@@ -238,7 +238,7 @@ public partial class SandboxApp
         [Mat.GoldVein] = 'G', [Mat.GoldOre] = 'g', [Mat.Slate] = 'S', [Mat.Granite] = 'N', [Mat.Quartzite] = 'Q', [Mat.Obsidian] = 'O', [Mat.Metal] = 'M', [Mat.Bronze] = 'b', [Mat.Steel] = 'X', [Mat.Gold] = 'U', [Mat.Glass] = 'x',
         [Mat.WaterSand] = 'w', [Mat.OilRock] = 'o', [Mat.Spring] = '^', [Mat.Sapling] = 'y', [Mat.BasaltGravel] = ':', [Mat.SlateRubble] = ':', [Mat.GraniteRubble] = ':', [Mat.QuartziteRubble] = ':', [Mat.ObsidianRubble] = ':',
         [Mat.CopperIngot] = 'i', [Mat.TinIngot] = 'i', [Mat.BronzeIngot] = 'i', [Mat.IronIngot] = 'i', [Mat.SteelIngot] = 'i', [Mat.GoldIngot] = 'i', [Mat.GlassIngot] = 'i', [Mat.AluminiumIngot] = 'i',
-        [Mat.BauxiteVein] = 'A', [Mat.SetBauxite] = 'A', [Mat.Bauxite] = 'e', [Mat.Aluminium] = 'I', [Mat.Coke] = 'j', [Mat.Graphite] = 'q', [Mat.CokeRod] = 'J', [Mat.GraphiteRod] = 'J', [Mat.Plastic] = 'z',
+        [Mat.BauxiteVein] = 'A', [Mat.SetBauxite] = 'A', [Mat.Bauxite] = 'e', [Mat.Aluminium] = 'I', [Mat.Coke] = 'j', [Mat.Graphite] = 'q', [Mat.CokeRod] = 'J', [Mat.GraphiteRod] = 'J', [Mat.Plastic] = 'z', [Mat.UraniumVein] = 'V', [Mat.UraniumOre] = 'v', [Mat.Uranium] = 'u', [Mat.SpentFuel] = 'n',
     };
 
     /// map left bottom width height [step]: cubes as letters, only those that are on the screen and not in the dark ('?').
@@ -308,7 +308,10 @@ public partial class SandboxApp
             says.AppendLine($"{MachineSystem.NameOf(m.kind)} ({MaterialDB.Names[m.mat]}) @{m.origin.x},{m.origin.y} {m.Size.x}×{m.Size.y}: {Items(m.stock)}{(m.output.Any(k => k > 0) ? " → " + Items(m.output) : "")}{(m.lacks != null ? $" · нет: {m.lacks}" : "")}{(m.recipe != null ? $" · сделано {m.crafted}" : "")}{(m.Wants > 0f ? $" · ток {m.Power * 100f:0}% из {m.Wants:0} Вт" : "")}{(m.kind == MachineKind.Accumulator ? $" · заряд {m.charge:0} Дж" : "")}{(more != "" ? " · " + Plain(more).Replace("\n", " ") : "")}{string.Concat(m.fluids.Select(f => $" · {f.name}@{f.at.x},{f.at.y} {f.tank.Total}/{f.cap}"))}");
         }
         foreach (var l in sim.Wheels.List) says.AppendLine($"Турбина @{l.center.x / 2:0},{l.center.y / 2:0} r{l.radius / 2:0}: {l.Rpm:0.0} об/мин{(l.dynamo != 0 ? $", динамо {l.watts:0} Вт" : "")}");
-        foreach (var n in power.Nets) says.AppendLine($"сеть: может {n.could:0} Вт, просят {n.asked:0}, запас {n.stored:0}/{n.room:0} Дж");
+        foreach (var n in power.Nets) says.AppendLine($"сеть {PowerSystem.LevelText(n.level)}: может {n.could:0} Вт, просят {n.asked:0}, теряется {n.lost:0.0}, запас {n.stored:0}/{n.room:0} Дж");
+        foreach (var l in power.Wires) if (l.Load > 0.5f) says.AppendLine($"провод ({MaterialDB.Names[l.mat]}) @{l.from.x / 2:0},{l.from.y / 2:0} → {l.to.x / 2:0},{l.to.y / 2:0}: {l.amps:0.0} А, загрузка {l.Load * 100f:0}%, нагрев {l.heat * 100f:0}%");
+        foreach (var m in machines.List) if (m.trafo != null) says.AppendLine($"трансформатор @{m.origin.x},{m.origin.y}: {Plain(machines.TrafoStatus(m))}");
+        foreach (var p in power.Poles) if (p.sw != null) says.AppendLine($"выключатель @{p.pos.x},{p.pos.y}: {(p.sw.Closed ? "замкнут" : p.sw.tripped ? "сработал" : "разомкнут")}, {p.sw.amps:0.0} А");
         foreach (var u in pipes.Pumps) says.AppendLine($"Насос @{u.at.x},{u.at.y}: {(!u.busy ? "поднимать нечего" : u.Runs ? "работает" : "стоит")}, ток {u.Power * 100f:0}%, берёт {u.Wants * u.Power:0} Вт");
         if (lamps.List.Count > 0) says.AppendLine($"ламп {lamps.List.Count}, горят {lamps.List.Count(l => l.Lit)}");
         if (what == "ups") foreach (var u in ups.List) says.AppendLine($"  {u.id}: {u.name} {u.level}/{u.max}{(u.Maxed ? "" : $" цена {u.Price}")}{(u.Unlocked ? "" : " (закрыт)")}{(web.Open ? $" @{web.NodeRect(u).center * Ui.Scale}" : "")}");

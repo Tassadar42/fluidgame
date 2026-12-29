@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using UnityEngine;
 
 // How sensors, logic and signal wires look, and the panel of a device.
@@ -254,7 +255,11 @@ public partial class SignalSystem
                 if (names.Length == 0) { Text("<color=#ff7a6a>Смотрит в пустоту: наведите на механизм</color>"); break; }
                 s.mode = Mathf.Clamp(s.mode, 0, names.Length - 1);
                 Text($"{NameOf(d.seen)}, сейчас {names[s.mode]}: <b>{Num(d.read)}</b>");
-                if (names.Length > 1) s.mode = Pick(s.mode, names);
+                for (int from = 0; from < names.Length && names.Length > 1; from += 3)
+                {
+                    int pick = Pick(s.mode - from, new System.ArraySegment<string>(names, from, Mathf.Min(3, names.Length - from)).ToArray());
+                    if (pick != s.mode - from) { Look(d, d.seen, from + pick); break; }
+                }
                 if (s.mode == 1 && d.seen is Machine m && m.kind == MachineKind.Storage)
                 {
                     int at = System.Array.IndexOf(MachineSystem.StorageItems, s.item), n = MachineSystem.StorageItems.Length;
@@ -264,7 +269,7 @@ public partial class SignalSystem
                     s.item = at < 0 ? 0 : MachineSystem.StorageItems[at];
                     y += 28;
                 }
-                Marks(s, 1f, 0f, 100000f, "");
+                Marks(s, names[s.mode].EndsWith(", А") ? 0.1f : 1f, 0f, 100000f, "");
                 break;
             }
             case DeviceKind.Siren:

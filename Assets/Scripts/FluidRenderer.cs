@@ -90,6 +90,7 @@ public class FluidRenderer : IDisposable
             cs.SetBuffer(k, "Mats", sim.Mats);
             cs.SetBuffer(k, "CellMat", sim.CellMat);
             cs.SetBuffer(k, "CellTemp", sim.CellTemp);
+            cs.SetBuffer(k, "Flux", sim.Flux);
             cs.SetBuffer(k, "CellFlags", sim.CellFlags);
             cs.SetBuffer(k, "Wheels", sim.WheelBuf);
             cs.SetBuffer(k, "SkyMax", sim.SkyMax);
@@ -279,6 +280,7 @@ public class FluidRenderer : IDisposable
         cs.SetInt("OutW", width);
         cs.SetInt("OutH", height);
         cs.SetInt("ViewMode", viewMode);
+        cs.SetInt("Reactors", sim.Fission > 0.5f ? 1 : 0);
         cs.SetInt("WheelCount", sim.Wheels.Count);
         cs.SetFloat("GlowStrength", GlowStrength);
         cs.SetFloat("LightGain", LightGain);

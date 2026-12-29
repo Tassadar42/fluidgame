@@ -57,11 +57,10 @@ public class WorldGen
         rng = new System.Random(seed);
         Hills();
         for (int k = 0; k < cfg.lakes.count; k++) Dig(k);
-        Gentle();
         foreach (var b in bowls) Level(b);
         Tops();
         for (int x = 0; x < surface.Length; x++) surface[x] = top[x / Cube] * Cube;     // exactly the edge of the cubes: grass is drawn by it
-        rock[Mat.Stone] = rock[Mat.LooseDirt] = rock[Mat.Basalt] = true;
+        rock[Mat.Stone] = rock[Mat.Dirt] = rock[Mat.Basalt] = true;
         foreach (var s in cfg.strata) rock[s.mat] = true;
         Parallel.For(0, W, Column);
         foreach (var l in LakeList) { Bed(l); Spout(l); }
@@ -81,7 +80,6 @@ public class WorldGen
         foreach (var d in cfg.deposits) Fill(d);
         foreach (var p in cfg.pockets) Fill(p);
         for (int k = 0; k < cfg.lava.count; k++) Magma(k);
-        Shore();
     }
 
     // ------------------------------------------------------------ surface
@@ -133,38 +131,6 @@ public class WorldGen
         }
         bowls.Add(new Bowl { x = best, half = half, deep = deep, rim = rim });
     }
-
-    /// The ground is loose: nowhere may it be steeper than one cube to a cube, or it runs down as soon as the world starts.
-    void Gentle()
-    {
-        Tops();
-        for (int x = 1; x < W; x++) Lower(x, x - 1);
-        for (int x = W - 2; x >= 0; x--) Lower(x, x + 1);
-        void Lower(int x, int by)
-        {
-            if (top[x] <= top[by] + 1) return;
-            top[x] = top[by] + 1;
-            surface[2 * x] = surface[2 * x + 1] = top[x] * Cube;
-        }
-    }
-
-    const int Lining = 2;
-    /// Loose ground around a cave is stone: its roof, walls and floor hold, and nothing moves in a new world.
-    void Shore() => Parallel.For(0, W, x =>
-    {
-        for (int y = 0; y < top[x]; y++)
-        {
-            if (mats[y * W + x] != Mat.LooseDirt) continue;
-            for (int dy = -Lining; dy <= Lining; dy++)
-            for (int dx = -Lining; dx <= Lining; dx++)
-            {
-                int cx = x + dx, cy = y + dy;
-                if (cx < 0 || cx >= W || cy < 0 || cy >= top[cx] || mats[cy * W + cx] != 0) continue;
-                mats[y * W + x] = Mat.Stone;
-                dx = dy = Lining;
-            }
-        }
-    });
 
     /// Fills a bowl up to the lower of its two banks, once all of them are dug: a neighbour may have cut into one.
     void Level(Bowl b)
@@ -244,13 +210,13 @@ public class WorldGen
             if (d < dirtDepth)
             {
                 // topsoil: mostly dirt with a few rocks poking through
-                m = d > 3 && N(x * 0.07f + 11f, y * 0.07f + 40f) > 0.72f ? (uint)Mat.Stone : (uint)Mat.LooseDirt;
+                m = d > 3 && N(x * 0.07f + 11f, y * 0.07f + 40f) > 0.72f ? (uint)Mat.Stone : (uint)Mat.Dirt;
             }
             else
             {
                 // dirt thins out with depth: stone and dirt interleave, then stone with dirt pockets
                 float dirtT = Mathf.Lerp(0.42f, 0.74f, Mathf.Clamp01((d - dirtDepth) / 60f));
-                m = N(x * 0.035f + 200f, y * 0.035f + 200f) > dirtT ? (uint)Mat.LooseDirt : (uint)Mat.Stone;
+                m = N(x * 0.035f + 200f, y * 0.035f + 200f) > dirtT ? (uint)Mat.Dirt : (uint)Mat.Stone;
                 int k = tops.Length - 1;
                 while (k >= 0 && d < tops[k]) k--;
                 if (k >= 0) m = (uint)cfg.strata[k].mat;

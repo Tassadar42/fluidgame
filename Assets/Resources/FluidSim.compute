@@ -57,6 +57,8 @@
 #pragma kernel ConvertListK
 #pragma kernel ConveyorK
 #pragma kernel BurnK
+#pragma kernel NeutronK
+#pragma kernel FissionK
 #pragma kernel PortK
 #pragma kernel SinkK
 #pragma kernel SpoutK
@@ -73,6 +75,7 @@
 #pragma kernel RestGrid
 #pragma kernel CopyBlockK
 #pragma kernel ArcK
+#pragma kernel DriveK
 #pragma kernel WheelK
 
 #include "SimCommon.hlsl"
@@ -100,12 +103,18 @@ RWStructuredBuffer<float2> VelOut;
 RWStructuredBuffer<uint> Pending;
 RWStructuredBuffer<uint> Rank;
 RWStructuredBuffer<uint> PBucket;
-RWStructuredBuffer<uint> Counters;      // [0] particles in array, [1] live count after sort
+RWStructuredBuffer<uint> Counters;      // [0] particles in array, [1] live count after sort, [2] active tiles, [3] of them with neutrons
 RWBuffer<uint> DispatchArgs;            // indirect args for per-particle kernels
 StructuredBuffer<MatProps> Mats;
 StructuredBuffer<float2> Reactions;     // [a*MAT_COUNT+b] = (product for a, probability per substep); y > 0: the two mix
 RWStructuredBuffer<uint> CellMat;
 RWStructuredBuffer<float> CellTemp;
+RWStructuredBuffer<float2> Flux;        // per cube: neutrons, power of a cube of fuel (see NeutronK)
+StructuredBuffer<float2> FluxR;
+RWStructuredBuffer<uint> TileFuel;      // per tile: bit 0 there is fuel in it, bit 1 it is in FuelTiles
+RWStructuredBuffer<uint> FuelTiles;     // the tiles with neutrons: with fuel in them or next to one with it
+StructuredBuffer<uint> FuelTilesR;
+RWBuffer<uint> FuelDispatch;
 RWStructuredBuffer<uint> BucketCount;
 RWStructuredBuffer<uint> BucketStart;
 RWStructuredBuffer<int> HeatAccum;      // per cube, 8 channels (see HeatDeposit)
@@ -178,6 +187,9 @@ RWStructuredBuffer<float4> CoolResult;  // per cooler: the two plates' temperatu
 struct Bolt { int2 at, dir; int mode; uint mat, flags; };      // see GateK
 StructuredBuffer<Bolt> BoltList;
 RWStructuredBuffer<uint> BoltResult;    // per bolt: 1 if it has moved
+struct Drive { int2 at, dir; int ext, mode; uint mat, flags, lanes, load, wet; };      // see DriveK
+StructuredBuffer<Drive> DriveList;
+RWStructuredBuffer<uint> DriveResult;   // per drive: bit 0 it has moved, bits 1-2 why not, from bit 4 on the load of each lane, 6 bits each
 struct Sense { int2 at; int side; uint solid; uint2 mask; };   // see SenseK
 StructuredBuffer<Sense> SenseList;
 RWStructuredBuffer<float2> SenseResult; // per sensor: temperature at its point, cubes around it that hold what it looks for
@@ -433,7 +445,7 @@ void CollideWheel(int w, inout float2 pos, inout float2 v, float mass, bool gas)
         // (our particles cannot slip around a thin blade within one substep): it brakes the wheel less
         if (gas && tq * wh.omega < 0) tq *= GasSweep;
         if (!gas) tq *= LiquidPush;
-        InterlockedAdd(WheelTorque[w], (int)(tq * TORQUE_SCALE));
+        InterlockedAdd(WheelTorque[w], (int)(tq * wh.push * TORQUE_SCALE));
     }
 }
 
@@ -442,6 +454,7 @@ void CollideWheel(int w, inout float2 pos, inout float2 v, float mass, bool gas)
 RWStructuredBuffer<Wheel> WheelsRW;
 float WheelMass, WheelFriction, WheelStatic;
 float4 WheelLoad[16];       // x: torque of what the wheel drives, it only brakes; y: more friction (a dynamo), 1/s
+#define WHEEL_SLOW 0.15     // rad/s
 #define WHEEL_KICK 0.0375   // rad/s a substep: single heavy hits (water drops) must not fling a light wheel
 
 [numthreads(16, 1, 1)]
@@ -453,11 +466,13 @@ void WheelK(uint3 id : SV_DispatchThreadID)
     if (w >= (uint)WheelCount) return;
     Wheel wh = WheelsRW[w];
     float r3 = wh.radius * wh.radius * wh.radius - wh.hub * wh.hub * wh.hub;
-    float inertia = max(1.0, WheelMass * wh.bladeCount * 2.0 * wh.halfThick * r3 / 3.0 * 0.25);
+    float inertia = max(1.0, WheelMass * wh.bladeCount * 2.0 * wh.halfThick * r3 / 3.0 * 0.25) * wh.heavy;
     // blade tips stay below ~0.7 cells a substep, so particles cannot tunnel through
     float top = 120.0 / max(10.0, wh.radius);
     float om = clamp(wh.omega + clamp(push / inertia, -WHEEL_KICK, WHEEL_KICK), -top, top) * exp(-(WheelFriction + WheelLoad[w].y) * DeltaTime);
-    float brake = (WheelStatic + WheelLoad[w].x / inertia) * DeltaTime;
+    // bearings of a heavy shaft stick while it hardly turns and run easily once it does
+    float grip = 1.0 + (wh.stiff - 1.0) * exp(-om * om / (WHEEL_SLOW * WHEEL_SLOW));
+    float brake = (WheelStatic * grip + WheelLoad[w].x / inertia) * DeltaTime;
     om = abs(om) <= brake ? 0.0 : om - sign(om) * brake;
     WheelsRW[w].omega = om;
     WheelsRW[w].angle = frac((wh.angle + om * DeltaTime) / 6.2831853) * 6.2831853;
@@ -1121,6 +1136,7 @@ void AirVelocityK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     AirVelB[i] = un;
 }
 
+#define AIR_HOTTEST 10000.0     // above what a reactor gets to: at less, the air at it would swallow heat without end
 // donor-cell transport of air mass and heat (energy = mass * T is conserved). T is counted from the rest temperature of the
 // place: a draught through a shaft would otherwise carry the surface's warmth down and keep all of its tiles awake.
 [numthreads(TILE, TILE, 1)]
@@ -1158,7 +1174,7 @@ void AirAdvectK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     float rn = r - mOut;
     float Tn = rn > 0.02 ? (r * T - eOut) / rn : T;
     AirRhoB[i] = max(rn, 0.02);
-    AirTB[i] = clamp(Tn + rest, -100.0, 3000.0);
+    AirTB[i] = clamp(Tn + rest, -100.0, AIR_HOTTEST);
 }
 
 [numthreads(TILE, TILE, 1)]
@@ -1171,16 +1187,17 @@ void AirCommitK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 
 // Decides which tiles stay awake: anything away from ambient, moving air, particles. A tile that goes
 // to sleep has its air snapped to rest at ambient, so sleeping air needs no simulation at all.
-groupshared uint gBusy;
+groupshared uint gBusy, gFuel;
 
 [numthreads(TILE, TILE, 1)]
 void AirFinishK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gi : SV_GroupIndex)
 {
-    if (gi == 0) gBusy = 0;
+    if (gi == 0) { gBusy = 0; gFuel = 0; }
     GroupMemoryBarrierWithGroupSync();
     int2 q = TileCube(gid, gtid);
     uint i = (uint)CubeIndex(q);
     uint m = CellMatR[i];
+    if (m != 0 && Mats[m].fission > 0.0) InterlockedOr(gFuel, 1u);
     float T = CellTemp[i], rest = RestT(q);
     bool busy;
     if (m != 0) busy = abs(T - rest) > 1.0;
@@ -1192,13 +1209,13 @@ void AirFinishK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gi :
     if (busy) InterlockedOr(gBusy, 1u);
     GroupMemoryBarrierWithGroupSync();
     uint t = ActiveTilesR[gid.x];
-    if (gi == 0) { TileKeep[t] = gBusy; TileMark[t] = 0; }
+    if (gi == 0) { TileKeep[t] = gBusy | (gFuel & ~TileFuel[t]); TileMark[t] = 0; TileFuel[t] = (TileFuel[t] & 2u) | gFuel; }      // new fuel: awake until NeutronK has seen it
     if (gBusy == 0 && m == 0) { AirRho[i] = 1.0; AirVel[i] = 0; CellTemp[i] = rest; }
 }
 
 // ---------------------------------------------------------------- active tiles
 [numthreads(1, 1, 1)]
-void TileReset(uint3 tid : SV_DispatchThreadID) { Counters[2] = 0; }
+void TileReset(uint3 tid : SV_DispatchThreadID) { Counters[2] = 0; Counters[3] = 0; }
 
 [numthreads(64, 1, 1)]
 void TileBuild(uint3 tid : SV_DispatchThreadID)
@@ -1206,7 +1223,7 @@ void TileBuild(uint3 tid : SV_DispatchThreadID)
     uint t = tid.x;
     if (t >= (uint)(TilesW * TilesH)) return;
     int2 tc = int2(t % (uint)TilesW, t / (uint)TilesW);
-    uint act = 0;
+    uint act = 0, fuel = 0;
     for (int dy = -1; dy <= 1; dy++)
     for (int dx = -1; dx <= 1; dx++)
     {
@@ -1214,6 +1231,7 @@ void TileBuild(uint3 tid : SV_DispatchThreadID)
         if (n.x < 0 || n.y < 0 || n.x >= TilesW || n.y >= TilesH) continue;
         uint k = (uint)(n.y * TilesW + n.x);
         act |= TileMark[k] | TileKeep[k];      // neighbours of busy tiles too, so heat and air can flow out
+        fuel |= TileFuel[k] & 1u;
     }
     TileAct[t] = act;
     if (act != 0)
@@ -1221,6 +1239,13 @@ void TileBuild(uint3 tid : SV_DispatchThreadID)
         uint idx;
         InterlockedAdd(Counters[2], 1u, idx);
         ActiveTiles[idx] = t;
+        uint had = TileFuel[t];
+        if ((fuel | (had & 2u)) != 0u)         // once more after the fuel has gone: to clear what is left
+        {
+            InterlockedAdd(Counters[3], 1u, idx);
+            FuelTiles[idx] = t;
+            TileFuel[t] = (had & 1u) | fuel << 1;
+        }
     }
 }
 
@@ -1230,6 +1255,9 @@ void TileArgsK(uint3 tid : SV_DispatchThreadID)
     TileDispatch[0] = Counters[2];
     TileDispatch[1] = 1;
     TileDispatch[2] = 1;
+    FuelDispatch[0] = Counters[3];
+    FuelDispatch[1] = 1;
+    FuelDispatch[2] = 1;
 }
 
 [numthreads(THREADS, 1, 1)]
@@ -1266,6 +1294,7 @@ void ResetAir(uint3 tid : SV_DispatchThreadID)
     AirP[i] = 0;
     AirPart[i] = 0;
     CellFlags[i] = 0;
+    Flux[i] = 0;
 }
 
 // How fast a particle of water at p dries away, as a multiple of what a lone drop does at 20 degrees:
@@ -1844,13 +1873,17 @@ void StatsParticles(uint3 tid : SV_DispatchThreadID)
     if (id == 0) StatsBuf[2 * MAT_COUNT] = (int)Counters[2];
 }
 
-// Trouble by zones of ZONE x ZONE cubes (FluidSim.Zone): five numbers for what = 0, built cubes on fire, and five for 1,
-// goods afloat over a belt: how many, and the box around them (least x, y, greatest x, y within the zone).
+// Trouble by zones of ZONE x ZONE cubes (FluidSim.Zone): five numbers for what = 0, built cubes on fire, five for 1,
+// goods afloat over a belt, five for 2, fuel of a reactor that is too hot: how many, and the box around them (least x, y, greatest x, y within the zone).
+#define HARD_TO_LIGHT 1000.0    // what needs more than this (graphite) does not catch fire by touch (MaterialDB.IsFuel)
+// Really on fire: the flame of a burner sets metal and graphite alight too, only for its looks.
+bool Alight(MatProps mp, float T) { return mp.igniteT > 0 && (mp.igniteT < HARD_TO_LIGHT || T > 0.7 * mp.igniteT); }
 #define ZONE 64
+#define FUEL_HOT 2800.0         // graphite is not far from burning (Watch.cs)
 void ZoneAdd(int2 q, int what)
 {
     int2 z = q / ZONE, in0 = q % ZONE;
-    int b = 2 * MAT_COUNT + 4 + (z.y * ((CubesW + ZONE - 1) / ZONE) + z.x) * 10 + what * 5;
+    int b = 2 * MAT_COUNT + 4 + (z.y * ((CubesW + ZONE - 1) / ZONE) + z.x) * 15 + what * 5;
     InterlockedAdd(StatsBuf[b], 1);
     InterlockedMin(StatsBuf[b + 1], in0.x);
     InterlockedMin(StatsBuf[b + 2], in0.y);
@@ -1888,7 +1921,12 @@ void StatsCells(uint3 tid : SV_DispatchThreadID)
     MatProps mp = Mats[m];
     uint f = CellFlagsR[id];
     // a burner sets metal alight too, only for its looks: it has no igniteT
-    if ((f & (CELL_BUILT | CELL_BURNING)) == (CELL_BUILT | CELL_BURNING) && mp.igniteT > 0) ZoneAdd(q, 0);
+    if ((f & (CELL_BUILT | CELL_BURNING)) == (CELL_BUILT | CELL_BURNING) && Alight(mp, CellTemp[id])) ZoneAdd(q, 0);
+    if (mp.fission > 0.0)
+    {
+        InterlockedAdd(StatsBuf[2 * MAT_COUNT + 3], (int)(FluxR[id].y * 100.0));
+        if (CellTemp[id] > FUEL_HOT) ZoneAdd(q, 2);
+    }
     if ((mp.flags & FLAG_POWDER) && AfloatOverBelt(q, mp.mass)) ZoneAdd(q, 1);
 }
 
@@ -1928,6 +1966,10 @@ void Probe(uint3 tid : SV_DispatchThreadID)
         }
     ProbeBuf[6] = (float)near;
     ProbeBuf[7] = T;
+    ProbeBuf[8] = FluxR[i].x;
+    ProbeBuf[9] = FluxR[i].y;
+    ProbeBuf[10] = m != 0u && Mats[m].fission > 0.0 ? (float)(f >> BURN_SHIFT & 255u) / 255.0 : 0.0;
+    ProbeBuf[11] = 0;
 }
 
 // ---------------------------------------------------------------- player tools and machines
@@ -1937,6 +1979,10 @@ uint MaskBit(uint2 t)
     uint word = bit < 32u ? BuildMaskLo : BuildMaskHi;
     return (word >> (bit & 31u)) & 1u;
 }
+
+// Machines and the hook only count cubes. So that nobody makes fresh fuel of half used by passing it through a storage, as
+// many of such cubes as are used up come out as spent.
+bool UsedUp(uint m, uint flags, uint i) { return Mats[m].fission > 0.0 && Rand01(i * 1597u + FrameSeed + 53u) * 255.0 < (float)(flags >> BURN_SHIFT & 255u); }
 
 void ClearCube(uint i)
 {
@@ -1996,7 +2042,7 @@ void MineK(uint3 tid : SV_DispatchThreadID)
         InterlockedAdd(OpBuf[OpSlot * OP_STRIDE + m], 1);
         InterlockedMax(OpBuf[OpSlot * OP_STRIDE], (int)CellTemp[i]);
         InterlockedAdd(OpBuf[OpSlot * OP_STRIDE + MAT_COUNT], (int)CellTemp[i]);
-        if ((CellFlags[i] & CELL_BURNING) != 0u && Mats[m].igniteT > 0) InterlockedAdd(OpBuf[OpSlot * OP_STRIDE + MAT_COUNT + m], 1);     // not metal in the flame of a burner
+        if ((CellFlags[i] & CELL_BURNING) != 0u && Alight(Mats[m], CellTemp[i])) InterlockedAdd(OpBuf[OpSlot * OP_STRIDE + MAT_COUNT + m], 1);     // not metal in the flame of a burner
         return;
     }
     else if (ToolMode == 6)
@@ -2035,6 +2081,7 @@ void GrabK(uint3 tid : SV_DispatchThreadID)
     if (!InCubes(q) || !InBrush(q)) return;
     uint i = (uint)CubeIndex(q);
     if (CellMat[i] != ToolMat || !(Mats[ToolMat].flags & FLAG_POWDER)) return;
+    if ((uint)OpBuf[OpSlot * OP_STRIDE] < GrabCap && UsedUp(ToolMat, CellFlags[i], i)) { CellMat[i] = (uint)Mats[ToolMat].spentTo; CellFlags[i] = 0; return; }
     int prev;
     InterlockedAdd(OpBuf[OpSlot * OP_STRIDE], 1, prev);
     if ((uint)prev >= GrabCap) return;
@@ -2302,7 +2349,7 @@ void PortK(uint3 tid : SV_DispatchThreadID)
             {
                 uint orig;     // two ports may face the same cube: only one of them takes it
                 InterlockedCompareExchange(CellMat[j], m, 0u, orig);
-                if (orig == m) { CellTemp[j] = RestT(o2); CellFlags[j] = 0; AirRho[j] = 1.0; res = m; TileKeep[TileOfCube(o2)] = 1; }
+                if (orig == m) { res = UsedUp(m, CellFlags[j], j) ? (uint)Mats[m].spentTo : m; CellTemp[j] = RestT(o2); CellFlags[j] = 0; AirRho[j] = 1.0; TileKeep[TileOfCube(o2)] = 1; }
             }
         }
     }
@@ -2457,13 +2504,14 @@ void LevelK(uint3 gid : SV_GroupID)
 }
 
 // Copies the block BrushMinX/Y, BrushW/H out, so that the CPU reads just that and not whole rows of the world.
-// Bit 31 of the flags (FluidSim.BlockWet): liquid stands there.
+// Bit 31 of the flags (FluidSim.BlockWet): liquid or gas stands there; bit 30 of an empty cube (BlockGas): it is gas.
 [numthreads(8, 8, 1)]
 void CopyBlockK(uint3 tid : SV_DispatchThreadID)
 {
     if (tid.x >= (uint)BrushW || tid.y >= (uint)BrushH) return;
     uint i = (uint)CubeIndex(int2(BrushMinX, BrushMinY) + int2(tid.xy));
-    BlockOut[tid.y * (uint)BrushW + tid.x] = uint2(CellMat[i], CellFlags[i] | (AirPart[i].x > DROP_WET ? 1u << 31 : 0u));
+    float4 a = AirPart[i];
+    BlockOut[tid.y * (uint)BrushW + tid.x] = uint2(CellMat[i], CellFlags[i] | (a.x > DROP_WET ? (1u << 31) | (CellMat[i] == 0u && frac(a.w) <= 0.001 ? 1u << 30 : 0u) : 0u));
 }
 
 // ---------------------------------------------------------------- weather
@@ -2526,6 +2574,9 @@ void SightK(uint3 tid : SV_DispatchThreadID)
     }
     [loop] for (uint k = 0; k < ScanCount; k++)
         if (q.x >= Scans[k].x && q.x < Scans[k].y && q.y >= Scans[k].z && q.y < Scans[k].w) { lamp = max(lamp, 5.0); break; }
+    // a reactor at work is seen through its walls, and so is what glows of the player's own
+    if (Mats[m].fission > 0.0 && FluxR[i].y > 0.05) lamp = max(lamp, 9.0);
+    else if (solid && CellTemp[i] > 700.0 && (CellFlagsR[i] & CELL_BUILT) != 0u) lamp = max(lamp, 4.0);
     float t = solid ? (m == MAT_LEAVES ? 0.64 : 0.3025) : AirPart[i].x > 0.5 ? 0.72 : 0.94;     // a cube is two cells of LightStep
     uint now = PackSight(max(sun4 * t, sun8 * pow(t, 1.414)), day, lamp);
     if (now != old) Reveal[i] = now;
@@ -2649,6 +2700,117 @@ void Smoulder(int2 q, uint i, uint f, MatProps mp, float T)
     CellFlags[i] = 0;
 }
 
+// ---------------------------------------------------------------- neutrons (docs/PLAN6.md)
+// Not a chain of particles but a field on the cubes: how many neutrons there are in each. They spread to the neighbours and
+// are swallowed on the way (MatProps.neutronPass, neutronLoss): 5 to 8 cubes through air, 3 through water, 2 or 3 through
+// stone and metal; graphite swallows next to nothing, so most of them come back out of it into the fuel. The field is always
+// near its balance, so two sweeps a step over the few tiles around the fuel are enough. Red and black cubes take turns.
+#define AIR_LOSS 0.02
+#define WATER_LOSS 0.10
+#define NEUTRON_RELAX 1.5
+int NeutronTurn;
+
+float2 Through(uint i)
+{
+    uint m = CellMatR[i];
+    if (m != 0u) return float2(Mats[m].neutronPass, Mats[m].neutronLoss);
+    float4 p = AirPartR[i];
+    float wet = p.w >= 1.0 ? floor(p.w) * frac(p.w) * 32.0 / PartPerCube : 0.0;     // weight of the liquid, water = 1; gas has none
+    return float2(1.0, AIR_LOSS + WATER_LOSS * min(wet, 2.0));
+}
+
+int2 FuelCube(uint3 gid, uint3 gtid) { uint t = FuelTilesR[gid.x]; return int2(t % (uint)TilesW, t / (uint)TilesW) * TILE + int2(gtid.xy); }
+
+[numthreads(TILE, TILE, 1)]
+void NeutronK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
+    int2 q = FuelCube(gid, gtid);
+    if (((q.x + q.y) & 1) != NeutronTurn) return;
+    uint i = (uint)CubeIndex(q);
+    if ((TileFuel[FuelTilesR[gid.x]] & 2u) == 0u) { Flux[i] = 0; return; }
+    float2 me = Through(i);
+    float into = Flux[i].y, all = me.y;
+    for (int k = 0; k < 4; k++)
+    {
+        int2 n = q + N4[k];
+        if (!InCubes(n)) continue;
+        uint j = (uint)CubeIndex(n);
+        float o = Through(j).x, c = 2.0 * me.x * o / (me.x + o);
+        into += c * Flux[j].x;
+        all += c;
+    }
+    float had = Flux[i].x, now = max(had + NEUTRON_RELAX * (into / all - had), 0.0);
+    if (abs(now - had) > 0.002 * now && now > 1e-4) TileKeep[TileOfCube(q)] = 1u;        // a wall of graphite has just come near: see where that leads
+    Flux[i].x = now < 1e-7 ? 0.0 : now;
+}
+
+// Fuel swallows neutrons and splits: every one gives `fission` new ones, up to FissionSlow more where graphite is near to
+// slow them down, fewer the hotter it is. That last thing is what stops a reactor: it settles at the temperature at which
+// each neutron leaves just one, and the more heat is taken from it, the harder it works. Its power follows within seconds,
+// not at once (in life a share of the neutrons is late), so there is time to pull the rods. It falls faster than it rises,
+// or the heat would swing far past its mark.
+float FissionSlow, FissionHot, FissionHeat, FissionLife, FissionRise, FissionFall;
+#define FISSION_SEED 0.001      // there is always a stray neutron to begin with
+#define FISSION_QUIET 0.02      // below this it gives no heat and may sleep: a small heap costs nothing
+#define FISSION_MOST 4.0
+#define SLOW_REACH 5            // cubes from which graphite still helps
+#define SLOW_NEED 3.0           // seen so much of it (a flat wall next to a cube is 3), there is no more to gain
+#define SPENT_STEP 8u           // of 255: few big steps, so that the cubes are used up one by one and not all at once
+#define SPENT_DULL 0.15
+
+float Slowed(int2 q)
+{
+    float sum = 0;
+    for (int k = 0; k < 8; k++)
+        for (int s = 1; s <= SLOW_REACH; s++)
+        {
+            int2 n = q + N8[k] * s;
+            if (!InCubes(n)) break;
+            uint m = CellMat[CubeIndex(n)];
+            if (m == 0u || Mats[m].moderates <= 0.0) continue;
+            sum += Mats[m].moderates * (1.0 - (float)(s - 1) / SLOW_REACH);
+            break;
+        }
+    return saturate(sum / SLOW_NEED);
+}
+
+[numthreads(TILE, TILE, 1)]
+void FissionK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
+    int2 q = FuelCube(gid, gtid);
+    uint i = (uint)CubeIndex(q);
+    uint m = CellMat[i];
+    MatProps mp = Mats[m];
+    if (m == 0u || mp.fission <= 0.0) { if (Flux[i].y != 0.0) Flux[i].y = 0.0; return; }
+    float P = Flux[i].y;
+    if (P == 0.0)           // has just fallen here: as those around it
+    {
+        float n = 0;
+        for (int k = 0; k < 4; k++)
+        {
+            if (!InCubes(q + N4[k])) continue;
+            float other = Flux[CubeIndex(q + N4[k])].y;
+            if (other > 0.0) { P += other; n += 1.0; }
+        }
+        P = n > 0.0 ? P / n : FISSION_SEED;
+        TileKeep[TileOfCube(q)] = 1u;
+    }
+    uint f = CellFlags[i];
+    float T = CellTemp[i], used = (float)(f >> BURN_SHIFT & 255u) / 255.0;
+    float gives = (mp.fission + FissionSlow * Slowed(q)) * (1.0 - SPENT_DULL * used) / (1.0 + max(T, 0.0) / FissionHot);
+    float change = gives * mp.neutronLoss * Flux[i].x + FISSION_SEED - P * (1.0 + P);
+    if (P > FISSION_QUIET || change > 0.01 * P) TileKeep[TileOfCube(q)] = 1u;
+    P = clamp(P + change * saturate(FrameTime / (change > 0.0 ? FissionRise : FissionFall)), 1e-6, FISSION_MOST);
+    Flux[i].y = P;
+    float work = max(P - FISSION_QUIET, 0.0);
+    if (work <= 0.0) return;
+    CellTemp[i] = T + work * FissionHeat * FrameTime / mp.heatCap;
+    if (Rand01(i * 2654435761u + FrameSeed * 5u + 211u) >= work * FrameTime / FissionLife * 255.0 / SPENT_STEP) return;
+    uint done = (f >> BURN_SHIFT & 255u) + SPENT_STEP;
+    if (done >= 255u) { CellMat[i] = (uint)mp.spentTo; done = 0u; Flux[i].y = 0.0; }
+    CellFlags[i] = (f & ~(255u << BURN_SHIFT)) | done << BURN_SHIFT;
+}
+
 [numthreads(TILE, TILE, 1)]
 void BurnK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 {
@@ -2665,7 +2827,7 @@ void BurnK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     }
     float T = CellTemp[i];
     bool lit = (f & CELL_BURNING) != 0u;
-    bool house = (f & CELL_BUILT) != 0u && !(mp.flags & FLAG_POWDER);
+    bool house = (f & CELL_BUILT) != 0u && !(mp.flags & FLAG_POWDER) && mp.igniteT < HARD_TO_LIGHT;
     if (T < (lit ? 0.8 * mp.igniteT : mp.igniteT) && !(house && CreepsOn(q, lit, i)))
     {
         if (lit) CellFlags[i] = f & ~CELL_BURNING;
@@ -2903,19 +3065,25 @@ int Gap(int2 q, int2 d)
     return -1;
 }
 
+// What is in cube a goes to the free cube b.
+void PutCube(int2 a, int2 b)
+{
+    uint i = (uint)CubeIndex(a), j = (uint)CubeIndex(b);
+    CellMat[j] = CellMat[i]; CellMat[i] = 0;
+    CellTemp[j] = CellTemp[i]; CellTemp[i] = RestT(a);
+    CellFlags[j] = CellFlags[i]; CellFlags[i] = 0;
+    float r = AirRho[j]; AirRho[j] = AirRho[i]; AirRho[i] = r;
+    TileKeep[TileOfCube(a)] = 1;
+    TileKeep[TileOfCube(b)] = 1;
+}
+
 void Shove(int2 q, int2 d, int n)
 {
     [loop] for (int k = n; k > 0; k--)
     {
         int2 a = q + d * (k - 1), b = q + d * k;
-        uint i = (uint)CubeIndex(a), j = (uint)CubeIndex(b);
-        CellMat[j] = CellMat[i]; CellMat[i] = 0;
-        CellTemp[j] = CellTemp[i]; CellTemp[i] = RestT(a);
-        CellFlags[j] = CellFlags[i]; CellFlags[i] = 0;
-        float r = AirRho[j]; AirRho[j] = AirRho[i]; AirRho[i] = r;
-        PushLiquid(i, j, a - b);
-        TileKeep[TileOfCube(a)] = 1;
-        TileKeep[TileOfCube(b)] = 1;
+        PutCube(a, b);
+        PushLiquid((uint)CubeIndex(a), (uint)CubeIndex(b), a - b);
     }
 }
 
@@ -2975,6 +3143,174 @@ void GateK(uint3 gid : SV_GroupID)
         }
     }
     BoltResult[gid.x] = ok;
+}
+
+// Drives (MachineSystem.RunDrives): a piston four lanes wide. `at` is the cube right before the case in lane 0; a lane is `ext`
+// cubes of shaft and then its load, the unbroken run of plain built cubes there, up to `load` of them (6 bits a lane). All
+// lanes go one cube on (mode 1) or back (-1) together or not at all. Mode 0 only looks, 2 takes the shaft away.
+// Loose cubes in the way go on ahead, else aside, else up beside the lanes. Liquid needs a way out that only the CPU can see
+// (MachineSystem.HasRoom): it says so with `wet`. Gas always finds one.
+#define LANES 4
+#define LOAD_MAX 32
+#define ASIDE 16
+#define SHAFT_PAID PackPaid(0.01, 0.5)      // melted, a shaft leaves next to nothing: its price is in the case. Also tells it from cases
+#define DRIVE_SOLID 1u
+#define DRIVE_FULL 2u
+#define DRIVE_WET 3u
+
+bool IsLoose(int2 q) { uint m = CellMat[CubeIndex(q)]; return m != 0u && (Mats[m].flags & FLAG_POWDER) != 0; }
+bool IsLoad(int2 q)
+{
+    if (!InCubes(q)) return false;
+    uint i = (uint)CubeIndex(q), m = CellMat[i], f = CellFlags[i];
+    return m != 0u && (Mats[m].flags & FLAG_POWDER) == 0 && (f & CELL_BUILT) != 0u && (f & (CELL_CONVEYOR | CELL_VALVE | CELL_HOUSING)) == 0u;
+}
+bool IsShaft(int2 q)
+{
+    uint i = (uint)CubeIndex(q), f = CellFlags[i];
+    return CellMat[i] != 0u && (f & CELL_HOUSING) != 0u && (f & CELL_VALVE) == 0u && (f & CELL_PAID) == SHAFT_PAID;
+}
+bool IsWet(int2 q) { float4 a = AirPart[CubeIndex(q)]; return CellMat[CubeIndex(q)] == 0u && a.x > DROP_WET && frac(a.w) > 0.001; }
+
+// Frees cube q beside the lanes: what is loose there goes on along `way`, or up from where there is room above.
+bool MakeRoom(int2 q, int2 way)
+{
+    bool done = false, shut = false;
+    int n = Gap(q, way);
+    if (n >= 0) { Shove(q, way, n); done = true; }
+    [loop] for (int j = 0; j < ASIDE && !done && !shut; j++)
+    {
+        int2 p = q + way * j;
+        shut = !InCubes(p) || !IsLoose(p);
+        if (shut) continue;
+        n = Gap(p, int2(0, 1));
+        if (n < 0) continue;
+        Shove(p, int2(0, 1), n);
+        Shove(q, way, j);
+        done = true;
+    }
+    return done;
+}
+
+// Takes the loose cube at q, in lane k of lo..hi, out of the way.
+bool Evict(int2 q, int k, int lo, int hi, int2 dir, int2 side, bool ahead)
+{
+    int n = ahead ? Gap(q, dir) : -1;
+    if (n > 0) { Shove(q, dir, n); return true; }
+    bool done = false;
+    [loop] for (int t = 0; t < 2 && !done; t++)
+    {
+        bool low = (k - lo < hi - k) == (t == 0);
+        int2 way = low ? -side : side, e = q + (low ? side * (lo - 1 - k) : side * (hi + 1 - k));
+        if (!MakeRoom(e, way)) continue;
+        if (IsLoose(q)) { PutCube(q, e); PushLiquid((uint)CubeIndex(q), (uint)CubeIndex(e), sign(q - e)); }
+        done = true;
+    }
+    return done;
+}
+
+[numthreads(1, 1, 1)]
+void DriveK(uint3 gid : SV_GroupID)
+{
+    Drive b = DriveList[gid.x];
+    int2 side = b.dir.x != 0 ? int2(0, 1) : int2(1, 0);
+    uint why = 0u;
+    int k, j;
+    if (b.mode == 2)
+    {
+        [loop] for (j = 0; j < LANES * (b.ext + 1); j++)
+        {
+            int2 q = b.at + side * (j % LANES) + b.dir * (j / LANES);
+            if (!InCubes(q) || !IsShaft(q)) continue;
+            ClearCube((uint)CubeIndex(q));
+            TileKeep[TileOfCube(q)] = 1;
+        }
+        DriveResult[gid.x] = 1u;
+        return;
+    }
+    int len[LANES] = { 0, 0, 0, 0 };
+    [loop] for (k = 0; k < LANES; k++)
+    {
+        int most = min((int)((b.load >> (6 * k)) & 63u), LOAD_MAX);
+        bool on = true;
+        [loop] for (j = 0; j < most && on; j++) { on = IsLoad(b.at + side * k + b.dir * (b.ext + j)); if (on) len[k]++; }
+    }
+    // the shaft is as wide as what it was put to
+    uint lanes = b.lanes;
+    if (b.ext == 0) { lanes = 0u; [loop] for (k = 0; k < LANES; k++) if (len[k] > 0) lanes |= 1u << k; if (lanes == 0u) lanes = 15u; }
+    int lo = LANES, hi = -1;
+    [loop] for (k = 0; k < LANES; k++) if ((lanes >> k) & 1u) { lo = min(lo, k); hi = k; }
+
+    if (b.mode > 0)
+    {
+        [loop] for (k = 0; k < LANES && why == 0u; k++)
+        {
+            if (!((lanes >> k) & 1u)) continue;
+            int2 q = b.at + side * k + b.dir * (b.ext + len[k]);
+            if (!InCubes(q) || !InCubes(q + b.dir) || (CellMat[CubeIndex(q)] != 0u && !IsLoose(q))) why = DRIVE_SOLID;
+        }
+        [loop] for (k = 0; k < 2 * LANES && why == 0u; k++)        // twice: what one lane shoves aside may land before another
+        {
+            int l = k % LANES;
+            if (!((lanes >> l) & 1u)) continue;
+            int2 q = b.at + side * l + b.dir * (b.ext + len[l]);
+            if (IsLoose(q) && !Evict(q, l, lo, hi, b.dir, side, true)) why = DRIVE_FULL;
+        }
+        [loop] for (k = 0; k < LANES && why == 0u; k++)
+        {
+            if (!((lanes >> k) & 1u)) continue;
+            int2 q = b.at + side * k + b.dir * (b.ext + len[k]);
+            if (CellMat[CubeIndex(q)] != 0u) why = DRIVE_FULL;
+            else if (b.wet == 0u && IsWet(q)) why = DRIVE_WET;
+        }
+        if (why == 0u)
+        {
+            [loop] for (k = 0; k < LANES; k++)
+            {
+                if (!((lanes >> k) & 1u)) continue;
+                // what flows there leaves it ahead or round the nearer edge that is open
+                int2 q = b.at + side * k + b.dir * (b.ext + len[k]), on = q + b.dir;
+                bool ahead = CellMat[CubeIndex(on)] == 0u;
+                int2 e0 = q + side * (lo - 1 - k), e1 = q + side * (hi + 1 - k);
+                bool open0 = InCubes(e0) && CellMat[CubeIndex(e0)] == 0u, open1 = InCubes(e1) && CellMat[CubeIndex(e1)] == 0u;
+                bool low = open0 && (!open1 || k - lo < hi - k);
+                AirPart[CubeIndex(q)] = float4(0, ahead ? b.dir : low ? -side : side, -1);
+            }
+            [loop] for (k = 0; k < LANES; k++)
+            {
+                if (!((lanes >> k) & 1u)) continue;
+                [loop] for (j = b.ext + len[k] - 1; j >= 0; j--) PutCube(b.at + side * k + b.dir * j, b.at + side * k + b.dir * (j + 1));
+                int2 q = b.at + side * k;
+                uint i = (uint)CubeIndex(q);
+                CellMat[i] = b.mat;
+                CellTemp[i] = CellTemp[CubeIndex(q - b.dir)];
+                CellFlags[i] = b.flags | SHAFT_PAID;
+                TileKeep[TileOfCube(q)] = 1;
+            }
+        }
+    }
+    else if (b.mode < 0)
+    {
+        // whatever has got into a gap that has melted into the shaft must not vanish in the case
+        [loop] for (k = 0; k < LANES && why == 0u; k++)
+        {
+            int2 q = b.at + side * k;
+            if (!((lanes >> k) & 1u) || CellMat[CubeIndex(q)] == 0u || IsShaft(q)) continue;
+            if (!IsLoose(q)) why = DRIVE_SOLID;
+            else if (!Evict(q, k, lo, hi, b.dir, side, false)) why = DRIVE_FULL;
+        }
+        [loop] for (k = 0; k < LANES && why == 0u; k++)
+        {
+            if (!((lanes >> k) & 1u)) continue;
+            int last = b.ext + len[k] - 1;
+            CellMat[CubeIndex(b.at + side * k)] = 0u;
+            [loop] for (j = 1; j <= last; j++) PutCube(b.at + side * k + b.dir * j, b.at + side * k + b.dir * (j - 1));
+            int2 q = b.at + side * k + b.dir * last;
+            ClearCube((uint)CubeIndex(q));
+            TileKeep[TileOfCube(q)] = 1;
+        }
+    }
+    DriveResult[gid.x] = (why == 0u && b.mode != 0 ? 1u : 0u) | why << 1 | (uint)len[0] << 4 | (uint)len[1] << 10 | (uint)len[2] << 16 | (uint)len[3] << 22;
 }
 
 // Sensors (SignalSystem.Sense): the temperature in cube `at` (of the liquid or steam in it, if there is any) and in how many cubes
@@ -3162,7 +3498,7 @@ void SnapTilesK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gi :
     SnapOut[p + P] = CellFlagsR[i] & ~CELL_BURNING;
     if (gKind != SNAP_WARM) return;
     SnapOut[p + 2u * P] = asuint(T);
-    SnapOut[p + 3u * P] = asuint(rho);
+    SnapOut[p + 3u * P] = CellMatR[i] != 0u && Mats[CellMatR[i]].fission > 0.0 ? asuint(FluxR[i].y) : asuint(rho);     // no air in a cube of fuel
     SnapOut[p + 4u * P] = asuint(v.x);
     SnapOut[p + 5u * P] = asuint(v.y);
 }
@@ -3198,5 +3534,6 @@ void UnsnapTilesK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gi
     if (kind != SNAP_WARM) return;
     CellTemp[i] = asfloat(SnapIn[p + 2u * P]);
     AirRho[i] = asfloat(SnapIn[p + 3u * P]);
+    if (SnapIn[p] != 0u && Mats[SnapIn[p]].fission > 0.0) { Flux[i] = float2(0, AirRho[i]); AirRho[i] = 1.0; }
     AirVel[i] = float2(asfloat(SnapIn[p + 4u * P]), asfloat(SnapIn[p + 5u * P]));
 }

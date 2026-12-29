@@ -33,7 +33,7 @@ public partial class MachineSystem
 {
     public const int KnifeW = N, KnifeH = 2 * N, RodW = N, RodH = 4 * N, RodLong = 3 * N;     // cubes
     public const int ArcReach = 6, CableReach = 80;
-    public const float ArcWatts = 80f, ArcHeat = 18000f, ArcT = 3000f, ArcLeast = 0.2f;       // for each arc; heat a second; below this share of its current it dies
+    public const float ArcWatts = 160f, ArcHeat = 18000f, ArcT = 3000f, ArcLeast = 0.2f;       // for each arc; heat a second; below this share of its current it dies
     public const float ArcMelt = 0.02f, ArcRadius = 7f;                                      // aluminium: chance a second of each particle this near (cubes) to an arc
     const float LookEvery = 1f;
     const int LookMargin = 40;
@@ -87,18 +87,18 @@ public partial class MachineSystem
     /// The arc eats the rod. False: it is used up and there is nothing to go on with.
     bool Feed(Machine knife, Machine rod, float dt)
     {
-        var e = rod.electrode;
-        int item = MaterialDB.ItemOf[rod.mat];
+        var e = WearOf(rod);
+        int stuff = StuffOf(rod), item = MaterialDB.ItemOf[stuff];
         if (e.empty)
         {
             if (Free() || TakeFromStorages(item, 1) > 0) e.empty = false;
             if (e.empty)
             {
-                rod.lacks = $"Электрод сгорел: на складах нет {(rod.mat == Mat.GraphiteRod ? "графита" : "нефтяного кокса")}";
+                rod.lacks = $"Электрод сгорел: на складах нет {(stuff == Mat.GraphiteRod ? "графита" : "нефтяного кокса")}";
                 return false;
             }
         }
-        float used = dt * knife.Power / RodLasts(rod.mat);
+        float used = dt * knife.Power / RodLasts(stuff);
         e.worn += used;
         knife.knife.spent += used;
         if (e.worn < 1f) return true;
@@ -152,6 +152,8 @@ public partial class MachineSystem
         // bodies of machines are insulated, but for the electrodes
         var rod = new bool[w * h];
         foreach (var m in rods) foreach (var c in m.Rect.allPositionsWithin) rod[At(c)] = true;
+        var drives = List.FindAll(m => m.drive != null && m.site == null);
+        foreach (var m in drives) foreach (var part in new[] { m.Rect, ShaftOf(m) }) foreach (var c in part.allPositionsWithin) if (r.Contains(c)) rod[At(c)] = true;
         bool Leads(int i) => MaterialDB.IsConductor((int)mats[i]) && ((flags[i] & (uint)BuildCatalog.FlagHousing) == 0u || rod[i]);
 
         var next = new Stack<int>();
@@ -199,15 +201,29 @@ public partial class MachineSystem
             }
             return found;
         }
-        foreach (var m in rods)
+        void FromRod(Machine m, List<Vector2Int> cubes)
         {
-            byte own = side[At(m.origin + new Vector2Int(1, 0))];
-            if (own == 0) continue;
+            byte own = side[At(cubes[0])];
+            if (own == 0) return;
             int least = int.MaxValue;
             var arc = new Arc { rod = m };
             bool any = false;
-            for (int y = 0; y < RodLong; y++) for (int x = 1; x <= 2; x++) any |= Best(m.origin + new Vector2Int(x, y), (byte)(3 - own), ref least, ref arc);
-            if (any && !s.arcs.Exists(o => o.rod != null && o.rod.Rect.Contains(arc.b) && arc.rod.Rect.Contains(o.b))) s.arcs.Add(arc);       // two rods share one
+            foreach (var c in cubes) any |= Best(c, (byte)(3 - own), ref least, ref arc);
+            if (any && !s.arcs.Exists(o => o.rod != null && cubes.Contains(o.b) && (o.rod.Rect.Contains(arc.b) || Carries(o.rod, arc.b)))) s.arcs.Add(arc);       // two rods share one
+        }
+        foreach (var m in rods)
+        {
+            var cubes = new List<Vector2Int>();
+            for (int y = 0; y < RodLong; y++) for (int x = 1; x <= 2; x++) cubes.Add(m.origin + new Vector2Int(x, y));
+            FromRod(m, cubes);
+        }
+        // coke or graphite carried by a drive is an electrode as well
+        foreach (var m in drives)
+        {
+            var cubes = new List<Vector2Int>();
+            for (int k = 0; k < DriveLanes; k++) foreach (var c in LoadOf(m, k).allPositionsWithin) if (r.Contains(c) && IsRod((int)mats[At(c)])) cubes.Add(c);
+            m.drive.carbon = cubes.Count > 0 ? (int)mats[At(cubes[0])] : 0;
+            if (cubes.Count > 0) FromRod(m, cubes);
         }
         if (s.arcs.Count == 0)
         {
@@ -247,11 +263,14 @@ public partial class MachineSystem
             for (int i = 0; i < D * D; i++)
             {
                 var q = lo + new Vector2Int(i % D, i / D);
-                if (!MaterialDB.IsConductor((int)mats[i]) || ((flags[i] & (uint)BuildCatalog.FlagHousing) != 0u && !List.Exists(o => o.electrode != null && o.Rect.Contains(q)))) continue;
+                if (!MaterialDB.IsConductor((int)mats[i]) || ((flags[i] & (uint)BuildCatalog.FlagHousing) != 0u && !List.Exists(o => (o.electrode != null && o.Rect.Contains(q)) || (o.drive != null && (o.Rect.Contains(q) || ShaftOf(o).Contains(q)))))) continue;
                 float d = Vector2.Distance((Vector2)q + Vector2.one * 0.5f, world / Cube);
                 if (d < least) { least = d; best = q; }
             }
             if (best == null) { AimNote = "Здесь нечему проводить ток: нужен металл, кокс или графит"; return; }
+            // what a drive carries goes away from under the cable: it is fixed to the case
+            var drive = List.Find(o => Carries(o, best.Value));
+            if (drive != null) best = drive.origin + Vector2Int.one;
             m.knife.at[cable] = best;
             m.knife.nextLook = 0f;
             AimNote = null;
@@ -374,7 +393,7 @@ public partial class MachineSystem
             if (m.knife == null || !Lit(m)) continue;
             foreach (var arc in m.knife.arcs)
             {
-                if (arc.rod != null && arc.rod.electrode.empty) continue;
+                if (arc.rod != null && WearOf(arc.rod).empty) continue;
                 Vector2 a = ((Vector2)arc.a + Vector2.one * 0.5f) * Cube, b = ((Vector2)arc.b + Vector2.one * 0.5f) * Cube;
                 var g = Gfx.ToGui(b);
                 float glow = 16f * Gfx.Ppc;
@@ -405,7 +424,7 @@ public partial class MachineSystem
     /// Arcs light up what is around them, as lamps do.
     void ArcEyes(List<Vector4> into)
     {
-        foreach (var m in List) if (m.knife != null && Lit(m)) foreach (var a in m.knife.arcs) if (a.rod == null || !a.rod.electrode.empty) into.Add(new Vector4(a.a.x, a.a.y - 1, 30f, 0f));
+        foreach (var m in List) if (m.knife != null && Lit(m)) foreach (var a in m.knife.arcs) if (a.rod == null || !WearOf(a.rod).empty) into.Add(new Vector4(a.a.x, a.a.y - 1, 30f, 0f));
     }
 
     // ------------------------------------------------------------ words and panels
@@ -424,6 +443,7 @@ public partial class MachineSystem
         string arcs = $"{s.arcs.Count} {Plural(s.arcs.Count, "дуга", "дуги", "дуг")}";
         if (!s.on) return $"Разомкнут. Включите — {(s.arcs.Count == 1 ? "загорится" : "загорятся")} {arcs}";
         if (m.Off) return "Выключен сигналом";
+        if (Current?.WrongLevel(m) is string volts) return Bad + volts + "</color>";
         if (m.Power < ArcLeast) return Bad + $"Мало тока: нужно {PowerSystem.Watts(KnifeWants(m))}, пришло {m.Power * 100f:0} %</color>";
         return $"{(s.arcs.Count == 1 ? "Горит" : "Горят")} {arcs}: самое горячее в дуге {s.temp:0} °C" + (m.Power < 0.98f ? $", тока {m.Power * 100f:0} %" : "");
     }
@@ -438,7 +458,7 @@ public partial class MachineSystem
         GUI.Label(new Rect(r.x + 10, r.y + 6, r.width - 20, 22), "<b>Рубильник</b>", title);
         GUI.Label(new Rect(r.x + 10, r.y + 30, r.width - 20, 36), KnifeStatus(m), small);
         GUI.Label(new Rect(r.x + 10, r.y + 66, r.width - 20, 20), n == null ? "<color=#ffc060>Ток не подведён: Электрика → Провод</color>" : $"Сеть: {PowerSystem.About(n)}", small);
-        GUI.Label(new Rect(r.x + 10, r.y + 86, r.width - 20, 20), $"<color=#aaa>Каждая дуга берёт {PowerSystem.Watts(ArcWatts)}</color>", small);
+        GUI.Label(new Rect(r.x + 10, r.y + 86, r.width - 20, 20), $"<color=#aaa>Каждая дуга берёт {PowerSystem.Watts(ArcWatts)} при {PowerSystem.LevelText(2)}</color>", small);
         float w = (r.width - 28f) / 2f;
         for (int k = 0; k < 2; k++)
         {

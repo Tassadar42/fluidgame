@@ -117,6 +117,7 @@ public class InfoOverlay
             var r = System.Array.Find(Recipes.Crusher, x => x.inMat[0] == now);
             if (now != 0) Put(r != null ? new Card().Icon(now, "").Text("→").Icon(r.outMat[0], "", 1.6f) : new Card().Icon(now, ""), whole, 0, 1);
         }
+        else if (m.trafo != null) Put(new Card().Text(m.trafo.why != Transformer.Why.None ? $"<color=#ffc060>{Transformer.Say(m.trafo.why)}</color>" : $"<color=#ffd070>{PowerSystem.Watts(Mathf.Abs(m.trafo.watts))}</color> из {PowerSystem.WattsOf(m.mat):0}"), whole, 0, 0);
         else if (m.kind == MachineKind.Accumulator) Put(new Card().Text($"<color=#ffd070>{PowerSystem.Joules(m.charge)}</color>"), whole, 0, 0);
         else if (m.mirrors != null) { if (m.mirrors.mat != 0 && m.mirrors.Lit > 0) Put(new Card().Icon(m.mirrors.mat, $"{m.mirrors.temp:0} °C"), whole, 0, 1); }
         else if (m.cooler != null) Put(new Card().Text($"<color=#8cc8ff>{m.cooler.cold:0}</color> → <color=#ff9a70>{m.cooler.hot:0} °C</color>"), whole, 0, 0);

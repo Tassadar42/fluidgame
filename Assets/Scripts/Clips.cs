@@ -82,6 +82,8 @@ public static class Films
         ["crusher"] = "Щебень сверху — песок на обе ленты",
         ["dynamo"] = "Колесо крутит ротор, катушки дают ток: бур втрое быстрее",
         ["wire"] = "Клик по зажиму, клик по другому — бур втрое быстрее",
+        ["switch"] = "Рычаг вниз — линия разомкнута, бур остаётся без тока",
+        ["transformer"] = "100 В → 500 В: центрифуги получают свой ток",
         ["pole"] = "Опора держит провод, когда далеко",
         ["accumulator"] = "Лишний ток копится и кормит бур, когда колесо стоит",
         ["crossing"] = "Два потока крест-накрест и не смешиваются",
@@ -98,6 +100,9 @@ public static class Films
         ["belts"] = "Склад, лесопилка, пушка: дальше всё едет само",
         ["bigDrill"] = "Шахта втрое шире, тока — вдвое больше",
         ["gate"] = "Балка держит песок; потяните её мышью — высыплется",
+        ["drive"] = "Возит блоки перед собой; песок расступается",
+        ["enricher"] = "Руда слева; топливо снизу справа, щебень сверху",
+        ["bigTurbine"] = "Струя нужна сильная, зато тока в разы больше",
         ["mirrors"] = "Наведите на котёл: солнце медленно греет воду",
         ["cooler"] = "Слева вода остывает, справа греется",
         ["windTurbine"] = "Чем выше и просторнее, тем больше тока",
@@ -189,7 +194,7 @@ public partial class SandboxApp
         int x = EngineX(0) + ScenePresets.SceneW / C / 2, y = GroundY;
         void Fill(int cx, int cy, int w, int h, int mat) => sim.FillRect(new RectInt(cx * C, cy * C, w * C, h * C), mat, MaterialDB.IsPowder(mat));
         void Rock(int cx, int cy, int w, int h, int mat) => sim.FillRect(new RectInt(cx * C, cy * C, w * C, h * C), mat, true);     // natural: can be dug, drilled, planted on
-        void Ground() { Rock(x - 90, y - 40, 180, 40, Mat.Stone); Rock(x - 90, y - 6, 180, 6, Mat.LooseDirt); }
+        void Ground() { Rock(x - 90, y - 40, 180, 40, Mat.Stone); Rock(x - 90, y - 6, 180, 6, Mat.Dirt); }
         // something every `every` seconds from the start of the scene
         Action<float> Feed(float every, Action what) { float next = float.MinValue; return t => { if (next == float.MinValue) next = t + 0.4f; if (t < next) return; next += every; what(); }; }
         Action<float> Both(params Action<float>[] all) => t => { foreach (var a in all) a(t); };
@@ -300,6 +305,9 @@ public partial class SandboxApp
             ["crusher"] = new Scene { mid = new Vector2(x, y + 6), wide = 30, warm = 24f, step = 6,
                 build = () => { Ground(); machines.Add(MachineKind.Crusher, new Vector2Int(x - 4, y), 0, Mat.Metal); LayBelt(x - 30, y + 8, 26, 1, Mat.Copper); LayBelt(x - 30, y, 26, -1, Mat.Copper); LayBelt(x + 4, y, 26, 1, Mat.Copper); },
                 live = Feed(0.45f, () => Fill(x - 28, y + 9, 1, 1, Mat.Gravel)) },
+            ["enricher"] = new Scene { mid = new Vector2(x, y + 6), wide = 46, warm = 26f, step = 9,
+                build = () => { Ground(); machines.Add(MachineKind.Enricher, new Vector2Int(x - 8, y), 0, Mat.Steel); LayBelt(x - 34, y, 26); LayBelt(x + 8, y, 28); LayBelt(x + 8, y + 4, 28); },
+                live = Feed(0.9f, () => Fill(x - 32, y + 1, 1, 1, Mat.UraniumOre)) },
             ["crossing"] = new Scene { mid = new Vector2(x, y + 6), wide = 32, warm = 20f,
                 build = () => { Ground(); var m = machines.Add(MachineKind.Crossing, new Vector2Int(x - 2, y + 2), 0, Mat.Wood); foreach (var p in m.ports) LayBelt(p.dir == 1 ? x - 24 : x + 2, p.cube.y - 1, 22); },
                 live = Both(Feed(1.1f, () => Fill(x - 22, y + 3, 2, 1, Mat.Gravel)), Feed(1.1f, () => Fill(x - 22, y + 7, 2, 1, Mat.Sand))) },
@@ -323,6 +331,9 @@ public partial class SandboxApp
             ["turbine"] = new Scene { mid = new Vector2(x, y + 17), wide = 64, warm = 6f,
                 build = () => { Ground(); sim.Wheels.Add(new Vector2(x, y + 18) * C, 26f, 6, Mat.Metal); Fill(x - 26, y + 33, 34, 1, Mat.Stone); },
                 live = t => sim.Paint(new Vector2(x + 6, y + 36) * C, 1.4f, Mat.Water) },
+            ["bigTurbine"] = new Scene { mid = new Vector2(x + 2, y + 22), wide = 76, warm = 9f,
+                build = () => { Ground(); sim.Wheels.Add(new Vector2(x, y + 23) * C, 40f, WheelSystem.BigBlades, Mat.Steel, WheelSystem.BigRows); },
+                live = Feed(0.1f, () => Fill(x + 11, y + 46, 4, 3, Mat.Water)) },
             ["dynamo"] = new Scene { mid = new Vector2(x + 4, y + 14), wide = 62, warm = 8f, step = 6,
                 build = () => { Ground(); PowerScene(x - 10, y, 14, false, true); },
                 live = t => sim.Paint(new Vector2(x - 4, y + 34) * C, 1.4f, Mat.Water) },
@@ -347,6 +358,38 @@ public partial class SandboxApp
                     var c = machines.List.Find(m => m.kind == MachineKind.Accumulator);
                     c.charge = Mathf.Clamp01(t < 5f ? 0.1f + t / 5f : 1.1f - (t - 5f) / 8f) * PowerSystem.CellRoom;
                 }) },
+            ["switch"] = new Scene { mid = new Vector2(x + 3, y + 10), wide = 46, warm = 6f, step = 6,
+                build = () =>
+                {
+                    Ground();
+                    build.Free = false;
+                    var c = machines.Add(MachineKind.Accumulator, new Vector2Int(x - 17, y), 0, Mat.Metal);
+                    c.charge = PowerSystem.Room;
+                    var p = power.AddPole(new Vector2Int(x - 3, y + 8), true);
+                    drills.Add(new Vector2Int(x + 13, y), Mat.Metal, _ => { });
+                    LayBelt(x + 18, y + DrillSystem.Floor, 40);
+                    power.AddWire(PowerSystem.ClampOf(c).Value, PowerSystem.ClampOf(p.sw.left).Value);
+                    power.AddWire(PowerSystem.ClampOf(p.sw.right).Value, PowerSystem.ClampOf(drills.List[0]).Value);
+                },
+                live = Both(Once(1.4f, () => power.Throw(power.Poles[0].sw)), Once(4f, () => power.Throw(power.Poles[0].sw))) },
+            ["transformer"] = new Scene { mid = new Vector2(x, y + 10), wide = 56, warm = 3f, step = 6,
+                build = () =>
+                {
+                    Ground();
+                    build.Free = false;
+                    var c = new Machine[3];
+                    for (int k = 0; k < 3; k++) { c[k] = machines.Add(MachineKind.Accumulator, new Vector2Int(x - 26 + 5 * k, y), 0, Mat.Metal); c[k].charge = PowerSystem.Room; }
+                    for (int k = 1; k < 3; k++) power.AddWire(PowerSystem.ClampOf(c[k - 1]).Value, PowerSystem.ClampOf(c[k]).Value);
+                    var t = machines.Add(MachineKind.Transformer, new Vector2Int(x - 7, y), 0, Mat.Metal);
+                    power.AddWire(PowerSystem.ClampOf(c[2]).Value, PowerSystem.ClampOf(t.trafo.low).Value);
+                    machines.Add(MachineKind.Enricher, new Vector2Int(x + 10, y), 0, Mat.Steel).stock[Mat.UraniumOre] = 40;
+                },
+                live = t =>
+                {
+                    Vector2 a = PowerSystem.ClampOf(machines.List.Find(m => m.trafo != null).trafo.high).Value, b = PowerSystem.ClampOf(machines.List.Find(m => m.kind == MachineKind.Enricher)).Value, off = new Vector2(x + 6, y + 26) * C;
+                    filmMouse = t < 0.8f ? Vector2.Lerp(off, a, Mathf.SmoothStep(0, 1, t / 0.7f)) : t < 1.1f ? a : t < 1.9f ? Vector2.Lerp(a, b, Mathf.SmoothStep(0, 1, (t - 1.1f) / 0.7f)) : Vector2.Lerp(b, off, Mathf.SmoothStep(0, 1, (t - 2.2f) / 1f));
+                    if (t >= 1.9f && power.WireBetween(a, b) == null) power.AddWire(a, b);
+                } },
             ["well"] = new Scene { mid = new Vector2(x + 6, y - 6), wide = 58, warm = 1f, step = 9,
                 build = () =>
                 {
@@ -429,6 +472,15 @@ public partial class SandboxApp
                     g.gate.want = 10;
                 },
                 live = Both(Once(-0.6f, () => Fill(x - 5, y + 13, 10, 5, Mat.Sand)), Once(1.6f, () => machines.List[0].gate.want = 0)) },
+            ["drive"] = new Scene { mid = new Vector2(x, y + 11), wide = 40, warm = 1.5f, step = 5,
+                build = () =>
+                {
+                    Ground();
+                    Fill(x - 13, y, 2, 9, Mat.Stone); Fill(x + 11, y, 2, 9, Mat.Stone);
+                    Fill(x - 2, y + 9, 4, 8, Mat.Steel);
+                    machines.Add(MachineKind.Drive, new Vector2Int(x - 2, y + 17), MachineSystem.DriveTurn(0, 8), Mat.Metal);
+                },
+                live = Both(Once(-1.2f, () => Fill(x - 11, y, 22, 4, Mat.Sand)), Once(0.5f, () => machines.List[0].drive.want = 8), Once(3f, () => machines.List[0].drive.want = 0)) },
             ["mirrors"] = new Scene { mid = new Vector2(x, y + 12), wide = 74, warm = 14f, step = 10,
                 build = () =>
                 {
@@ -569,7 +621,7 @@ public partial class SandboxApp
                 build = () =>
                 {
                     Ground();
-                    Rock(x - 8, y, 16, 3, Mat.LooseDirt); Rock(x - 6, y, 12, 7, Mat.Stone); Rock(x - 4, y + 7, 7, 2, Mat.Stone);
+                    Rock(x - 8, y, 16, 3, Mat.Dirt); Rock(x - 6, y, 12, 7, Mat.Stone); Rock(x - 4, y + 7, 7, 2, Mat.Stone);
                     machines.Market.Coins = 100000;
                     for (int i = 0; i < 3; i++) ups.Buy(ups.Find("mine"));
                 },

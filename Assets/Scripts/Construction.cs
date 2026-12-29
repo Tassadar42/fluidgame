@@ -20,7 +20,7 @@ public class Site
     public Func<bool> ready;              // paid for, but what it is fixed to does not stand yet
     public Action finish, cancel;
     public (Vector2Int, Vector2Int)? ends;   // of a pipe
-    public Vector2? clamp;                // where wires will be fixed to it (PowerSystem)
+    public Vector2? clamp, clamp2;        // where wires will be fixed to it (PowerSystem)
     public Action<Color> sketch;          // draws the plan instead of the cubes
 
     // undoing (Undo.cs)

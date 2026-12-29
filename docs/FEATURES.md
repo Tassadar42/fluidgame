@@ -50,7 +50,7 @@
 | лесник, машина для деревьев, лебёдка | `MachineKind.Planter` (`Planter.cs`), дерево — `TreeGrowth` (`Trees.cs`) |
 | скорость роста деревьев | `Upgrades.Growth` (узел `growth`), применяется в `Planter.cs` |
 | питомник, саженцы | `MachineKind.Nursery`, `Mat.Sapling`, корпус 4×2 и порты `SawPorts`, отрисовка `DrawNursery` |
-| электричество, ток, провод, опора, аккумулятор, генератор, динамо, магнит, ватты | `PowerSystem.cs`: кто сколько даёт — `CouldMake`, раздел тока — `Share`, предел оборотов — `Rated`, длина провода — `WireReach`; постройка — `Wiring.cs`; задний слой — `BackLineK` (`ren`) |
+| электричество, ток, провод, опора, аккумулятор, генератор, динамо, магнит, ватты | `PowerSystem.cs`: сколько даёт динамо — `CouldMake`, предел оборотов — `Rated`; расчёт тока, напряжения и потерь — `PowerGrid.cs`, `Run` и `Solve`; длина провода — `WireReach`; постройка — `Wiring.cs`; задний слой — `BackLineK` (`ren`) |
 | дозатор, ячейки, пропорция, «3:1» | `MachineKind.Doser` (`Doser.cs`): `want` — ячейки, запас `DoserAhead` партий, готовые наборы — `Mixes` |
 | сталь, уголь в тигле, науглероживание | `Dissolve(…)` в `MaterialDB.BuildReactions`, само превращение — `HeatApply` |
 | золото | строка `GoldVein` в `world.json`, свойства — `Materials.cs` |
@@ -78,8 +78,8 @@
 | жёлоб (скрыт из меню) | `hidden = true` у двух строк в `BuildCatalog`; убрать — вернутся |
 | засор, пробка в жёлобе | расплав, застывший в `Mat.Copper` и т.п.; выбивается «Сбором» |
 | жила, пласт, вкрапление руды | `WorldGen.Place`/`Grow`; глубины, размеры, частота — `world.json` (`WorldConfig`) |
-| богатая жила, истинная, сверкающая | флаг `CELL_RICH` на кубах обычной руды; плавление — заглушка `RICH_MELT`/`RichMeltT` (9999); остаток — `DrillSystem.RichLeft`; блёстки — `ShadeSolid` (`ren`) |
-| земля сыпучая, осыпается | `Mat.Dirt` — порошок в `Materials.cs`; чтобы новый мир не тёк — `WorldGen.Gentle` (склоны), `Shore` (камень у пещер); вид плотного грунта — `ren`; `-earthtest` |
+| богатая жила, истинная, сверкающая | флаг `CELL_RICH` на кубах обычной руды; плавление — заглушка `RICH_MELT`/`RichMeltT` (99999), в карточке вместо числа «нельзя расплавить»; остаток — `DrillSystem.RichLeft`; блёстки — `ShadeSolid` (`ren`) |
+| земля твёрдая, рыхлая, сыпучая, осыпается, лопата | в мире — `Mat.Dirt` (твёрдая, `WorldGen.Column`), раскопанная — `Mat.LooseDirt` (порошок); удары и во что рассыпается — `Mine` в `Materials.cs`; вид — `BlockPaint`, `ShadeSolid` (`ren`); `-earthtest` |
 | лава под землёй, озёра лавы | `lava` в `world.json`, `WorldGen.Magma`, `LavaList`; почему не стынет — `FluidSim.HotGround`; `-lavatest` |
 | случайный мир, сид, зерно | `seed` в `world.json` (0 — случайный), `ScenePresets.Seed`, `-seed <n>`; тесты всегда берут `TestSeed` = 1234; `-seedtest <n>` |
 | дождь, туча, стена дождя | `Weather.cs` (когда, где, сколько), первый — `rain.firstMinutes` в `world.json`, `RainK` (`sim`, капли), `RainOver`/`SkyColor` (`ren`, вид) |
@@ -105,6 +105,12 @@
 | описание справа, карточка материала | `BuildUI.MaterialInfo` |
 
 | заслонка, выезжающий блок, балка на движке | `MachineKind.Gate`, `Gate.cs`; ход — `RunGates` → ядро `GateK`, мышью — `Drag` |
+| привод, поршень, «как в Майнкрафте», стержень вверх-вниз | `MachineKind.Drive`, `Drive.cs`; ход — `RunDrives` → ядро `DriveK`, мышью — `StartDrag` и `Slides` в `Gate.cs`; `-drivetest` |
+| реактор, цепная реакция, нейтроны, «нейтрино» | `NeutronK` и `FissionK` (`sim`); числа — `FissionSlow`, `FissionHot`, `FissionHeat`, `FissionLife` (`FluidSim.cs`) и поля урана и графита в `Materials.cs`; карточка — `BlockTip.Reaction`; `-reactortest` |
+| карта нейтронов, карта реакции (J) | `ViewMode == 3` в `ren`, шкала — `Hud.DrawNeutronLegend` |
+| обогатитель, очистка урана | `MachineKind.Enricher`, `Enricher.cs`; рецепт — `Recipes.Enricher`; куда что выходит — `EnricherLets` |
+| отработанное топливо, другой уран | `Mat.SpentFuel`, `spentTo` у урана; как скоро — `FissionLife` |
+| большая турбина, много лопастей, изометрия | `Wheel.rows`, `BuildCatalog.Kind.BigTurbine`; вид задних рядов — `RearRows` (`ren`) |
 | датчик, сигнал, логика, автоматика, редстоун, «как в Factorio» | `SignalSystem` (`Signals.cs`), панели — `SignalArt.cs`, постройка — `Signaling.cs` |
 | гистерезис, «чтобы не щёлкал» | `Setup.gap`, «Запас до выключения» |
 | тревога, сирена, свой алерт | прибор `DeviceKind.Siren` → `Alerts.Trouble` |
@@ -179,8 +185,15 @@
 | Бур | `DrillSystem.cs`: рейс — `Step`, в чашу — `Dump`, размеры — `BowlW`/`BowlH`, выходы — `PortCube`/`Foot`, панель — `App.DrawDrillPanel` |
 | Турбина, колесо | `WheelSystem.cs`; удары частиц — `CollideWheel`, тепло — `WheelHeatK` (`sim`); насколько сильно толкает вода — `LiquidPush`, пар навстречу — `GasSweep` |
 
+| Бур снимает мало за рейс, насколько ниже опускается голова на неровной жиле | `DrillSystem.Reach` (2 куба), выбор места — `Probe` (`lower`), низ выбуриваемого блока — `DigY`; `-drilltest` |
 | Большой бур: ширина, цена, ток | `DrillSystem.BigW`, `BC.BigDrillOf` |
 | Питомник и лесник: во сколько раз ускоряют ток и зола | `Boosted(…)`, `Fed(во сколько раз, золы на стадию, …)` в `BC`; зола — `Planter.cs`, поле `fed` |
+| Большая турбина: насколько тяжелее и сильнее | `BigHeavy`, `BigPush`, `BigStiff`, `BigRows` (`WheelSystem.cs`), без сборки — `-bigk <тяжесть> <толчок> <трение>`; `-bigtest`, `-dynamo 2 -bigwheel` |
+| Реактор: температура, до которой он доходит | `FissionHot` (`FluidSim.cs`), без сборки — `-set FissionHot 12000`; `-reactortest limit` |
+| Реактор: с какого размера куча разгорается | `fission` и `neutronLoss` урана, `AIR_LOSS`, `WATER_LOSS`; `-reactortest heaps` |
+| Сколько держится загрузка топлива | `FissionLife`; `-reactortest spent` |
+| При скольких градусах горит графит | `Burn(ref t[id], 3100f, …)` в `Materials.cs`; выше дуги (`ArcT` 3000 в `Arcs.cs`), иначе её электроды сгорят |
+| Привод: скорость, ход, сколько везёт | `DriveStep`, `DriveMin`/`DriveMax`, `DriveLoad` (`Drive.cs`; `LOAD_MAX` в `sim`) |
 | Заслонка: скорость, длина, что толкает | `GateStep`, `GateMin`/`GateMax` (`Gate.cs`), толчок — `GateK` (`sim`) |
 | Зеркала: мощность, предел от числа массивов | `MirrorHeat`, `MirrorStep` (`Mirrors.cs`), без сборки — `-mirrorheat <n>` |
 | Охладитель: сила, наибольшая разница, холоднее чего не делает | `CoolerOf`, `CoolerColdest` (`Cooler.cs`) |
@@ -197,12 +210,19 @@
 ## Электричество
 | Что | Где |
 |---|---|
+| **Напряжение, ступени** 100/500/2500 В | `Volts` (`PowerGrid.cs`); на какой ступени прибор — третье число в `Wired(ватты, …, ступень)` (`BC`) |
+| **Провода**: сопротивление, сколько ампер держат, новый металл | таблица `Metals` (`PowerGrid.cs`), вид — `LookOf` (`PowerSystem.cs`), строка в `BC` |
+| Потери: больше, меньше | `Metals[].ohm`; у трансформатора — `TrafoLoss` |
+| Провод греется и плавится: как быстро, капли, обрыв | `WireTau`, `MeltSeconds`, `Melt`, `Drip`; порог обрыва — `Body.Spare` |
+| **Трансформатор**: сколько ватт, до какой ступени, вид, почему не пропускает | `WattsOf`, `TopOf`, `Say`, `DrawTrafo` (`Transformers.cs`); ступени раздаёт `SetLevels` |
+| **Выключатель**, предел тока, автомат | `Switch` (`PowerSystem.cs`), срабатывание — `Heat`, пределы в панели — `Limits` |
+| «Не та ступень»: мало — стоит, много — плавится | `WrongLevel`, `Overvolt`, `Scorch` |
 | Мощность динамо, сталь против железа, тормоз под нагрузкой | `PowerSystem`: `Gain`, `SteelGain`, `Brake`, `Rated` |
-| Ёмкость аккумулятора, длина и цена провода | `CellRoom`, `WireReach`, `CubesPerIngot` |
+| Ёмкость аккумулятора, длина и цена провода | `CellRoom`, `WireReach`, `CubesPerIngot`; золотой, скорость заряда и отдачи — `RoomOf`, `TakesOf`, `GivesOf` (`PowerGrid.cs`) |
 | Новый потребитель | `watts` в `Option` (`Wired(…)` в `BuildCatalog`), `IPowered.Wants` и `Power`: скорость работы умножить на `Power` |
 | Где зажим у постройки | `PowerSystem.DrillClamp` / `MachineClamp` / `WheelClamp` / `PoleClamp` |
 | Цена из двух материалов | `Price2` (`BC`), в площадке — `also`/`alsoNeed`; менять только главный — `Site.half` |
-| Вид «Ток», подписи | `PowerSystem.DrawNets`; провода поверх всего — `FluidRenderer.BackOver` |
+| Вид «Ток»: напряжение, загрузка, потери, подписи | `PowerSystem.DrawNets`, `ShownColor`, `DrawLegend`; провода поверх всего — `FluidRenderer.BackOver` |
 
 | Ветряк, сила ветра, ветер в дождь, простор | `Wind.cs`: `WindWatts`, `WindAt` (сам ветер), `RainWind`, `WindMost`, `HeightShare`, `LookAround` (лучи); рисунок — там же; `-windtest` |
 | Рубильник, кабели, «проводимость», короткое замыкание | `Arcs.cs`: обход проводящих кубов по копии мира раз в `LookEvery`; что проводит — флаг `Conducts` (`Materials.cs`) |

@@ -19,10 +19,12 @@ public partial class SandboxApp
     {
         yield return Ticks(2f);
         var w = sim.Wheels.List[0];
+        if (bigWheel) { sim.Wheels.Remove(w); sim.Wheels.Add(w.center, w.radius, WheelSystem.BigBlades, w.mat, WheelSystem.BigRows); w = sim.Wheels.List[0]; }
         power.SetDynamo(w, engineDynamo);
         var at = Vector2Int.FloorToInt(w.center / FluidSim.Cube) + new Vector2Int(24, 14);
         var c = machines.Add(MachineKind.Accumulator, at, 0, Mat.Metal);
-        power.AddWire(PowerSystem.ClampOf(w).Value, PowerSystem.ClampOf(c).Value);
+        power.AddWire(PowerSystem.ClampOf(w).Value, PowerSystem.ClampOf(c).Value, Mat.Aluminium);
+        PowerSystem.CellK = 12f;         // it takes all that comes
         while (true)
         {
             c.charge = 1000f;
@@ -82,10 +84,10 @@ public partial class SandboxApp
         StartCoroutine(Jet(hub, jetWheel));
         yield return Ticks(20f);
         // the accumulator takes all of it
-        float q0 = cell.charge; double m0 = power.Made, u0 = power.Used;
+        float q0 = cell.charge; double m0 = power.Made, u0 = power.Used + power.Lost;
         yield return Ticks(10f);
         float loaded = wheel.Rpm;
-        powerLog += $" rpm={loaded:0.0} watts={wheel.watts:0} balance={(cell.charge - q0) / System.Math.Max(1e-3, power.Made - m0 - (power.Used - u0)):0.000}";
+        powerLog += $" rpm={loaded:0.0} watts={wheel.watts:0} balance={(cell.charge - q0) / System.Math.Max(1e-3, power.Made - m0 - (power.Used + power.Lost - u0)):0.000} lost={power.Nets[0].lost:0.0}";
         Shoot("power_run");
         // full: nobody needs current, the wheel turns freely
         cell.charge = PowerSystem.CellRoom;
@@ -106,9 +108,9 @@ public partial class SandboxApp
         powerLog += $" fed={d1.Power:0.00}/{d2.Power:0.00}/{d1.Pace:0.00} charge={cell.charge:0}";
         float gain = PowerSystem.Gain;
         PowerSystem.Gain *= 0.06f;                    // so little current that not even two drills have enough
-        cell.charge = 0f; m0 = power.Made; u0 = power.Used;
+        cell.charge = 0f; m0 = power.Made; u0 = power.Used + power.Lost;
         yield return Ticks(15f);
-        powerLog += $" short={d1.Power:0.00} asked={power.Nets[0].asked:0} made={power.Nets[0].made:0} balance={(power.Used - u0 + cell.charge) / System.Math.Max(1e-3, power.Made - m0):0.000} depth={d1.Depth - 1}/{d2.Depth - 1}";
+        powerLog += $" short={d1.Power:0.00} asked={power.Nets[0].asked:0} made={power.Nets[0].made:0} balance={(power.Used + power.Lost - u0 + cell.charge) / System.Math.Max(1e-3, power.Made - m0):0.000} depth={d1.Depth - 1}/{d2.Depth - 1}";
         PowerSystem.Gain = gain;
         powerView = true;
         yield return Ticks(0.3f);

@@ -16,7 +16,7 @@ public partial class WheelSystem
     {
         public Vector2 center; public float angle, omega;
         public float radius, hub, halfThick, bladeCount;
-        public float mat, sectorCap;
+        public float mat, sectorCap, rows, heavy, push, stiff;
     }
 
     public class Wheel
@@ -29,15 +29,22 @@ public partial class WheelSystem
         public float drag, watts, could, dynamoLoad;    // what the dynamo adds to the friction, gives, could give, its load 0..1
         public float radius = 40, hub = 5, halfThick = 0.8f;
         public int blades = 6;
+        public int rows = 1;            // of blades one behind the other on one shaft: more than one is a big turbine
+        public bool Big => rows > 1;
         public int mat = Mat.Metal;
         public readonly float[] temps = { 20, 20, 20, 20, 20, 20, 20, 20 };
         public float Rpm => omega * 60f / (2f * Mathf.PI);
         public float MaxTemp { get { float m = temps[0]; foreach (var t in temps) m = Mathf.Max(m, t); return m; } }
         /// Body area in world units^2 (blades + hub).
-        public float Area => blades * (radius - hub) * 2f * halfThick + Mathf.PI * hub * hub;
+        public float Area => rows * (blades * (radius - hub) * 2f * halfThick + Mathf.PI * hub * hub);
     }
 
     public const int Max = 16;
+    // A big turbine, as in a power station: several rows of blades on one shaft, the flow gives something to each of them, and
+    // one large generator. It weighs more than it is pushed harder and its bearings stick: a weak flow does not even start it,
+    // a strong one gives several times the current of a plain wheel of that size (a dynamo's rating follows the inertia).
+    public const int BigRows = 4, BigBlades = 8;
+    public static float BigHeavy = 4.5f, BigPush = 3.3f, BigStiff = 16f;
     public readonly List<Wheel> List = new List<Wheel>();
     public float MassScale = 0.1f;
     public float Friction = 0.1f;        // viscous, 1/s
@@ -51,17 +58,17 @@ public partial class WheelSystem
 
     public int Count => List.Count;
 
-    public void Add(Vector2 center, float radius, int blades, int mat = Mat.Metal)
+    public void Add(Vector2 center, float radius, int blades, int mat = Mat.Metal, int rows = 1)
     {
         if (List.Count >= Max) return;
-        List.Add(new Wheel { center = center, radius = radius, blades = blades, mat = mat, hub = HubOf(radius) });
+        List.Add(new Wheel { center = center, radius = radius, blades = blades, mat = mat, hub = HubOf(radius), rows = rows });
         Changed();
     }
 
     public static float HubOf(float radius) => Mathf.Max(3f, radius * 0.12f);
 
     /// As WheelK reckons it.
-    public float Inertia(Wheel w) => Mathf.Max(1f, MassScale * w.blades * 2f * w.halfThick * (w.radius * w.radius * w.radius - w.hub * w.hub * w.hub) / 3f * 0.25f);
+    public float Inertia(Wheel w) => Mathf.Max(1f, MassScale * w.blades * 2f * w.halfThick * (w.radius * w.radius * w.radius - w.hub * w.hub * w.hub) / 3f * 0.25f) * (w.Big ? BigHeavy : 1f);
 
     public List<Wheel> RemoveNear(Vector2 p, float r)
     {
@@ -85,6 +92,7 @@ public partial class WheelSystem
                 center = w.center, angle = w.angle, omega = w.omega,
                 radius = w.radius, hub = w.hub, halfThick = w.halfThick, bladeCount = w.blades,
                 mat = w.mat, sectorCap = mats[w.mat].heatCap * w.Area / (FluidSim.Cube * FluidSim.Cube) / Sectors,
+                rows = w.rows, heavy = w.Big ? BigHeavy : 1f, push = w.Big ? BigPush : 1f, stiff = w.Big ? BigStiff : 1f,
             };
         }
         buf.SetData(gpu);

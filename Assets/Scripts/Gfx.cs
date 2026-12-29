@@ -383,6 +383,32 @@ public static class WorkshopArt
                 p.Bolt(x+2,11.5f);
             }
         }
+        else if (kind == MachineKind.Enricher)
+        {
+            // a frame around a dark window with the drums on their axles (their turning is drawn over it), a pipe along the top
+            p.Panel(0,0,w,h,low);
+            p.Rect(4,3,w-4,13.6f,Ink);
+            p.Rect(4.4f,3.4f,w-4.4f,13.2f,Color.Lerp(Ink,Iron,0.18f));
+            for (int k=0;k<MachineSystem.Drums;k++)
+            {
+                float x=MachineSystem.DrumAt(k);
+                p.Panel(x-1.7f,11.6f,x+1.7f,12.4f,Iron);
+                p.Rect(x-0.4f,12.4f,x+0.4f,13.6f,Edge);
+                p.Rect(x-1.7f,3,x+1.7f,3.4f,Iron);
+            }
+            p.Rect(5,12.7f,w-5,13.2f,Rust);
+            p.Panel(0,0,w,3,trim);
+            for (int u=6;u<w-4;u+=4) p.Bolt(u,1.5f);
+            p.Panel(0,13.6f,w,h,Iron);
+            for (int k=0;k<2;k++)
+            {
+                float x=k*(w-4);
+                p.Panel(x,0,x+4,h,trim);
+                p.Panel(x+0.25f,3.2f,x+3.75f,8.2f,Ink);
+                if (k==1) p.Panel(x+0.25f,10.8f,x+3.75f,15.2f,Ink);
+                else p.Bolt(x+2,12);
+            }
+        }
         else if (kind == MachineKind.Caster)
         {
             p.Panel(0,0,16,8,trim);

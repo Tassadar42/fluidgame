@@ -2,7 +2,7 @@
 #define SIM_COMMON_INCLUDED
 
 // Shared between FluidSim.compute and FluidRender.compute. Keep in sync with Materials.cs.
-#define MAT_COUNT 84        // material masks are 64 bits (HasMat): from 64 on only cubes that never move
+#define MAT_COUNT 96        // material masks are 64 bits (HasMat): from 64 on only cubes that never move
 #define OP_STRIDE (2 * MAT_COUNT)   // counters in one OpBuf slot
 #define FLAG_FLUID 1
 #define FLAG_GAS 2
@@ -26,7 +26,7 @@
 #define CELL_RICH (1u << 28)       // CellFlags: cube of a rich vein: only a drill takes ore from it, fire does not touch it
 #define CELL_HOUSING (1u << 29)  // machine panel, bits 16..19 hold origin modulo four cubes (never a valve)
 #define CELL_PLATE (1u << 28)    // ... that conducts heat like a plain wall: the plates of a cooler (on natural cubes the bit is CELL_RICH)
-#define RICH_MELT 9999.0           // its melting point, whatever the ore (MaterialDB.RichMeltT)
+#define RICH_MELT 99999.0          // its melting point, whatever the ore (MaterialDB.RichMeltT)
 #define LINING 0.05          // troughs, belts and valves of a material that does not burn are lined: they conduct this share
 #define MELT_OVER 40.0       // a machine that gives way to the heat runs out this much over its melting point
 #define TROUGH_H 3          // height of that wall in cubes
@@ -45,7 +45,7 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_METAL 2
 #define MAT_BASALT 3
 #define MAT_COPPER 4
-#define MAT_TIN 5
+#define MAT_TIN 83
 #define MAT_BRONZE 6
 #define MAT_DIRT 70
 #define MAT_WOOD 16
@@ -72,7 +72,7 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_SAPLING 35
 #define MAT_IRON_ORE 37
 #define MAT_BRONZE_SCRAP 38
-#define MAT_STEEL 40
+#define MAT_STEEL 81
 #define MAT_STEEL_INGOT 41
 #define MAT_STEEL_SCRAP 42
 #define MAT_IRON_VEIN 72
@@ -83,7 +83,11 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_ALUMINIUM_INGOT 48
 #define MAT_GRAPHITE_ROD 80
 #define MAT_GOLD_ORE 44
-#define MAT_GOLD 46
+#define MAT_GOLD 82
+#define MAT_URANIUM_ORE 5
+#define MAT_URANIUM 40
+#define MAT_SPENT_FUEL 46
+#define MAT_URANIUM_VEIN 84
 #define MAT_GOLD_INGOT 47
 #define MAT_WATER_SAND 71
 #define MAT_OIL_ROCK 75
@@ -134,6 +138,7 @@ struct MatProps
     float fireT; float fireHeat;           // particles: burn by themselves when so hot (0 = do not), heat of each
     int setTo; float setFrom; float setUpTo; float setSeconds; float setHeat;   // gas: sets into cubes of setTo, see HeatApply
     int arcTo;                             // melt: what an arc from a coal electrode makes of it, see ArcK
+    float neutronPass; float neutronLoss; float moderates; float fission; int spentTo;     // see NeutronK, FissionK
 };
 
 // The price of a built cube in cubes of its material, as five bits: steps of a fourth root of two from 1.68 (1) down to
@@ -170,6 +175,8 @@ struct Wheel
     float2 center; float angle; float omega;
     float radius; float hub; float halfThick; float bladeCount;
     float mat; float sectorCap;   // material id, heat capacity of one of WHEEL_SECTORS sectors
+    float rows;                   // of blades, one behind the other on the shaft (a big turbine), 1: a plain wheel
+    float heavy, push, stiff;     // times the inertia, the torque and the static friction of a plain one
 };
 #define WHEEL_SECTORS 8
 

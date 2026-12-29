@@ -103,6 +103,7 @@ public class Hud
         column = new Rect(left, Mathf.Clamp((Ui.H - h) * 0.45f, views.yMax + 10f, Mathf.Max(views.yMax + 10f, Ui.H - h - 70f)), ToolW + 8, h);
         float w = 4 * (SpeedW + Gap) - Gap + 8;
         speed = new Rect(Mathf.Max((Ui.W - w) * 0.5f, views.xMax + 10f), Edge, w, 34f);
+        if (speed.xMax > Ui.W - 252f) speed = new Rect(views.x + 270f, views.yMax + 6f, w, 34f);        // no room before the upgrades and coins: under the views, beside their scale
     }
 
     /// The lowest free point under the bars at the top left, for what others put there.
@@ -220,18 +221,22 @@ public class Hud
         var c = Color.Lerp(new Color(0.05f, 0.05f, 0.35f), new Color(0f, 0.55f, 1f), x * 4f);
         c = Color.Lerp(c, new Color(0.1f, 0.9f, 0.35f), x * 4f - 1f);
         c = Color.Lerp(c, new Color(1f, 0.9f, 0.1f), x * 4f - 2f);
-        return Color.Lerp(c, new Color(1f, 0.12f, 0.05f), x * 4f - 3f);
+        c = Color.Lerp(c, new Color(1f, 0.12f, 0.05f), x * 4f - 3f);
+        return Color.Lerp(c, new Color(1f, 0.92f, 0.85f), Mathf.Log(Mathf.Max(t, 1f) / 1500f, 2f) / 2.6f);
     }
 
-    static readonly int[] Marks = { 0, 20, 100, 300, 700, 1500 };
-    static float Place(float t) => Mathf.Log(1f + t / 50f) / Mathf.Log(31f);
+    static readonly int[] Marks = { 0, 20, 100, 300, 700, 1500, 9000 };
+    // the last sixth of the bar is for reactors
+    const float Red = 0.84f;
+    static float Place(float t) => t <= 1500f ? Red * Mathf.Log(1f + t / 50f) / Mathf.Log(31f) : Mathf.Lerp(Red, 1f, Mathf.Log(t / 1500f) / Mathf.Log(6f));
+    static float At(float x) => x <= Red ? 50f * (Mathf.Pow(31f, x / Red) - 1f) : 1500f * Mathf.Pow(6f, (x - Red) / (1f - Red));
 
     public void DrawHeatLegend(GUIStyle small)
     {
         if (ramp == null)
         {
             ramp = new Texture2D(128, 1, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
-            for (int i = 0; i < 128; i++) ramp.SetPixel(i, 0, HeatColor(50f * (Mathf.Pow(31f, i / 127f) - 1f)));
+            for (int i = 0; i < 128; i++) ramp.SetPixel(i, 0, HeatColor(At(i / 127f)));
             ramp.Apply();
         }
         var r = new Rect(views.x, views.yMax + 6, 262, 38);
@@ -242,8 +247,34 @@ public class Hud
         {
             float x = bar.x + Place(t) * bar.width;
             Gfx.Fill(new Rect(x, bar.yMax, 1, 4), new Color(1, 1, 1, 0.7f));
-            GUI.Label(new Rect(x - (t == 0 ? 3 : 10), bar.yMax + 1, 50, 18), t == 1500 ? "1500°" : t.ToString(), small);
+            GUI.Label(new Rect(x - (t == 0 ? 3 : 10), bar.yMax + 1, 50, 18), t == 9000 ? "9000°" : t.ToString(), small);
         }
+    }
+
+    Texture2D neutronRamp;
+
+    /// NeutronColor of FluidRender.compute.
+    public void DrawNeutronLegend(GUIStyle small)
+    {
+        if (neutronRamp == null)
+        {
+            neutronRamp = new Texture2D(64, 1, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            for (int i = 0; i < 64; i++)
+            {
+                float x = i / 63f * 4f;
+                var c = Color.Lerp(Color.black, new Color(0.16f, 0.04f, 0.42f), x);
+                c = Color.Lerp(c, new Color(0.05f, 0.38f, 0.85f), x - 1f);
+                c = Color.Lerp(c, new Color(0.20f, 0.90f, 0.78f), x - 2f);
+                neutronRamp.SetPixel(i, 0, Color.Lerp(c, new Color(1f, 1f, 0.85f), x - 3f));
+            }
+            neutronRamp.Apply();
+        }
+        var r = new Rect(views.x, views.yMax + 6, 262, 38);
+        Back(r);
+        GUI.DrawTexture(new Rect(r.x + 10, r.y + 6, r.width - 20, 10), neutronRamp);
+        GUI.Label(new Rect(r.x + 10, r.y + 17, 90, 18), "нет нейтронов", small);
+        GUI.Label(new Rect(r.x + 118, r.y + 17, 60, 18), "тлеет", small);
+        GUI.Label(new Rect(r.x + 182, r.y + 17, 76, 18), "в работе", small);
     }
 
     public void DrawAirLegend(GUIStyle small)

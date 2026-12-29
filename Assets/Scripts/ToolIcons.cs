@@ -10,7 +10,7 @@ public static class ToolIcons
     public const int S = 24;   // logical icon grid, sampled at 3x for tool and build silhouettes
 
     public static Texture2D FlowArrow, FilterArrow;
-    public static Texture2D Pickaxe, Axe, Shovel, Hook, Wrench, Hammer, Drill, BigDrill, Conveyor, ConveyorDiag, Torch, Valve, ValveFilter, Tap, Crate, Workbench, Sawmill, SawBlade, Launcher, Coin, Lock, Bucket, HotBucket, Blueprint, Info, Menu, Heat, Air, Caster, Trough, TroughDiag, Nursery, Planter, Splitter, Crossing, Doser, Lamp, LampFrame, Disk, Current, NoPower, Dynamo, DynamoRing, RotorIron, RotorSteel, Glow, Accumulator, Pole, Wire, Well, Pipe, Pump, PumpCase, Impeller, Column, Burner, Crusher, Shredder, Mirrors, Cooler, Gate, Radar, RadarEye, Wind, Knife, Electrode;
+    public static Texture2D Drive, Enricher, BigTurbine, Neutrons, Pickaxe, Axe, Shovel, Hook, Wrench, Hammer, Drill, BigDrill, Conveyor, ConveyorDiag, Torch, Valve, ValveFilter, Tap, Crate, Workbench, Sawmill, SawBlade, Launcher, Coin, Lock, Bucket, HotBucket, Blueprint, Info, Menu, Heat, Air, Caster, Trough, TroughDiag, Nursery, Planter, Splitter, Crossing, Doser, Lamp, LampFrame, Disk, Current, NoPower, Dynamo, DynamoRing, RotorIron, RotorSteel, Glow, Accumulator, Pole, Wire, Switch, Transformer, Well, Pipe, Pump, PumpCase, Impeller, Column, Burner, Crusher, Shredder, Mirrors, Cooler, Gate, Radar, RadarEye, Wind, Knife, Electrode;
     public static Texture2D[] Cracks;   // stages of a breaking block, 32 x 32 over a 4 x 4 cube tile
     static bool ready;
 
@@ -53,6 +53,7 @@ public static class ToolIcons
         Menu = MakeMenu();
         Heat = MakeHeat();
         Air = MakeAir();
+        Neutrons = MakeNeutrons();
         Caster = MakeCaster();
         Trough = MakeTrough(false);
         TroughDiag = MakeTrough(true);
@@ -71,6 +72,8 @@ public static class ToolIcons
         Accumulator = MakeAccumulator();
         Pole = MakePole();
         Wire = MakeWire();
+        Switch = MakeSwitch();
+        Transformer = MakeTransformer();
         Well = MakeWell();
         Pipe = MakePipe();
         Column = MakeColumn();
@@ -79,6 +82,9 @@ public static class ToolIcons
         Mirrors = MakeMirrors();
         Cooler = MakeCooler();
         Gate = MakeGate();
+        Drive = MakeDrive();
+        Enricher = MakeEnricher();
+        BigTurbine = MakeBigTurbine();
         Wind = MakeWind();
         Knife = MakeKnife();
         Electrode = MakeElectrode();
@@ -103,6 +109,7 @@ public static class ToolIcons
         Of(Alerts.Kind.Dark, MakeEye());
         Of(Alerts.Kind.Lamp, Lamp);
         Of(Alerts.Kind.Battery, Accumulator);
+        Of(Alerts.Kind.Wire, MakeHotWire());
         Of(Alerts.Kind.Well, Well);
         Of(Alerts.Kind.Column, Column);
         Of(Alerts.Kind.Arc, Electrode);
@@ -115,6 +122,7 @@ public static class ToolIcons
         Of(Alerts.Kind.Signal, Devices[(int)DeviceKind.Siren]);
         Of(Alerts.Kind.Storage, Crate);
         Of(Alerts.Kind.Radar, Radar);
+        Of(Alerts.Kind.Reactor, Neutrons);
         Cracks = MakeCracks(5, 32, 1234);
     }
 
@@ -632,6 +640,27 @@ public static class ToolIcons
         return c.Bake();
     }
 
+    /// A cluster in the middle, three that fly off.
+    static Texture2D MakeNeutrons()
+    {
+        var c = new Canvas();
+        for (int k = 0; k < 3; k++)
+        {
+            float a = (90f + 120f * k) * Mathf.Deg2Rad;
+            Vector2 mid = new Vector2(12f, 12f), dir = new Vector2(Mathf.Cos(a), Mathf.Sin(a)), at = mid + dir * 9.2f;
+            c.Shape(p => Seg(p, mid + dir * 4f, mid + dir * 7.6f, 0.55f), C(0.35f, 0.70f, 0.95f));
+            c.Shape(p => Circle(p, at, 2.2f), C(0.72f, 0.95f, 1f));
+        }
+        for (int k = 0; k < 5; k++)
+        {
+            float a = (72f * k + 20f) * Mathf.Deg2Rad;
+            var at = new Vector2(12f + Mathf.Cos(a) * 2.6f, 12f + Mathf.Sin(a) * 2.6f);
+            bool odd = (k & 1) != 0;
+            c.Shape(p => Circle(p, at, 2.4f), p => p.y > at.y + 0.7f ? C(0.72f, 0.95f, 0.55f) : odd ? C(0.30f, 0.62f, 0.27f) : C(0.42f, 0.78f, 0.38f));
+        }
+        return c.Bake();
+    }
+
     // ------------------------------------------------------------ materials
     static readonly Texture2D[] items = new Texture2D[Mat.Count];
     static MatProps[] table;
@@ -694,7 +723,7 @@ public static class ToolIcons
                 c.Shape(p => Poly(p, new[] { new Vector2(12.5f, 3f), new Vector2(22f, 4f), new Vector2(20f, 11f), new Vector2(14f, 9.5f) }), col);
                 c.Shape(p => Poly(p, new[] { new Vector2(7f, 12f), new Vector2(15f, 10.5f), new Vector2(17.5f, 17f), new Vector2(10f, 20f) }), light);
                 break;
-            case Mat.CopperOre: case Mat.TinOre: case Mat.IronOre: case Mat.GoldOre: case Mat.Bauxite: case Mat.BauxiteVein:
+            case Mat.CopperOre: case Mat.TinOre: case Mat.IronOre: case Mat.GoldOre: case Mat.Bauxite: case Mat.BauxiteVein: case Mat.UraniumOre: case Mat.UraniumVein:
                 Lump(c, col, dark);
                 c.Shape(p => Poly(p, new[] { new Vector2(5,9), new Vector2(9,16), new Vector2(15,16), new Vector2(10,10) }), light);
                 c.Shape(p => Box(p,15,5,19,8), RockDark);
@@ -713,6 +742,13 @@ public static class ToolIcons
             case Mat.CokeRod: case Mat.GraphiteRod:
                 c.Shape(p => Box(p, 7.5f, 5f, 16.5f, 22f), p => p.x < 9.8f ? light : p.x > 14.3f ? dark : col);
                 c.Shape(p => Poly(p, new[] { new Vector2(7.5f, 5f), new Vector2(16.5f, 5f), new Vector2(13.5f, 1.5f), new Vector2(10.5f, 1.5f) }), C(1f, 0.62f, 0.20f));
+                break;
+            case Mat.Uranium: case Mat.SpentFuel:            // tablets, one on two
+                foreach (var h in new[] { new Vector2(6.8f, 3f), new Vector2(17.2f, 3f), new Vector2(12f, 12.2f) })
+                {
+                    c.Shape(p => Box(p, h.x - 4.3f, h.y, h.x + 4.3f, h.y + 6.2f), p => p.x > h.x + 2.2f ? dark : col);
+                    c.Shape(p => Circle(new Vector2(p.x, (p.y - h.y - 6.4f) * 2.4f + h.y), h, 4.3f), light);
+                }
                 break;
             case Mat.Plastic:                                // granules
                 foreach (var h in new[] { new Vector2(5f, 5f), new Vector2(11.8f, 4.6f), new Vector2(18.6f, 5f), new Vector2(8.4f, 10.6f), new Vector2(15.4f, 10.6f), new Vector2(12f, 16.6f) })
@@ -907,6 +943,43 @@ public static class ToolIcons
         c.Shape(p => Box(p, 4f, 16f, 20f, 18.6f), WoodDark);
         c.Shape(p => Mathf.Min(Box(p, 4.6f, 18.6f, 7f, 21.6f), Box(p, 17f, 18.6f, 19.4f, 21.6f)), SteelEdge);
         c.Shape(p => Mathf.Min(Seg(p, new Vector2(1f, 19.5f), new Vector2(5.8f, 21.5f), 0.5f), Seg(p, new Vector2(18.2f, 21.5f), new Vector2(23f, 19.5f), 0.5f)), CopperCol);
+        return c.Bake();
+    }
+
+    /// Switch: a pole with a box and its lever, a wire on either side.
+    static Texture2D MakeSwitch()
+    {
+        var c = new Canvas();
+        c.Shape(p => Box(p, 10.8f, 0.8f, 13.2f, 10f), Wood);
+        c.Shape(p => Mathf.Min(Seg(p, new Vector2(0.8f, 19f), new Vector2(6f, 21f), 0.8f), Seg(p, new Vector2(18f, 21f), new Vector2(23.2f, 19f), 0.8f)), CopperCol);
+        c.Shape(p => Box(p, 4f, 18f, 20f, 20.4f), WoodDark);
+        c.Shape(p => Mathf.Min(Box(p, 4.6f, 20f, 7.2f, 23f), Box(p, 16.8f, 20f, 19.4f, 23f)), SteelEdge);
+        c.Shape(p => Box(p, 6.4f, 4.6f, 17.6f, 17.6f), SteelDark);
+        c.Shape(p => Circle(p, new Vector2(12f, 9f), 2f), Steel);
+        c.Shape(p => Seg(p, new Vector2(12f, 9f), new Vector2(15.4f, 15f), 1.1f), C(0.90f, 0.28f, 0.20f));
+        return c.Bake();
+    }
+
+    /// Transformer: a ribbed tank with few thick turns on one side and many thin ones on the other.
+    static Texture2D MakeTransformer()
+    {
+        var c = new Canvas();
+        c.Shape(p => Mathf.Min(Box(p, 4.6f, 16f, 7.4f, 19.4f), Box(p, 16.6f, 16f, 19.4f, 23f)), C(0.86f, 0.84f, 0.78f));
+        c.Shape(p => Box(p, 1.5f, 1.5f, 22.5f, 17f), p => p.y > 15f ? Steel : SteelDark);
+        c.Shape(p => Box(p, 3.4f, 3.2f, 20.6f, 14f), Black);
+        c.Shape(p => Mathf.Max(Box(p, 5f, 4.2f, 19f, 13f), -Box(p, 8.4f, 6.6f, 15.6f, 10.6f)), Steel);
+        for (int i = 0; i < 3; i++) { float y = 5f + i * 2.8f; c.Shape(p => Box(p, 3.8f, y, 9f, y + 1.8f), CopperCol); }
+        for (int i = 0; i < 6; i++) { float y = 4.6f + i * 1.45f; c.Shape(p => Box(p, 15f, y, 20.2f, y + 0.75f), Spark); }
+        return c.Bake();
+    }
+
+    /// The log: a wire that gives way in its middle and drips.
+    static Texture2D MakeHotWire()
+    {
+        var c = new Canvas();
+        c.Shape(p => Mathf.Min(Seg(p, new Vector2(1.5f, 20f), new Vector2(9f, 13.5f), 1.3f), Seg(p, new Vector2(22.5f, 20f), new Vector2(15f, 13.5f), 1.3f)), CopperCol);
+        c.Shape(p => Mathf.Min(Circle(p, new Vector2(9.4f, 13f), 2.1f), Circle(p, new Vector2(14.6f, 13f), 2.1f)), C(1f, 0.55f, 0.15f));
+        c.Shape(p => Mathf.Min(Circle(p, new Vector2(12f, 8f), 1.9f), Circle(p, new Vector2(12.6f, 3.2f), 1.5f)), Spark);
         return c.Bake();
     }
 
@@ -1149,6 +1222,54 @@ public static class ToolIcons
         c.Shape(p => Box(p, 3f, 9f, 11f, 15f), Black);
         c.Shape(p => Box(p, 4.4f, 10f, 11f, 14f), SteelEdge);
         foreach (var q in new[] { new Vector2(3f, 18f), new Vector2(9f, 18f), new Vector2(3f, 6f), new Vector2(9f, 6f) }) c.Shape(p => Circle(p, q, 0.9f), SteelDark);
+        return c.Bake();
+    }
+
+    /// Big turbine: rows of blades one behind the other on a shaft.
+    static Texture2D MakeBigTurbine()
+    {
+        var c = new Canvas();
+        for (int k = 3; k >= 0; k--)
+        {
+            var at = new Vector2(8.6f + 2.4f * k, 9.6f + 1.7f * k);
+            float size = 8f - 0.45f * k;
+            var blade = k == 0 ? SteelEdge : Color.Lerp(Steel, Black, 0.18f * k);
+            if (k > 0) c.Shape(p => Mathf.Abs(Circle(p, at, size)) - 0.35f, Color.Lerp(blade, Black, 0.3f));
+            for (int b = 0; b < 8; b++)
+            {
+                float a = (b + k * 0.25f) * Mathf.PI / 4f + 0.2f;
+                c.Shape(p => Seg(p, at, at + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * size, 0.8f), blade);
+            }
+            c.Shape(p => Circle(p, at, 2.4f), k == 0 ? Hazard : SteelDark);
+        }
+        return c.Bake();
+    }
+
+    /// Enricher: centrifuges in a row, what is in them greener from one to the next.
+    static Texture2D MakeEnricher()
+    {
+        var c = new Canvas();
+        c.Shape(p => Box(p, 1f, 2f, 23f, 5f), Steel);
+        c.Shape(p => Box(p, 1f, 19f, 23f, 22f), Steel);
+        for (int k = 0; k < 3; k++)
+        {
+            float x = 5.2f + k * 6.8f;
+            c.Shape(p => Box(p, x - 2.4f, 5f, x + 2.4f, 19f), SteelDark);
+            c.Shape(p => Box(p, x - 1.5f, 6f, x + 1.5f, 10f + 3.4f * k), Color.Lerp(C(0.47f, 0.52f, 0.36f), C(0.45f, 0.86f, 0.30f), k * 0.5f));
+            c.Shape(p => Box(p, x - 1.2f, 19f, x + 1.2f, 20.6f), SteelEdge);
+        }
+        return c.Bake();
+    }
+
+    static Texture2D MakeDrive()
+    {
+        var c = new Canvas();
+        c.Shape(p => Box(p, 14.5f, 2f, 22.5f, 22f), C(0.40f, 0.43f, 0.48f));                 // what it pushes
+        foreach (float y in new[] { 8.7f, 15.3f }) c.Shape(p => Box(p, 14.5f, y - 0.4f, 22.5f, y + 0.4f), SteelDark);
+        c.Shape(p => Box(p, 7f, 9.6f, 13f, 14.4f), SteelEdge);
+        c.Shape(p => Box(p, 11.6f, 4f, 14.2f, 20f), CopperCol);
+        c.Shape(p => Box(p, 1f, 5.5f, 9f, 18.5f), Steel);
+        foreach (float x in new[] { 3f, 6.6f }) c.Shape(p => Box(p, x - 0.6f, 5.5f, x + 0.6f, 18.5f), SteelDark);
         return c.Bake();
     }
 

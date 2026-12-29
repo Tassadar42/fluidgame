@@ -147,6 +147,7 @@ public partial class FluidSim
         Counters.SetData(new uint[] { (uint)count, (uint)count, 0, 0 });
         RefreshArgs();
         AliveParticles = count;
+        neutronsNew = 3;
         skyDirty = true;
         settle = SettlePasses;
     }

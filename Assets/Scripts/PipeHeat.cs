@@ -65,6 +65,15 @@ public partial class PipeSystem
         Alerts.Tell(Alerts.Kind.Fire, Alerts.Level.Red, $"Насосы и вентили на трубе расплавились: {why}", Alerts.Spot(p.At(p.Len * 0.5f)), "pipe-melt");
     }
 
+    /// A pump gives out by itself: too high a voltage.
+    public void BurnPump(Pump u, string why)
+    {
+        var at = Clamp(u.at);
+        RemovePump(u, false);
+        Gfx.Debris(at, sim.MatTable[Mat.Copper].color, 5);
+        Alerts.Tell(Alerts.Kind.Wire, Alerts.Level.Red, $"Насос сгорел: {why}", Alerts.Spot(at));
+    }
+
     /// The piece around that place is gone, with what stood on it, and its metal runs out.
     void Burst(Pipe p, float at, string why)
     {

@@ -25,7 +25,7 @@ public partial class SandboxApp : MonoBehaviour
         Mat.MoltenCopper, Mat.MoltenTin, Mat.MoltenBronze, Mat.MoltenMetal, Mat.MoltenGlass, Mat.MoltenBauxite, Mat.MoltenAluminium,
         Mat.Stone, Mat.Metal, Mat.Basalt, Mat.Copper, Mat.Tin, Mat.Bronze, Mat.Aluminium,
         Mat.Slate, Mat.Granite, Mat.Quartzite, Mat.Obsidian, Mat.Dirt, Mat.Wood, Mat.Leaves, Mat.Sand,
-        Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.GraniteRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Logs, Mat.Litter, Mat.CopperOre, Mat.TinOre, Mat.IronVein, Mat.IronOre, Mat.BauxiteVein, Mat.Bauxite, Mat.BronzeScrap,
+        Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.GraniteRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Logs, Mat.Litter, Mat.CopperOre, Mat.TinOre, Mat.IronVein, Mat.IronOre, Mat.BauxiteVein, Mat.Bauxite, Mat.UraniumVein, Mat.UraniumOre, Mat.Uranium, Mat.SpentFuel, Mat.GraphiteRod, Mat.BronzeScrap,
         Mat.Coal, Mat.CoalLump, Mat.Coke, Mat.Graphite, Mat.Plastic, Mat.Planks,
         Mat.IronIngot, Mat.CopperIngot, Mat.TinIngot, Mat.BronzeIngot, Mat.AluminiumIngot, Mat.Glass, Mat.GlassIngot, Mat.Ash, Mat.Sapling,
     };
@@ -67,7 +67,7 @@ public partial class SandboxApp : MonoBehaviour
     Tool tool = Tool.None;
     int material = Mat.Water;
     float brushRadius = 6f;
-    bool heatView, airView;
+    bool heatView, airView, neutronView;
     readonly Hud hud = new Hud();
     readonly GameMenu menu = new GameMenu();
     readonly AlertPanel alerts = new AlertPanel();
@@ -1839,7 +1839,7 @@ public partial class SandboxApp : MonoBehaviour
         machines.Shade = () => weather.Raining ? new Vector2(weather.Storm.x - weather.Storm.y, weather.Storm.x + weather.Storm.y) : new Vector2(1f, -1f);
         deposits.Spill = (at, mat, n) => { var f = new Fluid(); f.Put(mat, n, sim.GroundTemp((ScenePresets.BaseSurface - at.y) / FluidSim.Cube)); pipes.Pour(at, f); };
         ups = new Upgrades(machines.Market);
-        signals = new SignalSystem(sim, machines, drills, valves, pipes, lamps);
+        signals = new SignalSystem(sim, machines, drills, valves, pipes, lamps) { Power = power };
         web = new UpgradeScreen(ups, machines.Market, sfx);
         info = new InfoOverlay(sim, machines, valves, drills, lamps, signals);
         matColors = Array.ConvertAll(sim.MatTable, m => (Color)m.color);
@@ -1853,7 +1853,7 @@ public partial class SandboxApp : MonoBehaviour
         Alerts.Clear();
         Alerts.Play = (s, v) => sfx.Play(s, v, 0f);
         alerts.Go = at => { LookAt(at, ppc); ClampCamera(); };
-        build.Picked = () => { tools.Select(PlayerTools.Tool.None); tool = Tool.None; drills.Selected = null; valves.Selected = null; machines.Selected = null; power.Selected = null; pipes.Selected = null; signals.Selected = signals.Aiming = null; };
+        build.Picked = () => { tools.Select(PlayerTools.Tool.None); tool = Tool.None; drills.Selected = null; valves.Selected = null; machines.Selected = null; power.Close(); pipes.Selected = null; signals.Selected = signals.Aiming = null; };
         guide = new Guide(build, machines, sites, tools, ups, sim, sfx);
         build.Marked = hud.Marked = web.Marked = guide.Marked;
         paletteNames = Array.ConvertAll(Palette, m => MaterialDB.Names[m]);
@@ -1878,10 +1878,14 @@ public partial class SandboxApp : MonoBehaviour
         guideTest = Given("-guidetest");
         doseTest = Given("-dosetest");
         crushTest = Given("-crushtest");
-        sunTest = Given("-suntest"); coolTest = Given("-cooltest"); gateTest = Given("-gatetest"); signalTest = Given("-signaltest");
+        sunTest = Given("-suntest"); coolTest = Given("-cooltest"); gateTest = Given("-gatetest"); driveTest = Given("-drivetest");
+        gridTest = Given("-gridtest"); bigTest = Given("-bigtest"); bigWheel = Given("-bigwheel");
+        if (Given("-bigk")) { int k = Array.IndexOf(given, "-bigk"); float K(int i) => float.Parse(given[k + i], System.Globalization.CultureInfo.InvariantCulture); WheelSystem.BigHeavy = K(1); WheelSystem.BigPush = K(2); WheelSystem.BigStiff = K(3); }
+        if (Given("-reactortest")) { int at = Array.IndexOf(given, "-reactortest"); reactorTest = at + 1 < given.Length && !given[at + 1].StartsWith("-") ? given[at + 1] : "heaps"; } signalTest = Given("-signaltest");
         charTest = Given("-chartest");
         windTest = Given("-windtest"); arcTest = Given("-arctest"); mazutTest = Given("-mazuttest"); plasticTest = Given("-plastictest"); aluTest = Given("-alutest");
         growTest = Given("-growtest");
+        drillTest = Given("-drilltest");
         jumpTest = Given("-jumptest");
         dockTest = Given("-docktest");
         meltTest = Given("-melttest");
@@ -2061,7 +2065,7 @@ public partial class SandboxApp : MonoBehaviour
             if (args[i] == "-lamps") benchLamps = int.Parse(args[i + 1]);
             if (args[i] == "-bench") benchStart = float.Parse(args[i + 1], CultureInfo.InvariantCulture);
             if (args[i] == "-pauseat") pauseAt = float.Parse(args[i + 1], CultureInfo.InvariantCulture);
-            if (args[i] == "-view") { heatView = args[i + 1] == "1"; airView = args[i + 1] == "2"; }
+            if (args[i] == "-view") { heatView = args[i + 1] == "1"; airView = args[i + 1] == "2"; neutronView = args[i + 1] == "3"; }
             if (args[i] == "-set" && i + 2 < args.Length)
                 sim.SetParam(args[i + 1], float.Parse(args[i + 2], CultureInfo.InvariantCulture));
             if (args[i] == "-matf" && i + 3 < args.Length)
@@ -2099,6 +2103,10 @@ public partial class SandboxApp : MonoBehaviour
         }
         if (coolTest) StartCoroutine(CoolRun());
         if (gateTest) StartCoroutine(GateRun());
+        if (driveTest) StartCoroutine(DriveRun());
+        if (reactorTest != null) StartCoroutine(ReactorRun());
+        if (bigTest) StartCoroutine(BigRun());
+        if (gridTest) StartCoroutine(GridRun());
         if (signalTest) StartCoroutine(SignalRun());
         if (charTest) StartCoroutine(CharRun());
         if (windTest) StartCoroutine(WindRun());
@@ -2107,6 +2115,7 @@ public partial class SandboxApp : MonoBehaviour
         if (plasticTest) StartCoroutine(PlasticRun());
         if (aluTest) StartCoroutine(AluRun());
         if (growTest) StartCoroutine(GrowRun());
+        if (drillTest) StartCoroutine(DrillRun());
         if (jumpTest) StartCoroutine(JumpRun());
         if (dockTest) StartCoroutine(DockRun());
         if (meltTest) StartCoroutine(MeltRun());
@@ -2248,7 +2257,7 @@ public partial class SandboxApp : MonoBehaviour
         if (Application.isFocused || autotestSeconds > 0 || Recording || Time.frameCount % 3 == 0)
         {
             WiresToBack();
-            render.Render(viewPos, ppc, heatView ? 1 : airView ? 2 : 0, ViewW, ViewH, ScenePresets.BaseSurface);
+            render.Render(viewPos, ppc, heatView ? 1 : airView ? 2 : neutronView ? 3 : 0, ViewW, ViewH, ScenePresets.BaseSurface);
         }
         if (Recording) { CaptureVideoFrame(); return; }
         Autotest();
@@ -2327,7 +2336,7 @@ public partial class SandboxApp : MonoBehaviour
         Vector3 mouse = Input.mousePosition;
         var gui = Ui.At(new Vector2(mouse.x, Screen.height - mouse.y));
         bool overUI = panelRect.Contains(gui) || hud.Contains(gui) || build.IsOverUI(gui) || guide.Contains(gui) || alerts.Contains(gui) || (drills.Selected != null && drillPanel.Contains(gui))
-            || (power.Selected != null && power.Panel.Contains(gui)) || (pipes.Selected != null && pipes.Panel.Contains(gui)) || (valves.Selected != null && valves.Panel.Contains(gui)) || (machines.Selected != null && machines.Panel.Contains(gui));
+            || (power.Open && power.Panel.Contains(gui)) || (powerView && power.Legend.Contains(gui)) || (pipes.Selected != null && pipes.Panel.Contains(gui)) || (valves.Selected != null && valves.Panel.Contains(gui)) || (machines.Selected != null && machines.Panel.Contains(gui));
         overUI |= signals.Selected != null && signals.Panel.Contains(gui);
         Vector2 world = MouseWorld(mouse);
         if (signals.Typing)         // the keyboard is taken by a field
@@ -2360,6 +2369,7 @@ public partial class SandboxApp : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.T)) ShowHeat(!heatView);
         if (Input.GetKeyDown(KeyCode.Y)) ShowAir(!airView);
         if (Input.GetKeyDown(KeyCode.V)) powerView = !powerView;
+        if (Input.GetKeyDown(KeyCode.J)) ShowNeutrons(!neutronView);
         if (Input.GetKeyDown(KeyCode.F)) FitCamera();
         if (Input.GetKeyDown(KeyCode.Z))
         {
@@ -2372,7 +2382,7 @@ public partial class SandboxApp : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.E)) PickTool(PlayerTools.Tool.Ignite);
         if (Input.GetKeyDown(KeyCode.B)) PickTool(PlayerTools.Tool.Repair);
         if (Input.GetKeyDown(KeyCode.N)) PickTool(PlayerTools.Tool.Radar);
-        bool cancels = tools.Current != PlayerTools.Tool.None || tool != Tool.None || drills.Selected != null || valves.Selected != null || machines.Selected != null || power.Selected != null || pipes.Selected != null || signals.Selected != null || signals.Aiming != null || machines.Aiming != null || build.CanCancel;
+        bool cancels = tools.Current != PlayerTools.Tool.None || tool != Tool.None || drills.Selected != null || valves.Selected != null || machines.Selected != null || power.Open || pipes.Selected != null || signals.Selected != null || signals.Aiming != null || machines.Aiming != null || build.CanCancel;
         if (Input.GetKeyDown(KeyCode.Escape) && !cancels) { menu.Show(); return; }
         if (Input.GetKeyDown(KeyCode.Escape))
         {
@@ -2380,7 +2390,7 @@ public partial class SandboxApp : MonoBehaviour
             drills.Selected = null;
             valves.Selected = null;
             machines.Selected = null;
-            power.Selected = null;
+            power.Close();
             pipes.Selected = null;
             if (signals.Aiming == null) signals.Selected = null;
             if (tool != Tool.None) tool = Tool.None;
@@ -2398,7 +2408,7 @@ public partial class SandboxApp : MonoBehaviour
             strokeOnUI = overUI;
             lastBrushWorld = world;
         }
-        if (machines.Dragged != null)      // a gate is being pulled by its bolt
+        if (machines.Dragged != null)      // a gate or a drive is being pulled
         {
             var pulled = machines.Dragged;
             machines.Drag(world);
@@ -2443,10 +2453,11 @@ public partial class SandboxApp : MonoBehaviour
             if (box != null && box.kind == DeviceKind.Lever) { signals.Flip(box); sfx.Play(GameAudio.Sfx.Place, 0.5f); }
             drills.Selected = box == null ? drills.At(world) : null;
             machines.Selected = box == null && drills.Selected == null ? machines.At(world) : null;
-            if (machines.Selected?.gate != null && machines.Selected.site == null) { machines.StartDrag(machines.Selected, world); machines.Selected = null; }
+            if (machines.Selected != null && MachineSystem.Slides(machines.Selected) && machines.Selected.site == null) { machines.StartDrag(machines.Selected, world); machines.Selected = null; }
             if (machines.Selected != null && MachineSystem.OnLever(machines.Selected, world)) { machines.Throw(machines.Selected); machines.Selected = null; }
             valves.Selected = box == null && drills.Selected == null && machines.Selected == null ? valves.At(world) : null;
             power.Selected = box == null && drills.Selected == null && machines.Selected == null && valves.Selected == null ? WheelAt(world) : null;
+            power.SelectedSwitch = box == null && drills.Selected == null && machines.Selected == null && valves.Selected == null && power.Selected == null ? power.PoleAt(world)?.sw : null;
             pipes.Selected = box == null ? PipeAt(world) : null;
             if (pipes.Selected != null) pipes.SelectedTap = pipes.TapAt(world);
         }
@@ -2560,7 +2571,7 @@ public partial class SandboxApp : MonoBehaviour
         watch.Draw();
         alerts.DrawWorld();
         var pm = Ui.At(mgui);           // on the panels' scale
-        build.DrawPreview(viewPos, ppc, menu.Open || panelRect.Contains(pm) || hud.Contains(pm) || build.IsOverUI(pm) || guide.Contains(pm) || alerts.Contains(pm));
+        build.DrawPreview(viewPos, ppc, menu.Open || panelRect.Contains(pm) || hud.Contains(pm) || build.IsOverUI(pm) || guide.Contains(pm) || alerts.Contains(pm) || (powerView && power.Legend.Contains(pm)));
 
         Ui.Begin();
         GUI.enabled = !menu.Open;
@@ -2568,6 +2579,8 @@ public partial class SandboxApp : MonoBehaviour
         hud.Layout(showDebug ? panelRect.xMax : 0f);
         if (heatView) hud.DrawHeatLegend(small);
         if (airView) hud.DrawAirLegend(small);
+        if (neutronView) hud.DrawNeutronLegend(small);
+        if (powerView) power.DrawLegend(new Rect(hud.ViewsRect.x, hud.ViewsRect.yMax + (heatView || neutronView ? 48f : airView ? 74f : 6f), 296f, 50f), small);
         guide.Draw(build.Active && Ui.H < 700f);
         build.RightTop = guide.Bottom;
         build.Draw(hud.LeftEdge);
@@ -2584,7 +2597,7 @@ public partial class SandboxApp : MonoBehaviour
         GUI.enabled = true;
         if (showIcons)   // -showicons: every procedural icon and crack stage, large (art check)
         {
-            var all = new[] { ToolIcons.Menu, ToolIcons.Heat, ToolIcons.Air, ToolIcons.Pickaxe, ToolIcons.Axe, ToolIcons.Shovel, ToolIcons.Hook, ToolIcons.Wrench, ToolIcons.Hammer, ToolIcons.Drill, ToolIcons.Conveyor, ToolIcons.ConveyorDiag, ToolIcons.Torch, ToolIcons.Valve, ToolIcons.ValveFilter, ToolIcons.Caster, ToolIcons.Trough, ToolIcons.TroughDiag, ToolIcons.Crate, ToolIcons.Workbench, ToolIcons.Sawmill, ToolIcons.SawBlade, ToolIcons.Launcher, ToolIcons.Lock, ToolIcons.Bucket, ToolIcons.Blueprint, ToolIcons.Info, ToolIcons.Nursery, ToolIcons.Planter, ToolIcons.Splitter, ToolIcons.Crossing, ToolIcons.Doser, ToolIcons.Dynamo, ToolIcons.Accumulator, ToolIcons.Pole, ToolIcons.Wire, ToolIcons.Well, ToolIcons.Column, ToolIcons.Burner, ToolIcons.Pipe, ToolIcons.Pump, ToolIcons.Current, ToolIcons.Lamp, ToolIcons.Coin, ToolIcons.Log }.Concat(((Alerts.Kind[])Enum.GetValues(typeof(Alerts.Kind))).Select(ToolIcons.Alert)).ToArray();
+            var all = new[] { ToolIcons.Menu, ToolIcons.Heat, ToolIcons.Air, ToolIcons.Pickaxe, ToolIcons.Axe, ToolIcons.Shovel, ToolIcons.Hook, ToolIcons.Wrench, ToolIcons.Hammer, ToolIcons.Drill, ToolIcons.Conveyor, ToolIcons.ConveyorDiag, ToolIcons.Torch, ToolIcons.Valve, ToolIcons.ValveFilter, ToolIcons.Caster, ToolIcons.Trough, ToolIcons.TroughDiag, ToolIcons.Crate, ToolIcons.Workbench, ToolIcons.Sawmill, ToolIcons.SawBlade, ToolIcons.Launcher, ToolIcons.Lock, ToolIcons.Bucket, ToolIcons.Blueprint, ToolIcons.Info, ToolIcons.Nursery, ToolIcons.Planter, ToolIcons.Splitter, ToolIcons.Crossing, ToolIcons.Doser, ToolIcons.Dynamo, ToolIcons.Accumulator, ToolIcons.Pole, ToolIcons.Wire, ToolIcons.Switch, ToolIcons.Transformer, ToolIcons.Well, ToolIcons.Column, ToolIcons.Burner, ToolIcons.Pipe, ToolIcons.Pump, ToolIcons.Current, ToolIcons.Lamp, ToolIcons.Coin, ToolIcons.Log }.Concat(((Alerts.Kind[])Enum.GetValues(typeof(Alerts.Kind))).Select(ToolIcons.Alert)).ToArray();
             for (int i = 0; i < all.Length; i++) { var at = new Vector2(20 + i % 12 * 110, i < 12 ? 20 : i < 24 ? 240 : 350); Gfx.Fill(new Rect(at.x, at.y, 100, 100), new Color(0.3f, 0.32f, 0.36f)); GUI.DrawTexture(new Rect(at.x + 2, at.y + 2, 96, 96), all[i]); }
             int at0 = 0;
             foreach (int m in ValveSystem.Filterable) { var at = new Vector2(20 + at0 % 16 * 78, 470 + at0 / 16 * 78); at0++; Gfx.Fill(new Rect(at.x, at.y, 72, 72), new Color(0.3f, 0.32f, 0.36f)); GUI.DrawTexture(new Rect(at.x + 4, at.y + 4, 64, 64), ToolIcons.Item(m)); }
@@ -2595,7 +2608,8 @@ public partial class SandboxApp : MonoBehaviour
         hud.AddRects(tip.Avoid);
         tip.Avoid.Add(guide.Panel);
         alerts.AddRects(tip.Avoid);
-        tip.Avoid.Add(panelRect); tip.Avoid.Add(drillPanel); tip.Avoid.Add(valves.Panel); tip.Avoid.Add(machines.Panel); tip.Avoid.Add(signals.Panel);
+        tip.Avoid.Add(panelRect); tip.Avoid.Add(drillPanel); tip.Avoid.Add(valves.Panel); tip.Avoid.Add(machines.Panel); tip.Avoid.Add(signals.Panel); tip.Avoid.Add(power.Panel);
+        if (powerView) tip.Avoid.Add(power.Legend);
         tip.Avoid.Add(Ui.ToUi(tools.HintRect)); tip.Avoid.Add(Ui.ToUi(tools.HeldRect));
         tip.Draw();
         menu.Draw();
@@ -2607,7 +2621,7 @@ public partial class SandboxApp : MonoBehaviour
     }
 
     /// Over the window of a drill, a machine and so on: they lie on top of the bars.
-    bool OnWindow(Vector2 p) => (drills.Selected != null && drillPanel.Contains(p)) || (power.Selected != null && power.Panel.Contains(p)) || (pipes.Selected != null && pipes.Panel.Contains(p))
+    bool OnWindow(Vector2 p) => (drills.Selected != null && drillPanel.Contains(p)) || (power.Open && power.Panel.Contains(p)) || (pipes.Selected != null && pipes.Panel.Contains(p))
         || (valves.Selected != null && valves.Panel.Contains(p)) || (machines.Selected != null && machines.Panel.Contains(p)) || (signals.Selected != null && signals.Panel.Contains(p));
 
     /// The buttons of the player's bars.
@@ -2620,7 +2634,8 @@ public partial class SandboxApp : MonoBehaviour
         View("Инфо", "Tab", ToolIcons.Info, "Значки поверх построек: что пропускают фильтры, что делают и сколько накопили лесопилки и литейные машины, что лежит на складах.", () => info.On, () => info.On = !info.On);
         View("Тепло", "T", ToolIcons.Heat, "Температура всего вокруг цветом: где жар, куда он уходит, что вот-вот расплавится.", () => heatView, () => ShowHeat(!heatView));
         View("Воздух", "Y", ToolIcons.Air, "Потоки воздуха: тяга в топке, куда уходит дым и пар.", () => airView, () => ShowAir(!airView));
-        View("Ток", "V", ToolIcons.Current, "Электрические сети разными цветами: сколько каждая даёт, сколько нужно, сколько запасено.", () => powerView, () => powerView = !powerView);
+        View("Нейтроны", "J", ToolIcons.Neutrons, "Где в реакторе летят нейтроны: ярче — больше, цвет топлива — как сильно оно делится. Графит возвращает их в топливо, вода, камень и металл гасят.", () => neutronView, () => ShowNeutrons(!neutronView));
+        View("Ток", "V", ToolIcons.Current, "Линии: какое где напряжение, насколько провода загружены и сколько на них теряется. У каждого механизма — сколько даёт или берёт и сколько вольт до него дошло.", () => powerView, () => powerView = !powerView);
 
         void Tool(PlayerTools.Tool t, Texture2D icon, string name, string key, Func<string> hint) => hud.Tools.Add(new Hud.ToolButton { tool = t, icon = icon, name = name, key = key, hint = hint });
         Tool(PlayerTools.Tool.Mine, ToolIcons.Pickaxe, "Сбор", "Q", () => $"Удар приходится на пятно из {ups.MineCells.Length} клеток вокруг курсора (растёт в улучшениях), на все кубы того материала, по которому кликнули: дерево — 5 ударов, земля — 3, камень — 6, уголь — 8, руда — 10. Разбитое рассыпается и падает. Кнопку можно держать: 5 ударов в секунду, на скорости ×2 и ×3 чаще. Повреждение заживает за минуту.");
@@ -2640,8 +2655,9 @@ public partial class SandboxApp : MonoBehaviour
         hud.Tools[5].apart = true;
     }
 
-    void ShowHeat(bool on) { heatView = on; if (on) airView = false; }
-    void ShowAir(bool on) { airView = on; if (on) heatView = false; }
+    void ShowHeat(bool on) { heatView = on; if (on) airView = neutronView = false; }
+    void ShowAir(bool on) { airView = on; if (on) heatView = neutronView = false; }
+    void ShowNeutrons(bool on) { neutronView = on; if (on) heatView = airView = false; }
 
     /// A tool was picked: whatever else was on the cursor or open goes.
     void DropOthers() { build.Deselect(); tool = Tool.None; drills.Selected = null; valves.Selected = null; machines.Selected = null; signals.Selected = signals.Aiming = null; }
@@ -2874,10 +2890,15 @@ public partial class SandboxApp : MonoBehaviour
             if (sunTest) line = line.TrimEnd('\n') + $" | sun=[{sunLog}]\n";
             if (coolTest) line = line.TrimEnd('\n') + $" | cool=[{coolLog}]\n";
             if (gateTest) line = line.TrimEnd('\n') + $" | gate=[{gateLog}]\n";
+            if (driveTest) line = line.TrimEnd('\n') + $" | drive=[{driveLog}]\n";
+            if (gridTest) line = line.TrimEnd('\n') + $" | grid=[{gridLog}]\n";
+            if (bigTest) line = line.TrimEnd('\n') + $" | big=[{bigLog}]\n";
+            if (reactorTest != null) line = line.TrimEnd('\n') + $" | reactor=[{reactorLog}]\n";
             if (signalTest) line = line.TrimEnd('\n') + $" | signal=[{signalLog}]\n";
             if (charTest) line = line.TrimEnd('\n') + $" | char=[{charLog}]\n";
             if (windTest || arcTest || mazutTest || plasticTest || aluTest) line = line.TrimEnd('\n') + $" | new=[{windLog}{arcLog}{mazutLog}{plasticLog}{aluLog}]\n";
             if (growTest) line = line.TrimEnd('\n') + $" | grow=[{growLog}]\n";
+            if (drillTest) line = line.TrimEnd('\n') + $" | drill=[{drillLog}]\n";
             if (jumpTest) line = line.TrimEnd('\n') + $" | jump=[{jumpLog}]\n";
             if (dockTest || rockTest || springTest || meltTest || earthTest || lavaTest || radarTest) line = line.TrimEnd('\n') + $" | [{dockLog}{rockLog}{springLog}{meltLog}{earthLog}{lavaLog}{radarLog}]\n";
             if (guideTest) line = line.TrimEnd('\n') + $" | guide=[{guideLog}]\n";

@@ -91,7 +91,7 @@ public static class ScenePresets
         Rect(344, 12, 362, 16, Mat.Stone);      // channel floor (channel bottom below the opening traps slag)
         Rect(356, 16, 362, 66, Mat.Stone);      // channel outer wall (spill edge at y 66)
         Rect(392, 12, 396, 40, Mat.Stone);      // pit right wall
-        Rect(362, 8, 396, 12, Mat.Stone);       // pit floor: loose earth would float up in the lava
+        Rect(362, 8, 396, 12, Mat.Stone);       // pit floor
         for (int y = 0; y < SceneH; y += C)
         for (int x = 0; x < SceneW; x += C)
             cubes[(y + oy) / C * CW + (x + ox) / C] = Vote(units[y * SceneW + x], units[y * SceneW + x + 1], units[(y + 1) * SceneW + x], units[(y + 1) * SceneW + x + 1]);

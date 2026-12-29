@@ -24,9 +24,11 @@
 | ☐ | Склады из меди, бронзы, железа, стали, алюминия | тот же рисунок склада в цвете металла; кубик груза означает от 20 до 70 штук | общая с деревянным | `storage` |
 | ☐ | Литейная машина | крышка над цепью, формы цвета своего расплава, слои разных расплавов в чаше и в окошке, горка слитков у выхода — `DrawCaster` (`MachineSystem.cs`) | прежняя | `caster` |
 | ☐ | Динамо, железный и стальной ротор | `PowerSystem.DrawDynamo`; спрайты `TI.MakeDynamo` (кольцо с катушками), `MakeMagnet` (роторы), `MakeGlow` (свечение катушек) | `MakeDynamo` | `dynamo` |
-| ☐ | Аккумулятор | `DrawAccumulator` (`MachineSystem.cs`): прямоугольники, своего `Skin` нет | `MakeAccumulator` | `accumulator` |
+| ☐ | Аккумулятор, обычный и золотой | `DrawAccumulator` (`MachineSystem.cs`): прямоугольники, своего `Skin` нет; золотой — другие цвета корпуса | `MakeAccumulator` | `accumulator` |
+| ☐ | Трансформатор, медный и золотой | `DrawTrafoBody`, `DrawTrafo` (`Transformers.cs`): сердечник, обмотки, изоляторы, свечение под нагрузкой | `Transformer` | `transformer` |
+| ☐ | Выключатель на опоре | `SwitchToBack` (`PowerSystem.cs`): коробка и рычаг, зелёный или красный | `Switch` | `switch` |
 | ☐ | Опора | `PowerSystem.ToBack`: линии заднего слоя, цвета `Post`, `Glass` | `MakePole` | `pole` |
-| ☐ | Провод | `PowerSystem.ToBack`, цвет `Copper`; зажимы — `DrawClamp` | `MakeWire` | `wire` |
+| ☐ | Провод медный, золотой, алюминиевый; горячий светится | `PowerSystem.ToBack`, `LookOf`; зажимы — `DrawClamp` | `MakeWire` | `wire` |
 | ☐ | Скважина | корпус — `Skin`, ветка `Well`; штанга, долото, колесо — `DrawWell` (`Wells.cs`); колесо — старый спрайт `TI.Winch` | `MakeWell` | `well` |
 | ☐ | Труба, медная и железная | `PipeSystem.ToBack` (`PipeArt.cs`): кожух, канал, жидкость, муфты, стыки, открытые концы | `MakePipe` | `pipe` |
 | ☐ | Насос | `PipeSystem.DrawPump`; спрайты `TI.PumpCase`, `TI.Impeller` | `MakePump` | `pump` |
@@ -39,6 +41,9 @@
 | ☐ | Большой бур | `DrillSystem.Draw`: тот же рисунок, что у бура, шире; три головы | `BigDrill` | `bigDrill` |
 | ☐ | Питомник и лесник из меди, бронзы, железа, стали | общий рисунок в цвете металла; второй вход лесника | общая | `nursery`, `planter` |
 | ☐ | Заслонка | корпус и кромка балки — `DrawGateBody` (`Gate.cs`); балка — кубы мира | `Gate` | `gate` |
+| ☐ | Привод: корпус, плита, шток, рамка груза | `DrawDriveBody` (`Drive.cs`); груз — кубы мира | `Drive` | `drive` |
+| ☐ | Обогатитель: пять центрифуг, руда и щебень в окнах | `DrawEnricher` (`Enricher.cs`), корпус — `Skin` (`Gfx.cs`) | `Enricher` | `enricher` |
+| ☐ | Большая турбина: четыре ряда лопастей и вал в глубину | `RearRows` (`FluidRender.compute`) | `BigTurbine` | `bigTurbine` |
 | ☐ | Массив зеркал | `DrawMirrors` (`Mirrors.cs`): зеркала, стойки, лучи, пятно | `Mirrors` | `mirrors` |
 | ☐ | Охладитель, лежачий и стоячий | `DrawCoolerBody` (`Cooler.cs`): плиты, змеевики, вентилятор, стрелки | `Cooler` | `cooler` |
 | ☐ | Приборы автоматики (11 видов) | `SignalSystem.DrawAt` (`SignalArt.cs`), значки — `ToolIcons.MakeDevices` | `Devices[]` | `signal`, `device…` |
@@ -69,6 +74,8 @@
 | ☐ | Газ `OilGas` (голубой), этилен `Ethylene` (желтоватый), их смесь с паром | цвет; клубы — как у пара, `FluidRender.compute` |
 | ☐ | Пластик `Plastic`, кокс `Coke`, графит `Graphite`, боксит `Bauxite` | цвет; рисунок кубика — `BlockArt.cs` |
 | ☐ | Бокситовая жила `BauxiteVein`, застывший боксит `SetBauxite`, алюминий `Aluminium` и его слитки, стержни `CokeRod`, `GraphiteRod` | цвет; рисунок — `MakeBlockArt` |
+| ☐ | Урановая жила `UraniumVein` и руда `UraniumOre` (оливковые), очищенный уран `Uranium` (зелёный), отработанное топливо `SpentFuel` (серое) | цвет; рисунок — `MakeBlockArt`, `BlockArt.cs` |
+| ☐ | Раскалённые графит и уран: светятся слабее металлов | `emissive` в `Materials.cs` |
 | ☐ | Расплавы `MoltenBauxite`, `MoltenAluminium` | цвет; бурая корка поверх общая с лавой, у светлого алюминия она может смотреться чужой |
 
 ## Эффекты и мир
@@ -89,8 +96,11 @@
 ## Значки поверх мира
 | | Что | Где |
 |---|---|---|
+| ☐ | Вид «Нейтроны» (J), шкала, значок | `ViewMode == 3` (`FluidRender.compute`), `Hud.DrawNeutronLegend`, `TI.Neutrons` |
+| ☐ | Строка журнала «Топливо раскалено» | `Watch.ReportReactor`, `Alerts.Kind.Reactor` |
+| ☐ | Капли плавящегося провода, строки журнала о проводах и иконка | `PowerSystem.Melt`, `Drip`; `Alerts.Kind.Wire` |
 | ☐ | «Нет тока» над постройкой | `PowerSystem.DrawBolt`, `TI.MakeBolt(true)` |
-| ☐ | Вид «Ток»: сети разными цветами | `PowerSystem.DrawNets`; значок вида — `TI.MakeBolt(false)` |
+| ☐ | Вид «Ток»: напряжение, загрузка, потери, шкала с кнопками | `PowerSystem.DrawNets`, `DrawLegend`; значок вида — `TI.MakeBolt(false)` |
 | ☐ | Пунктир уровня «напор: досюда поднимется» у трубы и у призрака | `DrawHead` (`PipeArt.cs`), `LevelLine` (`Piping.cs`) |
 | ☐ | Концы и направление труб при стройке | `PipeSystem.DrawEnd`, `Draw` (`PipeArt.cs`) |
 | ☐ | Линейка глубины у скважины | `DrawRuler` (`Wells.cs`) |
@@ -142,7 +152,7 @@
 | ☐ | Стрелки портов склада | выход серый без ленты, оранжевый с лентой | рисование портов в `MachineSystem.cs` |
 | ☐ | Склад внутри | груз лежит кубиками, а не полосами | `StorageView.cs`, рисунок кубика — `BlockArt.cs` |
 | ☐ | Палитра материалов склада | рядом с названием вместимость, «640 шт.» | `BuildUI`, строки материалов |
-| ☐ | Земля | стала сыпучей; рисунок оставлен от плотного грунта, у осыпавшейся кучи тот же | `ShadeSolid` (`FluidRender.compute`) |
+| ☐ | Земля | твёрдая — плотный грунт с травой; раскопанная — рыхлая: светлее, зернистая, без травы | `BlockPaint`, `ShadeSolid` (`FluidRender.compute`) |
 | ☐ | Пар | из воды его вдвое больше, клубы у колеса гуще | `GasExpansion`, `SteamHeat` (`Materials.cs`) |
 
 ## После правки визуала

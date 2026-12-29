@@ -7,14 +7,18 @@ public partial class BuildUI
     public Vector2? WireFrom => wireFrom;
 
     /// The section or a thing of it is open: wires shine through everything, clamps are shown.
-    public bool Electric => WiringItem || (Selected != null && (Selected.kind == BuildCatalog.Kind.Accumulator || Selected.kind == BuildCatalog.Kind.Pump || Selected.kind == BuildCatalog.Kind.Well || Selected.kind == BuildCatalog.Kind.Cooler || Selected.kind == BuildCatalog.Kind.WindTurbine || Selected.kind == BuildCatalog.Kind.Knife || Selected.kind == BuildCatalog.Kind.Electrode))
+    public bool Electric => WiringItem || (Selected != null && (Selected.kind == BuildCatalog.Kind.Accumulator || Selected.kind == BuildCatalog.Kind.Pump || Selected.kind == BuildCatalog.Kind.Well || Selected.kind == BuildCatalog.Kind.Cooler || Selected.kind == BuildCatalog.Kind.WindTurbine || Selected.kind == BuildCatalog.Kind.Knife || Selected.kind == BuildCatalog.Kind.Electrode || Selected.kind == BuildCatalog.Kind.Transformer || Selected.kind == BuildCatalog.Kind.Enricher))
         || (OpenCategory >= 0 && OpenCategory != PrintsCategory && BuildCatalog.Categories[OpenCategory].items.Exists(i => i.kind == BuildCatalog.Kind.Wire));
 
-    Vector2Int PolePos(Vector2 world) => Current.PoleAt(world)?.pos ?? BlockAt(world, PowerSystem.PoleW, PowerSystem.PoleH);
+    bool SwitchItem => Selected != null && Selected.kind == BuildCatalog.Kind.Switch;
+    /// A pole or a switch is in hand.
+    bool PoleItem => SwitchItem || (Selected != null && Selected.kind == BuildCatalog.Kind.Pole);
+    static int PoleWide(bool sw) => sw ? PowerSystem.SwitchW : PowerSystem.PoleW;
+    Vector2Int PolePos(Vector2 world) => Current.PoleAt(world)?.pos ?? BlockAt(world, PoleWide(SwitchItem), PowerSystem.PoleH);
 
     void PlaceWiring(Vector2 world)
     {
-        if (Selected.kind == BuildCatalog.Kind.Pole) { PlacePole(HoverPos); return; }
+        if (PoleItem) { PlacePole(HoverPos, SwitchItem); return; }
         if (Selected.kind == BuildCatalog.Kind.Dynamo)
         {
             var w = AxleNear(world);
@@ -23,9 +27,9 @@ public partial class BuildUI
             return;
         }
         var at = Current.Pick(world);
-        if (at == null) { Flash(wireFrom == null ? "Провод начинается от зажима: динамо, аккумулятора, опоры или железного бура" : "Здесь нет зажима. Далеко тянуть — поставьте опору"); return; }
+        if (at == null) { Flash(wireFrom == null ? "Провод начинается от зажима: динамо, аккумулятора, опоры, выключателя, трансформатора или бура" : "Здесь нет зажима. Далеко тянуть — поставьте опору"); return; }
         if (wireFrom == null || (wireFrom.Value - at.Value.at).sqrMagnitude < 0.5f) { wireFrom = wireFrom == null ? at.Value.at : (Vector2?)null; return; }
-        if (PlaceWire(wireFrom.Value, at.Value.at)) wireFrom = at.Value.at;        // and on from here
+        if (PlaceWire(wireFrom.Value, at.Value.at, Material)) wireFrom = at.Value.at;        // and on from here
     }
 
     WheelSystem.Wheel AxleNear(Vector2 p)
@@ -78,27 +82,31 @@ public partial class BuildUI
         return true;
     }
 
-    string PoleBlocked(Vector2Int pos)
+    string PoleBlocked(Vector2Int pos, bool sw = false)
     {
-        var r = new RectInt(pos, new Vector2Int(PowerSystem.PoleW, PowerSystem.PoleH));
+        var r = new RectInt(pos, new Vector2Int(PoleWide(sw), PowerSystem.PoleH));
         if (pos.x < 1 || pos.y < 1 || r.xMax >= FluidSim.CubesW || r.yMax >= FluidSim.CubesH) return "край мира";
-        if (Current.Poles.Exists(p => p.Rect.Overlaps(r))) return "здесь уже стоит опора";
+        if (Current.Poles.Exists(p => p.Rect.Overlaps(r))) return "здесь уже стоит опора или выключатель";
         if (paid == null && Sites.List.Exists(s => s.order == OrderKind.Pole && s.behind && s.cubes.Overlaps(r))) return "здесь уже идёт стройка";
         return null;
     }
 
-    public bool PlacePole(Vector2Int pos)
+    public static BuildCatalog.Option PolePrice(bool sw) => sw ? BuildCatalog.OptionOf(BuildCatalog.Kind.Switch, Mat.Metal) : BuildCatalog.OptionOf(BuildCatalog.Kind.Pole, Mat.Wood);
+
+    /// `sw`: a switch, one that goes off by itself above `limit` A.
+    public bool PlacePole(Vector2Int pos, bool sw = false, float limit = 0f)
     {
-        string why = PoleBlocked(pos);
-        if (why != null) { Flash("Опору не поставить: " + why); return false; }
-        var o = BuildCatalog.OptionOf(BuildCatalog.Kind.Pole, Mat.Wood);
-        var site = new Site { name = "Опора", cubes = new RectInt(pos, new Vector2Int(PowerSystem.PoleW, PowerSystem.PoleH)), cell = (x, y) => true, behind = true, clamp = PowerSystem.PoleClamp(pos) };
+        string why = PoleBlocked(pos, sw);
+        if (why != null) { Flash((sw ? "Выключатель" : "Опору") + " не поставить: " + why); return false; }
+        var o = PolePrice(sw);
+        var site = new Site { name = sw ? "Выключатель" : "Опора", cubes = new RectInt(pos, new Vector2Int(PoleWide(sw), PowerSystem.PoleH)), cell = (x, y) => true, behind = true, clamp = sw ? PowerSystem.SwitchClamp(pos, 0) : PowerSystem.PoleClamp(pos) };
+        if (sw) site.clamp2 = PowerSystem.SwitchClamp(pos, 1);
         site.spill = site.Center;
         site.order = OrderKind.Pole;
-        site.write = w => w.Write(pos);
+        site.write = w => { w.Write(pos); w.Write(sw); w.Write(limit); };
         bool free = Free;
         PowerSystem.Pole made = null;
-        site.finish = () => made = Current.AddPole(pos);
+        site.finish = () => { made = Current.AddPole(pos, sw); if (sw) made.sw.limit = limit; };
         site.revert = () =>
         {
             if (made == null || !Current.Poles.Contains(made)) return;
@@ -109,38 +117,50 @@ public partial class BuildUI
         return true;
     }
 
-    string WireBlocked(Vector2 a, Vector2 b)
+    string WireBlocked(Vector2 a, Vector2 b, int mat)
     {
         float n = PowerSystem.Length(a, b);
         if (n > PowerSystem.WireReach + 0.01f) return $"слишком далеко: {n:0} куб. из {PowerSystem.WireReach}, поставьте опору";
-        if (Current.WireBetween(a, b) != null) return "провод здесь уже есть";
+        if (Current.WireBetween(a, b) is PowerSystem.Wire old && old.mat == mat) return "такой провод здесь уже есть";
         if (paid == null && Sites.List.Exists(s => s.order == OrderKind.Wire && s.behind && s.sketch != null && Vector2.Distance(s.Center, PowerSystem.At(a, b, 0.5f)) < 1.5f)) return "здесь уже идёт стройка";
         return null;
     }
 
     /// Some thing takes wires here, or will when it is built.
-    bool Clamps(Vector2 at) => Current.OwnerAt(at) != null || Sites.List.Exists(s => s.clamp is Vector2 c && (c - at).sqrMagnitude < 0.5f);
+    bool Clamps(Vector2 at) => Current.OwnerAt(at) != null || Sites.List.Exists(s => s.clamp is Vector2 c && (c - at).sqrMagnitude < 0.5f || s.clamp2 is Vector2 d && (d - at).sqrMagnitude < 0.5f);
 
-    public bool PlaceWire(Vector2 a, Vector2 b)
+    /// Over a wire of another metal: takes its place, and what was in that comes back.
+    public bool PlaceWire(Vector2 a, Vector2 b, int mat = Mat.Copper)
     {
-        string why = WireBlocked(a, b);
+        string why = WireBlocked(a, b, mat);
         if (why != null) { Flash("Провод: " + why); return false; }
-        var o = BuildCatalog.OptionOf(BuildCatalog.Kind.Wire, Mat.Copper);
+        var o = BuildCatalog.OptionOf(BuildCatalog.Kind.Wire, mat);
         var mid = PowerSystem.At(a, b, 0.5f);
-        var site = new Site { name = "Провод", cubes = new RectInt(BlockAt(mid, 2, 2), new Vector2Int(2, 2)), cell = (x, y) => true, behind = true, spill = mid };
+        var site = new Site { name = "Провод", cubes = new RectInt(BlockAt(mid, 2, 2), new Vector2Int(2, 2)), cell = (x, y) => true, behind = true, spill = mid, replaces = Current.WireBetween(a, b) != null };
         site.sketch = c => { for (int i = 0; i < 12; i++) Gfx.WorldLine(PowerSystem.At(a, b, i / 12f), PowerSystem.At(a, b, (i + 1) / 12f), 0.5f, new Color(c.r, c.g, c.b, 0.8f)); };
         site.order = OrderKind.Wire;
-        site.write = w => { w.Write(a); w.Write(b); };
+        site.write = w => { w.Write(a); w.Write(b); w.WriteMat(mat); };
         site.ready = () => Current.OwnerAt(a) != null && Current.OwnerAt(b) != null;
         site.alive = () => Clamps(a) && Clamps(b);
-        bool free = Free;
+        bool undo = undoing, free = Free;
+        int was = 0;
         PowerSystem.Wire made = null;
-        site.finish = () => { made = Current.AddWire(a, b); if (made == null) Sites.Return(site); };
+        site.finish = () =>
+        {
+            var old = Current.WireBetween(a, b);
+            made = Current.AddWire(a, b, mat);
+            if (made == null) { Sites.Return(site); return; }
+            if (old == null) return;
+            was = old.mat;
+            Current.RemoveWire(old, false);
+            GiveBack(mid, MaterialDB.ItemOf[old.mat], PowerSystem.Kept(old), undo, free);
+        };
         site.revert = () =>
         {
             if (made == null || !Current.Wires.Contains(made)) return;
+            if (was != 0) { PlaceWire(a, b, was); return; }
             Current.RemoveWire(made, false);
-            GiveBack(mid, Mat.CopperIngot, PowerSystem.WirePrice(a, b), true, free);
+            GiveBack(mid, o.item, PowerSystem.Kept(made), true, free);
         };
         Order(site, o, PowerSystem.WirePrice(a, b));
         return true;
@@ -149,9 +169,18 @@ public partial class BuildUI
     string WiringStatus()
     {
         string s = Selected.kind == BuildCatalog.Kind.Wire ? (wireFrom == null ? "кликните по зажиму" : "кликните по второму зажиму, Esc — отпустить")
-            : Selected.kind == BuildCatalog.Kind.Pole ? "ЛКМ — поставить, Esc — отмена" : "ЛКМ по оси турбины, Esc — отмена";
-        string rotor = Selected.kind == BuildCatalog.Kind.Dynamo ? $" · ротор: {MaterialDB.Names[Material]}" : "";
+            : PoleItem ? "ЛКМ — поставить, Esc — отмена" : "ЛКМ по оси турбины, Esc — отмена";
+        string rotor = Selected.kind == BuildCatalog.Kind.Dynamo ? $" · ротор: {MaterialDB.Names[Material]}" : Selected.kind == BuildCatalog.Kind.Wire ? $" · {MaterialDB.Names[Material]}, держит до {PowerSystem.Amps(PowerSystem.MetalOf(Material).amps)}" : "";
         return $"<b>{Selected.name}</b>{rotor}   <color=#aaa>{s}</color>";
+    }
+
+    /// What a wire here would carry at most, and what it would lose of that.
+    string Bears(Vector2 from, Vector2 to)
+    {
+        var m = PowerSystem.MetalOf(Material);
+        int level = Mathf.Max(0, Current.NetOf(Current.OwnerAt(from))?.level ?? 0);
+        float volts = PowerSystem.Volts[level], amps = m.amps * PowerSystem.NearLimit;
+        return $"<color=#ffd070>до {PowerSystem.Watts(volts * m.amps)} при {PowerSystem.LevelText(level)}, теряет до {amps * m.ohm * PowerSystem.Length(from, to) / volts * 100f:0.#} %</color>";
     }
 
     static readonly Color BadCol = new Color(1f, 0.3f, 0.25f, 0.8f);
@@ -159,16 +188,18 @@ public partial class BuildUI
     void DrawWiringGhost(Color border)
     {
         const float C = FluidSim.Cube;
-        if (Selected.kind == BuildCatalog.Kind.Pole)
+        if (PoleItem)
         {
             var pos = HoverPos;
-            string why = PoleBlocked(pos);
+            string why = PoleBlocked(pos, SwitchItem);
             var col = why != null ? BadCol : new Color(0.75f, 0.52f, 0.36f, 0.8f);
-            float x = (pos.x + PowerSystem.PoleW * 0.5f) * C, y = pos.y * C, top = (pos.y + PowerSystem.PoleH - 0.9f) * C;
+            int wide = PoleWide(SwitchItem);
+            float x = (pos.x + wide * 0.5f) * C, y = pos.y * C, top = (pos.y + PowerSystem.PoleH - 0.9f) * C;
             Gfx.WorldLine(new Vector2(x, y), new Vector2(x, y + PowerSystem.PoleH * C), 0.95f, col);
-            Gfx.WorldLine(new Vector2(pos.x * C, top), new Vector2((pos.x + PowerSystem.PoleW) * C, top), 0.75f, col);
+            Gfx.WorldLine(new Vector2(pos.x * C, top), new Vector2((pos.x + wide) * C, top), 0.75f, col);
+            if (SwitchItem) Gfx.WorldLine(new Vector2(x, y + 3.2f), new Vector2(x, y + 8.2f), 3.6f, col);
             // how far wires from here reach
-            var g = Gfx.ToGui(PowerSystem.PoleClamp(pos));
+            var g = Gfx.ToGui(new Vector2(x, PowerSystem.PoleClamp(pos).y));
             float r = PowerSystem.WireReach * C * Gfx.Ppc;
             for (int k = 0; k < 48; k++)
             {
@@ -204,9 +235,9 @@ public partial class BuildUI
         Vector2 from = wireFrom.Value, to = at?.at ?? hoverWorld;
         bool same = (from - to).sqrMagnitude < 0.5f;
         PowerSystem.DrawClamp(from, true);
-        string no = same ? null : WireBlocked(from, to);
-        for (int i = 0; i < 16 && !same; i++) Gfx.WorldLine(PowerSystem.At(from, to, i / 16f), PowerSystem.At(from, to, (i + 1) / 16f), 0.5f, no != null ? BadCol : new Color(1f, 0.72f, 0.42f, at == null ? 0.5f : 0.95f));
+        string no = same ? null : WireBlocked(from, to, Material);
+        for (int i = 0; i < 16 && !same; i++) Gfx.WorldLine(PowerSystem.At(from, to, i / 16f), PowerSystem.At(from, to, (i + 1) / 16f), 0.5f, no != null ? BadCol : Color.Lerp(PowerSystem.LookOf(Material).c, new Color(1f, 1f, 0.9f, at == null ? 0.5f : 1f), at == null ? 0.2f : 0.35f));
         DrawCursorLabel(same ? "<color=#aaa>ведите ко второму зажиму</color>" : no != null ? $"<color=#ff7a6a>{no}</color>"
-            : $"{PowerSystem.Length(from, to):0} куб.: {CostText(PowerSystem.WirePrice(from, to))}" + (at == null ? "   <color=#aaa>нужен зажим</color>" : ""));
+            : $"{(Current.WireBetween(from, to) != null ? "заменить, " : "")}{PowerSystem.Length(from, to):0} куб.: {CostText(PowerSystem.WirePrice(from, to))}   {Bears(from, to)}" + (at == null ? "   <color=#aaa>нужен зажим</color>" : ""));
     }
 }
