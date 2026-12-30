@@ -19,7 +19,7 @@ using UnityEngine;
 ///   liquids too: they are counted in particles, PartPerCube to a cube, so none is lost on the way. Pressed with an
 ///   empty hand on goods in a storage, it takes them from there.
 /// - Deconstruction removes what the player built: a building site (gives back what was brought), a machine
-///   under the cursor (only the machine), else the built cubes of a 4 x 4 block around the cursor. The price goes back to a storage that
+///   under the cursor (only the machine), else the built cubes of a square around the cursor (DeconSide, Ctrl + wheel). The price goes back to a storage that
 ///   keeps that material, else onto the ground. A storage with goods inside is refused.
 /// - Repair: Repair.cs. Ground radar: Radar.cs.
 public partial class PlayerTools
@@ -42,8 +42,10 @@ public partial class PlayerTools
     public MachineSystem Machines;
     public ConstructionSystem Sites;
     public LampSystem Lamps;
+    public DoserSystem Dosers;
     public SignalSystem Signals;
     public PipeSystem Pipes;
+    public TubeSystem Tubes;
     public Deposits Deposits;
     public PowerSystem Net;
     public Upgrades Ups;
@@ -62,12 +64,23 @@ public partial class PlayerTools
         this.sim = sim; this.audio = audio; this.drills = drills;
     }
 
-    /// The block the deconstruction tool works on: N x N cubes around the cursor.
-    static Vector2Int BlockAt(Vector2 world) => BuildUI.BlockAt(world, N, N);
+    /// The square the deconstruction tool works on, cubes along its side.
+    public const int DeconMost = 8;
+    public int DeconSide { get; private set; } = 2;
+    float deconShown = -10f;        // when it was changed last
+    Vector2Int BlockAt(Vector2 world) => BuildUI.BlockAt(world, DeconSide, DeconSide);
+
+    /// Ctrl + wheel.
+    public void Resize(float scroll)
+    {
+        DeconSide = Mathf.Clamp(DeconSide + (scroll > 0f ? 1 : -1), 1, DeconMost);
+        lastDecon = BlockAt(mouseWorld);
+        deconShown = Time.unscaledTime;
+    }
 
     /// How far around the cursor the picked tool works, world units.
     public float SpotRadius => Current == Tool.Mine ? (MineShape.Reach(Ups.MineCells) + 1) * Cube
-        : Current == Tool.Deconstruct ? N * Cube * 0.5f : Current == Tool.Grab ? GrabRadius : Current == Tool.Ignite ? IgniteRadius : 0f;
+        : Current == Tool.Deconstruct ? DeconSide * Cube * 0.5f : Current == Tool.Grab ? GrabRadius : Current == Tool.Ignite ? IgniteRadius : 0f;
 
     /// Where the popup and the label of the load were drawn last (empty: not there), for others to keep clear of them.
     public Rect HintRect { get; private set; }
@@ -116,12 +129,14 @@ public partial class PlayerTools
                 if (!deconStroke || block == lastDecon) break;
                 // a fast mouse skips cubes: walk the way in steps of half a block
                 var way = block - lastDecon;
-                int n = Mathf.CeilToInt(Mathf.Max(Mathf.Abs(way.x), Mathf.Abs(way.y)) / (N * 0.5f));
+                int n = Mathf.CeilToInt(Mathf.Max(Mathf.Abs(way.x), Mathf.Abs(way.y)) / Mathf.Max(1f, DeconSide * 0.5f));
+                swept.Clear();
                 for (int k = 1; k <= n; k++)
                 {
                     var back = (Vector2)way * (1f - k / (float)n);
-                    Dismantle(world - back * Cube, block - Vector2Int.RoundToInt(back), true);
+                    if (!DismantleThing(world - back * Cube, true)) Sweep(block - Vector2Int.RoundToInt(back));
                 }
+                DismantleCubes(world);
                 lastDecon = block;
                 break;
         }
@@ -608,14 +623,49 @@ public partial class PlayerTools
     /// No cube under the cursor (as it was a frame ago).
     bool OpenAt => sim.ProbeData[0] <= 0f;
 
-    public void Dismantle(Vector2 world, Vector2Int block, bool sweep = false)
+    public void Dismantle(Vector2 world, Vector2Int block)
+    {
+        if (DismantleThing(world, false)) return;
+        swept.Clear();
+        Sweep(block);
+        DismantleCubes(world);
+    }
+
+    readonly HashSet<Vector2Int> swept = new HashSet<Vector2Int>();         // cubes the square has been over since the last frame
+
+    void Sweep(Vector2Int block) { for (int i = 0; i < DeconSide * DeconSide; i++) swept.Add(block + new Vector2Int(i % DeconSide, i / DeconSide)); }
+
+    /// Walls and lines; the bodies of machines, rigs and valves the square touches stay whole. However far the mouse has gone
+    /// in a frame, it takes one order per 8 x 8 cubes.
+    void DismantleCubes(Vector2 world)
+    {
+        const int M = 8;
+        var parts = new Dictionary<Vector2Int, ulong>();
+        foreach (var q in swept)
+        {
+            if (q.x < 0 || q.y < 0 || Machines.Covers(q) || drills.Covers(q) || Valves?.AtCube(q) != null) continue;
+            var at = new Vector2Int(q.x / M, q.y / M);
+            parts.TryGetValue(at, out ulong had);
+            parts[at] = had | 1ul << (q.y % M * M + q.x % M);
+        }
+        foreach (var part in parts)
+        {
+            var mid = ((Vector2)part.Key + Vector2.one * 0.5f) * (M * Cube);
+            if (parts.Count <= 4) mid = world;
+            sim.Deconstruct(part.Key.x * M, part.Key.y * M, M, counts => Machines.RefundCubes(mid, counts), part.Value);
+        }
+        if (parts.Count > 0) audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
+    }
+
+    /// Takes down what is under the cursor if it is a thing of its own; false: there are only cubes.
+    bool DismantleThing(Vector2 world, bool sweep)
     {
         var st = Sites?.At(world);
         if (st != null)
         {
             Sites.Cancel(st);
             audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
-            return;
+            return true;
         }
         var box = Signals?.At(world);
         if (box != null)
@@ -624,7 +674,16 @@ public partial class PlayerTools
             Machines.Refund(box.Center, SignalSystem.PriceOf(box.kind));
             audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
             Gfx.Debris(box.Center, sim.MatTable[Mat.Stone].color, 5);
-            return;
+            return true;
+        }
+        var dose = Dosers?.At(world);
+        if (dose != null)
+        {
+            Dosers.Remove(dose);
+            Machines.Refund(dose.Center, BuildCatalog.OptionOf(BuildCatalog.Kind.Doser, Mat.Copper));
+            audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
+            Gfx.Debris(dose.Head, sim.MatTable[Mat.Copper].color, 5);
+            return true;
         }
         var mc = Machines?.At(world);
         if (mc != null)
@@ -634,12 +693,12 @@ public partial class PlayerTools
                 Refused++;
                 Flash($"Склад не пуст: внутри {mc.Total} — сначала вывезите всё лентой или захватом (G)");
                 audio.PlayHit(MaterialDB.HitSound.Stone, 0.4f);
-                return;
+                return true;
             }
             Machines.Remove(mc);
             audio.Play(GameAudio.Sfx.Dismantle);
             Gfx.Debris(world, sim.MatTable[mc.mat].color, 10);
-            return;
+            return true;
         }
         var d = drills.At(world);
         if (d != null)
@@ -648,7 +707,7 @@ public partial class PlayerTools
             Machines.Refund(d.Apex, d.body.Kept(d.Price));
             audio.Play(GameAudio.Sfx.Dismantle);
             Gfx.Debris(world, sim.MatTable[d.mat].color, 8);
-            return;
+            return true;
         }
         var v = Valves?.At(world);
         if (v != null)
@@ -658,7 +717,7 @@ public partial class PlayerTools
             Machines.Refund(v.Center, MaterialDB.ItemOf[v.mat], v.body.Kept(BuildUI.ValvePrice));
             audio.Play(GameAudio.Sfx.Dismantle);
             Gfx.Debris(world, sim.MatTable[v.mat].color, 6);
-            return;
+            return true;
         }
         var dyn = Net?.DynamoAt(world);
         if (dyn != null)          // the dynamo first, a click elsewhere on the wheel takes both
@@ -667,7 +726,7 @@ public partial class PlayerTools
             Net.SetDynamo(dyn, 0);
             audio.Play(GameAudio.Sfx.Dismantle);
             Gfx.Debris(dyn.center, sim.MatTable[Mat.Copper].color, 6);
-            return;
+            return true;
         }
         var w = WheelAt(world);
         if (w != null)
@@ -677,7 +736,7 @@ public partial class PlayerTools
             Machines.Refund(w.center, MaterialDB.ItemOf[w.mat], BuildCatalog.CubePrice(w.Area / (Cube * Cube)));
             audio.Play(GameAudio.Sfx.Dismantle);
             Gfx.Debris(w.center, sim.MatTable[w.mat].color, 8);
-            return;
+            return true;
         }
         var lamp = Lamps?.At(world);
         if (lamp != null)
@@ -686,7 +745,7 @@ public partial class PlayerTools
             if (lamp.left > lamp.Fuel.seconds - BuildUI.LampFresh) Machines.Refund(lamp.Center, MaterialDB.ItemOf[lamp.mat], 1);
             audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
             Gfx.Debris(lamp.Center, sim.MatTable[Mat.Metal].color, 4);
-            return;
+            return true;
         }
         // poles and wires hang behind: only where nothing is in front, wires not while the mouse sweeps over walls
         if (Net != null && OpenAt)
@@ -698,7 +757,7 @@ public partial class PlayerTools
                 Machines.Refund(pole.Center, BuildUI.PolePrice(pole.sw != null));
                 audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
                 Gfx.Debris(pole.Center, sim.MatTable[Mat.Wood].color, 5);
-                return;
+                return true;
             }
             var pump = Pipes?.PumpAt(world);
             if (pump != null)
@@ -706,7 +765,7 @@ public partial class PlayerTools
                 Pipes.RemovePump(pump);
                 audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
                 Gfx.Debris(world, sim.MatTable[Mat.Metal].color, 5);
-                return;
+                return true;
             }
             var tap = Pipes?.TapAt(world);
             if (tap != null)
@@ -714,7 +773,15 @@ public partial class PlayerTools
                 Pipes.RemoveTap(tap);
                 audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
                 Gfx.Debris(world, sim.MatTable[Mat.Copper].color, 5);
-                return;
+                return true;
+            }
+            var tube = sweep ? null : Tubes?.At(world);
+            if (tube != null)
+            {
+                Tubes.TakeDown(tube);
+                audio.Play(GameAudio.Sfx.Dismantle, 0.7f);
+                Gfx.Debris(world, sim.MatTable[tube.mat].color, 7);
+                return true;
             }
             var pipe = sweep ? null : Pipes?.At(world);
             if (pipe != null)
@@ -722,7 +789,7 @@ public partial class PlayerTools
                 Pipes.Remove(pipe);
                 audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
                 Gfx.Debris(world, sim.MatTable[pipe.mat].color, 5);
-                return;
+                return true;
             }
             var link = sweep ? null : Signals.LinkAt(world);
             if (link != null)
@@ -730,27 +797,17 @@ public partial class PlayerTools
                 Signals.Disconnect(link);
                 Machines.Refund(world, Mat.CopperIngot, SignalSystem.WirePrice(link.from.Center, link.to));
                 audio.Play(GameAudio.Sfx.Dismantle, 0.5f);
-                return;
+                return true;
             }
             var wire = sweep ? null : Net.WireAt(world);
             if (wire != null)
             {
                 Net.RemoveWire(wire);
                 audio.Play(GameAudio.Sfx.Dismantle, 0.5f);
-                return;
+                return true;
             }
         }
-        // walls and lines; the bodies of machines, rigs and valves the block touches stay whole
-        ulong mask = 0;
-        for (int i = 0; i < N * N; i++)
-        {
-            var c = block + new Vector2Int(i % N, i / N);
-            if (!Machines.Covers(c) && !drills.Covers(c) && Valves?.AtCube(c) == null) mask |= 1ul << i;
-        }
-        if (mask == 0) return;
-        var mid = ((Vector2)block + Vector2.one * (N * 0.5f)) * Cube;
-        sim.Deconstruct(block.x, block.y, N, counts => Machines.RefundCubes(mid, counts), mask);
-        audio.Play(GameAudio.Sfx.Dismantle, 0.6f);
+        return false;
     }
 
     // ------------------------------------------------------------ drawing
@@ -804,6 +861,7 @@ public partial class PlayerTools
             var vv = dr == null && hm == null ? Valves?.At(mouseWorld) : null;
             var w = dr == null && vv == null && hm == null ? WheelAt(mouseWorld) : null;
             if (Signals.At(mouseWorld) is SignalSystem.Device box) Gfx.Frame(Gfx.CubeRect(box.pos.x, box.pos.y, SignalSystem.Side), new Color(1f, 0.35f, 0.3f, 0.9f), 2f);
+            else if (Dosers?.At(mouseWorld) is DoserSystem.Doser dose) Gfx.Frame(MachineSystem.GuiRect(dose.Rect), new Color(1f, 0.35f, 0.3f, 0.9f), 2f);
             else if (hm != null)
             {
                 bool locked = hm.kind == MachineKind.Storage && hm.Total > 0;
@@ -832,10 +890,11 @@ public partial class PlayerTools
             else
             {
                 var b = BlockAt(mouseWorld);
-                var r = Gfx.CubeRect(b.x, b.y, N);
+                var r = Gfx.CubeRect(b.x, b.y, DeconSide);
                 Gfx.Fill(r, new Color(1f, 0.3f, 0.25f, 0.18f));
                 Gfx.Frame(r, new Color(1f, 0.35f, 0.3f, 0.8f), Mathf.Max(1f, Gfx.Ppc * 0.25f));
             }
+            if (Time.unscaledTime - deconShown < 1.5f) Hint($"Разбор: {DeconSide}×{DeconSide} кубов", false);
         }
         Gfx.DrawDebris();
     }

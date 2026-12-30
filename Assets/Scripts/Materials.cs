@@ -4,22 +4,21 @@ using UnityEngine;
 /// Material ids. Must match SimCommon.hlsl (materials with the Solid flag are grid cells, the rest are particles).
 public static class Mat
 {
-    public const int Empty = 0, Stone = 1, Metal = 2, Basalt = 3, Copper = 4, Bronze = 6;
+    public const int Empty = 0, Stone = 1, Metal = 2, Basalt = 3, Copper = 4;      // free: 6, 13, 14, 26, 32, 33, 38, 83 (tin and bronze were there: SaveFile.Gone)
     public const int UraniumOre = 5, Uranium = 40, SpentFuel = 46;      // the ore does nothing, the cleaned metal makes neutrons (NeutronK)
     public const int Water = 7, Steam = 8, Lava = 9, Slag = 10, Oil = 11;
-    public const int MoltenCopper = 12, MoltenTin = 13, MoltenBronze = 14;
+    public const int MoltenCopper = 12;
     public const int MoltenAluminium = 15, Wood = 16, Leaves = 17, Sand = 18;
     public const int MoltenMetal = 19;
     // loose (falling) forms of what the player and drills dig out
-    public const int LooseDirt = 20, Gravel = 21, BasaltGravel = 22, Logs = 23, Litter = 24, CopperOre = 25, TinOre = 26;
+    public const int LooseDirt = 20, Gravel = 21, BasaltGravel = 22, Logs = 23, Litter = 24, CopperOre = 25;
     public const int Coke = 27, CoalLump = 28;   // of fuel oil; what a coal seam crumbles into
     public const int Planks = 29;                // crafted in the sawmill from logs
-    // ingots: metals in the form that is carried, stored and paid with (order = Metal, Copper, Tin, Bronze)
-    public const int IronIngot = 30, CopperIngot = 31, TinIngot = 32, BronzeIngot = 33;
+    // ingots: metals in the form that is carried, stored and paid with 
+    public const int IronIngot = 30, CopperIngot = 31;
     public const int Ash = 34;                   // what burnt fuel leaves: a loose cube, carried off by belts and valves
     public const int Sapling = 35;               // grown in the nursery from branches, planted by the planter
     public const int Bauxite = 36, IronOre = 37;    // hematite (iron itself is Metal)
-    public const int BronzeScrap = 38;           // what set bronze crumbles into: an alloy has no ore, this is not in the ground
     public const int MoltenSteel = 39, SteelIngot = 41, SteelScrap = 42;
     public const int MoltenBauxite = 43, GoldOre = 44, MoltenGold = 45, GoldIngot = 47;     // melt that only current makes metal of
     public const int AluminiumIngot = 48, Graphite = 49;     // graphite: coke that got very hot without air
@@ -38,7 +37,7 @@ public static class Mat
     public const int Dirt = 70, WaterSand = 71, IronVein = 72, GoldVein = 73, Coal = 74, OilRock = 75;     // WaterSand, OilRock: ground with a liquid in it, only a well gets it out
     public const int Aluminium = 76, BauxiteVein = 77, SetBauxite = 78;
     public const int CokeRod = 79, GraphiteRod = 80;     // electrodes (Arcs.cs)
-    public const int Steel = 81, Gold = 82, Tin = 83;    // metals that have set, and the vein of tin: moved up here to make room below
+    public const int Steel = 81, Gold = 82;    // metals that have set: moved up here to make room below
     public const int UraniumVein = 84;
     public const int Count = 96;
 }
@@ -123,7 +122,7 @@ public static class MaterialDB
     /// the loose material it crumbles into and the sound of a hit.
     public enum HitSound { None, Wood, Dirt, Stone }
     public static readonly int[] MineHits = new int[Mat.Count];
-    /// What a drill has to be to take it (BuildCatalog.Option.grade): 0 any, 1 copper or better, 2 bronze, 3 iron, 4 steel.
+    /// What a drill has to be to take it (BuildCatalog.Option.grade): 0 any, 1 copper or better, 3 iron, 4 steel.
     public static readonly int[] Grade = new int[Mat.Count];
     public const int NoDrill = 9;
     public static readonly int[] LooseOf = new int[Mat.Count];
@@ -232,18 +231,6 @@ public static class MaterialDB
         m.yield = 5f;      // ore vein seen in section: one cube holds more than one ingot of copper
         t[Mat.Copper] = m;
 
-        m = Base("Олово", Mat.Tin, new Color(0.627f, 0.761f, 0.788f), Solid, 20);
-        m.heatCap = 1.7f; m.conductivity = 20f; m.ambient = 0.002f; m.emissive = 1f;
-        m.hotT = 232; m.hotTo = Mat.MoltenTin;
-        m.yield = 5f;
-        t[Mat.Tin] = m;
-
-        m = Base("Бронза", Mat.Bronze, new Color(0.718f, 0.541f, 0.267f), Solid, 20);
-        m.heatCap = 3.2f; m.conductivity = 18f; m.ambient = 0.002f; m.emissive = 1f;
-        m.hotT = 950; m.hotTo = Mat.MoltenBronze;
-        m.beltSpeed = 1.25f;
-        t[Mat.Bronze] = m;
-
         // the ground of the world: holds until it is dug, then it is LooseDirt
         m = Base("Земля", Mat.Dirt, new Color(0.443f, 0.271f, 0.220f), Solid, 20);
         m.heatCap = 2.0f; m.conductivity = 0.8f; m.ambient = 0.0005f; m.emissive = 0.6f;
@@ -304,12 +291,7 @@ public static class MaterialDB
         m.hotT = 1085; m.hotTo = Mat.MoltenCopper;  // as the metal: ore melting cooler than copper freezes would set at once
         t[Mat.CopperOre] = m;
 
-        m = Base("Оловянная руда", Mat.TinOre, new Color(0.580f, 0.725f, 0.776f), Solid | Powder, 20);
-        m.mass = 3.8f; m.heatCap = 1.8f; m.conductivity = 1.2f; m.ambient = 0.0005f; m.emissive = 0.8f;
-        m.hotT = 232; m.hotTo = Mat.MoltenTin;      // as the metal, like every ore (the real mineral needs 1630 C)
-        t[Mat.TinOre] = m;
-
-        // iron: hematite, dark red to tell it from tin and stone. Melts as the metal does (see copper ore)
+        // iron: hematite, dark red to tell it from copper and stone. Melts as the metal does (see copper ore)
         m = Base("Железная жила", Mat.IronVein, new Color(0.659f, 0.259f, 0.200f), Solid, 20);
         m.heatCap = 2.6f; m.conductivity = 4f; m.ambient = 0.0005f; m.emissive = 0.9f;
         m.hotT = 1538; m.hotTo = Mat.MoltenMetal;
@@ -320,11 +302,6 @@ public static class MaterialDB
         m.mass = 2.8f; m.heatCap = 1.8f; m.conductivity = 1.1f; m.ambient = 0.0005f; m.emissive = 0.8f;
         m.hotT = 1538; m.hotTo = Mat.MoltenMetal;
         t[Mat.IronOre] = m;
-
-        m = Base("Бронзовый лом", Mat.BronzeScrap, new Color(0.745f, 0.565f, 0.294f), Solid | Powder, 20);
-        m.mass = 3.6f; m.heatCap = 2.0f; m.conductivity = 4f; m.ambient = 0.001f; m.emissive = 0.9f;
-        m.hotT = 950; m.hotTo = Mat.MoltenBronze;
-        t[Mat.BronzeScrap] = m;
 
         // gold: deep, small veins, melts over burning logs like copper
         m = Base("Золотая жила", Mat.GoldVein, new Color(0.878f, 0.675f, 0.200f), Solid, 20);
@@ -465,13 +442,12 @@ public static class MaterialDB
         m = Base("Алюминий", Mat.Aluminium, new Color(0.735f, 0.775f, 0.820f), Solid, 20);
         m.heatCap = 2.4f; m.conductivity = 60f; m.ambient = 0.002f; m.emissive = 1f;
         m.hotT = 660; m.hotTo = Mat.MoltenAluminium;
+        m.beltSpeed = 2f;
         t[Mat.Aluminium] = m;
         Ingot("Алюминиевые слитки", Mat.AluminiumIngot, Mat.Aluminium, 1.7f);
 
         Ingot("Железные слитки", Mat.IronIngot, Mat.Metal, 4.5f);
         Ingot("Медные слитки", Mat.CopperIngot, Mat.Copper, 5f);
-        Ingot("Оловянные слитки", Mat.TinIngot, Mat.Tin, 4f);
-        Ingot("Бронзовые слитки", Mat.BronzeIngot, Mat.Bronze, 4.8f);
         Ingot("Стальные слитки", Mat.SteelIngot, Mat.Steel, 4.5f);
         Ingot("Золотые слитки", Mat.GoldIngot, Mat.Gold, 9f);
         Ingot("Стеклянные слитки", Mat.GlassIngot, Mat.Glass, 2f);
@@ -493,7 +469,7 @@ public static class MaterialDB
         // apart is how they pass heat: slate and obsidian keep it in (walls of furnaces), granite and most of all quartzite
         // let it through (their floors). By nature quartz conducts best of all rock, volcanic glass worst.
         Rock("Сланец", Mat.Slate, Mat.SlateRubble, "Сланцевый щебень", new Color(0.275f, 0.345f, 0.345f), 2.1f, 0.45f, 1.5f, 7, 1);
-        Rock("Гранит", Mat.Granite, Mat.GraniteRubble, "Гранитный щебень", new Color(0.486f, 0.384f, 0.392f), 2.3f, 4f, 1.7f, 11, 2);
+        Rock("Гранит", Mat.Granite, Mat.GraniteRubble, "Гранитный щебень", new Color(0.486f, 0.384f, 0.392f), 2.3f, 4f, 1.7f, 11, 3);
         Rock("Кварцит", Mat.Quartzite, Mat.QuartziteRubble, "Кварцитовый щебень", new Color(0.655f, 0.627f, 0.580f), 2.4f, 12f, 1.7f, 15, 3);
         Rock("Обсидиан", Mat.Obsidian, Mat.ObsidianRubble, "Обсидиановый щебень", new Color(0.129f, 0.102f, 0.169f), 1.9f, 0.1f, 1.5f, 20, 4);
 
@@ -535,11 +511,10 @@ public static class MaterialDB
         Mine(Mat.Stone, 6, Mat.Gravel, HitSound.Stone);
         Mine(Mat.Basalt, 8, Mat.BasaltGravel, HitSound.Stone, 1);
         Mine(Mat.Copper, 10, Mat.CopperOre, HitSound.Stone);
-        Mine(Mat.Tin, 10, Mat.TinOre, HitSound.Stone);
         Mine(Mat.IronVein, 12, Mat.IronOre, HitSound.Stone, 1);
         Mine(Mat.GoldVein, 10, Mat.GoldOre, HitSound.Stone);
         Mine(Mat.Coal, 8, Mat.CoalLump, HitSound.Stone);
-        Mine(Mat.BauxiteVein, 12, Mat.Bauxite, HitSound.Stone, 2);
+        Mine(Mat.BauxiteVein, 12, Mat.Bauxite, HitSound.Stone, 3);
         Mine(Mat.SetBauxite, 8, Mat.Bauxite, HitSound.Stone);
         Mine(Mat.UraniumVein, 14, Mat.UraniumOre, HitSound.Stone, 3);
         Mine(Mat.Aluminium, 10, Mat.AluminiumIngot, HitSound.Stone);     // there is no scrap of it
@@ -547,15 +522,14 @@ public static class MaterialDB
         Mine(Mat.GraphiteRod, 8, Mat.Graphite, HitSound.Stone);
         Mine(Mat.WaterSand, 5, Mat.Sand, HitSound.Dirt);
         Mine(Mat.OilRock, 8, Mat.Gravel, HitSound.Stone);
-        // metals that are not in the ground: melt that has set. Copper and tin set into the same cubes as their veins
+        // metals that are not in the ground: melt that has set. Copper sets into the same cubes as its veins
         Mine(Mat.Metal, 12, Mat.IronOre, HitSound.Stone, 1);
-        Mine(Mat.Bronze, 10, Mat.BronzeScrap, HitSound.Stone);
         Mine(Mat.Steel, 14, Mat.SteelScrap, HitSound.Stone, 1);
         Mine(Mat.Gold, 10, Mat.GoldOre, HitSound.Stone);
         Mine(Mat.Glass, 6, Mat.Sand, HitSound.Stone);
         Sound[Mat.Sand] = HitSound.Dirt;
-        for (int i = Mat.LooseDirt; i <= Mat.TinOre; i++) Sound[i] = HitSound.Dirt;
-        Sound[Mat.UraniumOre] = Sound[Mat.Uranium] = Sound[Mat.SpentFuel] = Sound[Mat.Coke] = Sound[Mat.Graphite] = Sound[Mat.Bauxite] = Sound[Mat.CoalLump] = Sound[Mat.Charcoal] = Sound[Mat.IronOre] = Sound[Mat.GoldOre] = Sound[Mat.BronzeScrap] = Sound[Mat.SteelScrap] = HitSound.Dirt;
+        for (int i = Mat.LooseDirt; i <= Mat.CopperOre; i++) Sound[i] = HitSound.Dirt;
+        Sound[Mat.UraniumOre] = Sound[Mat.Uranium] = Sound[Mat.SpentFuel] = Sound[Mat.Coke] = Sound[Mat.Graphite] = Sound[Mat.Bauxite] = Sound[Mat.CoalLump] = Sound[Mat.Charcoal] = Sound[Mat.IronOre] = Sound[Mat.GoldOre] = Sound[Mat.SteelScrap] = HitSound.Dirt;
         Sound[Mat.Planks] = HitSound.Wood;
 
         // ---- liquids & gases (particles)
@@ -654,16 +628,6 @@ public static class MaterialDB
         m.coldLatent = 2500; m.airContact = 0.1f;   // as with lava: a thin stream must get down a trough before it sets
         t[Mat.MoltenCopper] = m;
 
-        m = Base("Олово (расплав)", Mat.MoltenTin, new Color(0.72f, 0.74f, 0.78f, 1f), Fluid, 700);
-        m.mass = 3.5f; m.viscosity = MeltViscosity; m.gravity = MeltGravity; m.heatCap = 1.7f; m.conductivity = 10f; m.ambient = 0.004f; m.emissive = 1f;
-        m.coldT = 220; m.coldTo = Mat.Tin;
-        t[Mat.MoltenTin] = m;
-
-        m = Base("Бронза (расплав)", Mat.MoltenBronze, new Color(0.82f, 0.62f, 0.32f, 1f), Fluid, 1100);
-        m.mass = 4.4f; m.viscosity = MeltViscosity; m.gravity = MeltGravity; m.heatCap = 3.2f; m.conductivity = 12f; m.ambient = 0.004f; m.emissive = 1f;
-        m.coldT = 920; m.coldTo = Mat.Bronze; m.coldLatent = 2500; m.airContact = 0.1f;
-        t[Mat.MoltenBronze] = m;
-
         m = Base("Железо (расплав)", Mat.MoltenMetal, new Color(0.80f, 0.52f, 0.36f, 1f), Fluid, 1650);
         m.mass = 7.0f; m.viscosity = MeltViscosity; m.gravity = MeltGravity; m.heatCap = 3.5f; m.conductivity = 15f; m.ambient = 0.004f; m.emissive = 1f;
         m.coldT = 1500; m.coldTo = Mat.Metal; m.coldLatent = 2500; m.airContact = 0.1f;
@@ -691,8 +655,8 @@ public static class MaterialDB
         m.coldT = 640; m.coldTo = Mat.Aluminium; m.coldLatent = 2500; m.airContact = 0.1f;
         t[Mat.MoltenAluminium] = m;
 
-        foreach (int id in new[] { Mat.Metal, Mat.Copper, Mat.Tin, Mat.Bronze, Mat.Steel, Mat.Gold, Mat.Aluminium, Mat.CokeRod, Mat.GraphiteRod,
-                                   Mat.MoltenMetal, Mat.MoltenCopper, Mat.MoltenTin, Mat.MoltenBronze, Mat.MoltenSteel, Mat.MoltenGold, Mat.MoltenAluminium }) t[id].flags |= Conducts;
+        foreach (int id in new[] { Mat.Metal, Mat.Copper, Mat.Steel, Mat.Gold, Mat.Aluminium, Mat.CokeRod, Mat.GraphiteRod,
+                                   Mat.MoltenMetal, Mat.MoltenCopper, Mat.MoltenSteel, Mat.MoltenGold, Mat.MoltenAluminium }) t[id].flags |= Conducts;
 
         // thicker than metals and much lighter: it floats on them
         m = Base("Стекло (расплав)", Mat.MoltenGlass, new Color(0.60f, 0.78f, 0.72f, 1f), Fluid, 1400);
@@ -721,14 +685,6 @@ public static class MaterialDB
     public static Vector2[] BuildReactions()
     {
         var r = new Vector2[Mat.Count * Mat.Count];
-        // Both see the same pairs, so the rates set the proportion: `parts` of a are used up for every one of b, and what
-        // is left over stays as it is. Keep the rates low: at high ones a particle with many partners counts only once.
-        void Alloy(int a, int b, int product, float parts, float rate)
-        {
-            r[a * Mat.Count + b] = new Vector2(product, rate * parts);
-            r[b * Mat.Count + a] = new Vector2(product, rate);
-            foreach (int m in new[] { a, b }) r[m * Mat.Count + product] = r[product * Mat.Count + m] = new Vector2(0, 1);   // no product: they only mix
-        }
         // A melt eats up the cubes of `solid` it touches: `parts` cubes of it become the product for each one, a particle at a
         // neighbour turns with probability `rate` a second. Row 0 says that this liquid does so at all.
         void Dissolve(int liquid, int solid, int product, float parts, float rate)
@@ -738,12 +694,11 @@ public static class MaterialDB
             r[solid * Mat.Count + liquid] = new Vector2(0, 1f / (parts * FluidSim.PartPerCube));      // the cube's lot at each particle
             r[liquid * Mat.Count + product] = r[product * Mat.Count + liquid] = new Vector2(0, 1);
         }
-        // bell metal, 78 : 22 by weight, is 3 : 1 by volume, and the game counts cubes
-        Alloy(Mat.MoltenCopper, Mat.MoltenTin, Mat.MoltenBronze, 3f, 0.005f);
-        // carburizing. Coal floats: from below the iron takes it, on top it meets the air and burns, so more than 1 : 4 is needed
-        Dissolve(Mat.MoltenMetal, Mat.CoalLump, Mat.MoltenSteel, 4f, 0.5f);
-        Dissolve(Mat.MoltenMetal, Mat.Charcoal, Mat.MoltenSteel, 4f, 0.5f);
-        Dissolve(Mat.MoltenMetal, Mat.Coke, Mat.MoltenSteel, 4f, 0.5f);
+        // carburizing: 4 cubes of iron to one of coal is what the player is told. Coal floats, some of it burns on top, so
+        // a cube that is eaten up whole makes steel of one more
+        Dissolve(Mat.MoltenMetal, Mat.CoalLump, Mat.MoltenSteel, 5f, 0.5f);
+        Dissolve(Mat.MoltenMetal, Mat.Charcoal, Mat.MoltenSteel, 5f, 0.5f);
+        Dissolve(Mat.MoltenMetal, Mat.Coke, Mat.MoltenSteel, 5f, 0.5f);
         // steam cracking. In life steam only thins the stuff, but a closed tank that boils would soon be crammed with it: here a
         // particle of steam is gone for every one of ethylene (its reactKeep is 0)
         r[Mat.OilGas * Mat.Count + Mat.Steam] = r[Mat.Petrol * Mat.Count + Mat.Steam] = r[Mat.Steam * Mat.Count + Mat.OilGas] = new Vector2(Mat.Ethylene, CrackRate);

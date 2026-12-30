@@ -86,7 +86,7 @@ public partial class SandboxApp
 
         // every ingot back into what was melted for it
         string back = "";
-        foreach (int ingot in new[] { Mat.CopperIngot, Mat.TinIngot, Mat.BronzeIngot, Mat.IronIngot, Mat.SteelIngot, Mat.GoldIngot, Mat.GlassIngot })
+        foreach (int ingot in new[] { Mat.CopperIngot, Mat.IronIngot, Mat.SteelIngot, Mat.GoldIngot, Mat.GlassIngot })
         {
             machines.Insert(m, ingot, 1, out _);
             int from = ingot, to = 0;

@@ -34,7 +34,7 @@ public partial class SandboxApp
                 lamps.Add(new Vector2Int(x0 + 12, y0 + 6), Mat.Wood);                 // in the open
                 Box(x0 + 28, y0, 28, 16, Mat.Stone); Box(x0 + 30, y0 + 2, 24, 12, 0);     // a closed room
                 lamps.Add(new Vector2Int(x0 + 32, y0 + 4), Mat.Wood);
-                int[] pile = { Mat.Litter, Mat.Logs, Mat.Wood, Mat.Tin };
+                int[] pile = { Mat.Litter, Mat.Logs, Mat.Wood, Mat.Copper };
                 for (int i = 0; i < 4; i++)
                 {
                     lamps.Add(new Vector2Int(x0 + 62 + 7 * i, y0), Mat.Coal);
@@ -43,10 +43,11 @@ public partial class SandboxApp
                 Box(x0 + 94, y0 + 4, 14, 1, Mat.Copper); Box(x0 + 94, y0 + 5, 1, 6, Mat.Copper); Box(x0 + 107, y0 + 5, 1, 6, Mat.Copper);
                 Box(x0 + 95, y0 + 5, 12, 4, Mat.Water);
                 for (int i = 0; i < 5; i++) lamps.Add(new Vector2Int(x0 + 95 + 2 * i, y0 + 2), Mat.Coal);
+                sim.TestGround(Mat.Stone, new RectInt(x0, y0 - 86, 160, 54), new RectInt(x0, y0 - 146, 160, 54));
                 for (int i = 0; i < 2; i++)     // a tunnel for each kind, dark but for its lamp
                 {
                     int y = y0 - 60 - 60 * i;
-                    Box(x0, y - 26, 160, 54, Mat.Stone);
+                    sim.FillRect(new RectInt(x0 * C, (y - 26) * C, 160 * C, 54 * C), Mat.Stone, natural: true);
                     Box(x0 + 60, y, 80, 2, 0);
                     lamps.Add(new Vector2Int(x0 + 62, y), i == 0 ? Mat.Wood : Mat.Coal);
                 }

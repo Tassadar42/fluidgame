@@ -3,8 +3,8 @@ using System.IO;
 using System.Linq;
 using UnityEngine;
 
-/// Autotest of the metals (-metaltest): melting points, a rich vein that does not melt, set melt broken with the pick,
-/// bronze out of copper and tin. What the numbers have to be is in README.md.
+/// Autotest of the metals (-metaltest): melting points, a rich vein that does not melt, set melt broken with the
+/// pick. What the numbers have to be is in README.md.
 public partial class SandboxApp
 {
     bool metalTest, metalStarted;
@@ -30,7 +30,7 @@ public partial class SandboxApp
         var settle = new WaitForSeconds(1f);        // the counts come a few frames late
 
         // ---- a block of everything a metal or glass is found as, held just below its melting point, then just above
-        int[] blocks = { Mat.Tin, Mat.TinOre, Mat.TinIngot, Mat.Bronze, Mat.BronzeScrap, Mat.BronzeIngot, Mat.Copper, Mat.CopperOre, Mat.CopperIngot, Mat.Metal, Mat.IronVein, Mat.IronOre, Mat.IronIngot, Mat.Sand, Mat.Glass, Mat.GlassIngot };
+        int[] blocks = { Mat.Copper, Mat.CopperOre, Mat.CopperIngot, Mat.Metal, Mat.IronVein, Mat.IronOre, Mat.IronIngot, Mat.Sand, Mat.Glass, Mat.GlassIngot };
         Floor();
         LookAt(At(62, 10), 5f);
         for (int i = 0; i < blocks.Length; i++) { Box(i * 10, 4, 6); Fill(i * 10, 0, 4, 4, blocks[i], true); }
@@ -59,7 +59,7 @@ public partial class SandboxApp
         Note($"rich={Count(Mat.Copper)}");
 
         // ---- melt sets in a box and is broken with the pick; what the player built is not
-        int[] melts = { Mat.MoltenBronze, Mat.MoltenMetal, Mat.MoltenCopper, Mat.MoltenTin };
+        int[] melts = { Mat.MoltenMetal, Mat.MoltenCopper, Mat.MoltenGold };
         Floor();
         LookAt(At(30, 6), 9f);
         for (int i = 0; i < melts.Length; i++) { Box(i * 14, 5, 6); Fill(i * 14, 0, 5, 4, melts[i]); }
@@ -79,7 +79,7 @@ public partial class SandboxApp
             int set = sim.MatTable[melts[i]].coldTo, loose = MaterialDB.LooseOf[set], before = Count(set);
             for (int k = 0; k < MaterialDB.MineHits[set]; k++) { tools.TestClick(At(i * 14 + 2.5f, 1.5f)); yield return new WaitForSeconds(0.3f); }
             yield return settle;
-            Note($"{(i == 0 ? "bronze" : i == 1 ? "iron" : i == 2 ? "copper" : "tin")}={before}->{Count(set)}+{Count(loose)}");
+            Note($"{(i == 0 ? "iron" : i == 1 ? "copper" : "gold")}={before}->{Count(set)}+{Count(loose)}");
         }
         int built = Count(Mat.Metal);
         for (int k = 0; k < 13; k++) { tools.TestClick(At(61.5f, 1.5f)); yield return new WaitForSeconds(0.3f); }
@@ -89,24 +89,6 @@ public partial class SandboxApp
         yield return null;
         tools.Select(PlayerTools.Tool.None);
 
-        // ---- copper and tin in a hot pool: rows of each, which one is on top. Particles left of copper / tin / bronze
-        foreach (var (cu, sn, tinOnTop) in new[] { (6, 2, true), (6, 2, false), (4, 4, true), (8, 1, true) })
-        {
-            Floor();
-            LookAt(At(5, 6), 12f);
-            Box(0, 10, 14);
-            Fill(0, tinOnTop ? 0 : sn, 10, cu, Mat.MoltenCopper);
-            Fill(0, tinOnTop ? cu : 0, 10, sn, Mat.MoltenTin);
-            string s = $"mix{cu}:{sn}{(tinOnTop ? "" : "r")}=";
-            foreach (float wait in new[] { 0.5f, 4f, 15f })
-            {
-                for (float end = Time.time + wait; Time.time < end;) { sim.Ignite(At(5, 5), 9f * C, 1250f, 400f); yield return null; }
-                s += (wait > 0.5f ? "," : "") + $"{Count(Mat.MoltenCopper)}/{Count(Mat.MoltenTin)}/{Count(Mat.MoltenBronze)}";
-            }
-            Note(s);
-            Shot($"mix{cu}{sn}{(tinOnTop ? "" : "r")}");
-            yield return null;
-        }
         Note("done");
     }
 }

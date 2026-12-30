@@ -90,7 +90,7 @@ public partial class SandboxApp
         LookAt(new Vector2(X0 + 120, Y0 + 45) * C, 3.2f);
 
         // how much a belt carries: from a storage to a storage, a machine of the belt's material makes no difference
-        int[] belts = { Mat.Wood, Mat.Copper, Mat.Bronze, Mat.Metal, Mat.Steel };
+        int[] belts = { Mat.Wood, Mat.Copper, Mat.Metal, Mat.Steel, Mat.Aluminium };
         var ends = new Machine[belts.Length];
         for (int i = 0; i < belts.Length; i++)
         {

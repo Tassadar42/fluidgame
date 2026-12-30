@@ -120,7 +120,7 @@ public partial class SandboxApp
             int[] got = new int[3];
             string log = "";
             int k = 0;
-            foreach (var (mat, cubes) in new[] { (Mat.MoltenCopper, 3.5f), (Mat.MoltenGlass, 3.4f), (Mat.MoltenCopper, 2.6f), (Mat.MoltenTin, 0.5f) })
+            foreach (var (mat, cubes) in new[] { (Mat.MoltenCopper, 3.5f), (Mat.MoltenGlass, 3.4f), (Mat.MoltenCopper, 2.6f), (Mat.MoltenGold, 0.5f) })
             {
                 machines.PourIn(m, mat, Mathf.RoundToInt(cubes * FluidSim.PartPerCube), out _);
                 yield return Ticks(1.5f);
@@ -130,7 +130,7 @@ public partial class SandboxApp
                 Shot($"castpanel{k}");
                 yield return Ticks(8f);
                 machines.Selected = null;
-                log += $"{m.output[Mat.CopperIngot]}+{sim.MatCount[Mat.CopperIngot]}/{m.output[Mat.GlassIngot]}+{sim.MatCount[Mat.GlassIngot]}@{F(MachineSystem.InCup(m, Mat.MoltenCopper))}/{F(MachineSystem.InCup(m, Mat.MoltenGlass))}/{F(MachineSystem.InCup(m, Mat.MoltenTin))} ";
+                log += $"{m.output[Mat.CopperIngot]}+{sim.MatCount[Mat.CopperIngot]}/{m.output[Mat.GlassIngot]}+{sim.MatCount[Mat.GlassIngot]}@{F(MachineSystem.InCup(m, Mat.MoltenCopper))}/{F(MachineSystem.InCup(m, Mat.MoltenGlass))}/{F(MachineSystem.InCup(m, Mat.MoltenGold))} ";
             }
             Note($"cast=[{log.Trim()}] crafted={m.crafted}");
         }

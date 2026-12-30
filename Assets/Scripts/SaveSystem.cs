@@ -303,7 +303,7 @@ public class SaveSystem
         const int N = FluidSim.Cubes;
         var mats = new uint[N];
         var flags = new uint[N];
-        for (int i = 0; i < N; i++) { mats[i] = (uint)l.mats[d[i]]; flags[i] = (uint)d[N + i] << 24; }
+        for (int i = 0; i < N; i++) { mats[i] = (uint)l.mats[d[i]]; if (mats[i] != Mat.Stone) flags[i] = (uint)d[N + i] << 24; }       // stone where a rich vein of tin was is stone
         using (var r = new BinaryReader(new MemoryStream(d)))
         {
             r.BaseStream.Position = 2 * N;
@@ -341,7 +341,11 @@ public class SaveSystem
             int planes = (int)(w[i] >> 24), tile = (int)(w[i] & 0xFFFFFF);
             if (planes < 2 || planes > 6 || tile >= FluidSim.Tiles || i + 1 + planes * P > w.Length) throw new SaveException("файл повреждён");
             at.Add(i);
-            for (int k = 1; k <= P; k++) w[i + k] = (uint)l.mats[w[i + k] & 255];
+            for (int k = 1; k <= P; k++)
+            {
+                w[i + k] = (uint)l.mats[w[i + k] & 255];
+                if (w[i + k] == Mat.Stone && (w[i + k + P] & (uint)BuildCatalog.FlagHousing) == 0u) w[i + k + P] &= ~FluidSim.FlagRich;
+            }
             i += 1 + planes * P;
         }
         l.tiles = w;
@@ -389,6 +393,7 @@ public class SaveSystem
     }
 
     public Action NewDeposits = () => { };        // of the world that has just been put in
+    public Action<string> Lacks = _ => { };       // a game from before this piece was saved, all the others are read
 
     void Apply(Loaded l)
     {
@@ -399,12 +404,13 @@ public class SaveSystem
             sim.LoadCells(l.world.mats, l.world.flags, l.world.surface, l.ground, l.world.hot);
             packedOf = l.world.mats;
             packedWorld = l.chunks["world"];
-            for (int i = 0; i < Mat.Count; i++) if (MaterialDB.Ids[i] != "" && l.mats[i] != i) packedOf = null;     // numbers have changed since
+            for (int i = 0; i < Mat.Count; i++) if (l.mats[i] != i && (MaterialDB.Ids[i] != "" || l.mats[i] != 0)) packedOf = null;     // numbers have changed since
         }
         NewDeposits();
         sim.Unsnap(l.tiles, l.at, l.parts, l.latent, l.count);
         foreach (var p in Parts)
             if (l.data.TryGetValue(p.Id, out var d)) p.Read(new SaveReader(d, l.chunks[p.Id].version, l.mats));
+        foreach (var p in Parts) if (!l.data.ContainsKey(p.Id)) Lacks(p.Id);
         sinceAuto = 0f;
     }
 

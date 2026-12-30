@@ -5,11 +5,58 @@ using UnityEngine;
 
 /// Autotest -bigtest: a plain and a big turbine of one size under equal jets of water, from a trickle to a torrent, first
 /// running free, then with a dynamo under full load; then a big one is bought, given another material and taken back.
-/// What the numbers have to be is in README.md. -bigwheel puts a big turbine into the steam engine (with -dynamo).
+/// -bigtest makes: turbines of every material side by side under equal jets, with dynamos. What the numbers have to be is in README.md. -bigwheel puts a big turbine into the steam engine (with -dynamo).
 public partial class SandboxApp
 {
     bool bigTest, bigWheel;
     string bigLog = "";
+
+    IEnumerator MakesRun()
+    {
+        const int C = FluidSim.Cube, Apart = 60;
+        const float R = 32f;
+        yield return Ticks(0.5f);
+        ForgetWorld(); sim.Clear(); weather.Reset();
+        int x = EngineX(0) + ScenePresets.SceneW / C / 2 - 100, y = GroundY, n = WheelSystem.Makes.Length;
+        DevFill(x - 30, y - 6, 60 * n + 20, 6, Mat.Slate);
+        yield return null;
+        var hubs = WheelSystem.Makes.Select((_, k) => new Vector2((x + Apart * k) * C, (y + 30) * C)).ToArray();
+        for (int k = 0; k < n; k++) sim.Wheels.Add(hubs[k], R, 6, WheelSystem.Makes[k].mat);
+        var cells = hubs.Select(h => machines.Add(MachineKind.Accumulator, new Vector2Int((int)h.x / C + 20, y), 0, Mat.Metal)).ToArray();
+        for (int k = 0; k < n; k++)
+        {
+            power.SetDynamo(sim.Wheels.List[k], Mat.Metal);
+            power.AddWire(PowerSystem.ClampOf(sim.Wheels.List[k]).Value, PowerSystem.ClampOf(cells[k]).Value, Mat.Aluminium);
+        }
+        PowerSystem.CellK = 12f;
+        DevSee(x + Apart * (n - 1) / 2, y + 36, 3.8f);
+        float due = 0f;
+        foreach (float flow in new[] { 1f, 2f, 4f, 8f })
+        {
+            var watts = new float[n]; var rpm = new float[n];
+            int seen = 0;
+            for (int step = 0; step < 15 * 14; step++)
+            {
+                due += flow / 15f;
+                int cubes = Mathf.FloorToInt(due);
+                due -= cubes;
+                foreach (var h in hubs)
+                {
+                    var from = Vector2Int.RoundToInt(h + new Vector2(R * 0.72f, R + 14f));
+                    if (cubes > 0) sim.FillRect(new RectInt(from.x, from.y, 2, 2 * cubes), Mat.Water);
+                    sim.Collect(h + new Vector2(R * 0.5f, -R - 12f), 14f); sim.Collect(h + new Vector2(-R * 0.5f, -R - 12f), 14f);
+                }
+                foreach (var c in cells) c.charge = 1000f;
+                yield return Ticks(1f / 15f);
+                if (step < 15 * 7) continue;
+                seen++;
+                for (int k = 0; k < n; k++) { watts[k] += sim.Wheels.List[k].watts; rpm[k] += Mathf.Abs(sim.Wheels.List[k].Rpm); }
+            }
+            bigLog += $"{(bigLog == "" ? "" : " ")}flow{flow:0}={string.Join("|", watts.Select(v => $"{v / seen:0}"))}W,{string.Join("|", rpm.Select(v => $"{v / seen:0.0}"))}rpm";
+            if (flow == 4f) { yield return null; ScreenCapture.CaptureScreenshot(Path.Combine(shotDir, "makes.png")); yield return null; }
+        }
+        bigLog += " done";
+    }
 
     IEnumerator BigRun()
     {

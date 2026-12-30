@@ -8,7 +8,7 @@ public static class TreeGrowth
     public const int Stages = 4;
     /// Free cubes a grown tree needs over the ground, and how far its crown may reach from the trunk.
     public const int Height = 18, Reach = 6;
-    public static float StageSeconds = 30f;
+    public static float StageSeconds = 60f;
 
     /// Trunk height and half the size of the crown, cubes: the sapling, then each stage.
     static readonly (int trunk, float rx, float ry)[] Sizes = { (1, 1.5f, 1.2f), (3, 1.9f, 1.7f), (6, 2.7f, 2.3f), (9, 3.6f, 2.8f), (12, 4.5f, 3.2f) };

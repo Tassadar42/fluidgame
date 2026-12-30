@@ -62,6 +62,7 @@ public partial class PipeSystem
     {
         for (int i = Pumps.Count - 1; i >= 0; i--) if (Pumps[i].pipe == p) RemovePump(Pumps[i], false);
         for (int i = Taps.Count - 1; i >= 0; i--) if (Taps[i].at == p.a || Taps[i].at == p.b) RemoveTap(Taps[i], false);
+        Alerts.Melts("pipe");
         Alerts.Tell(Alerts.Kind.Fire, Alerts.Level.Red, $"Насосы и вентили на трубе расплавились: {why}", Alerts.Spot(p.At(p.Len * 0.5f)), "pipe-melt");
     }
 
@@ -93,6 +94,7 @@ public partial class PipeSystem
         Pour(mid, metal);
         for (int k = 0; k < 4; k++) Gfx.Debris(mid, props.color, 3);
         Melted++;
+        Alerts.Melts("pipe");
         Alerts.Tell(Alerts.Kind.Fire, Alerts.Level.Red, $"Труба плавится: {why}", Alerts.Spot(mid), "pipe-melt");
     }
 

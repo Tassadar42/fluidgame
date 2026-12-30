@@ -35,6 +35,10 @@
 #define VALVE_ID_SHIFT 16   // 8 bits: valve id -> ValveMask (materials it lets through)
 #define CELL_PAID 0x40F00000u    // CellFlags of a cube of a machine or a wooden belt (never a valve): how much of a cube of its
                                  // material was paid for it (PackPaid): low 4 bits at 20, the fifth at 30. 0: MatProps.wallShare
+// a belt with a doser on it (DoserSystem): the doser's number, low 4 bits at 16, high 3 at 5
+#define DOSE_BITS 0x000F00E0u
+uint DoseOf(uint f) { return ((f >> 16) & 15u) | ((f >> 1) & 0x70u); }
+uint DoseBits(uint id) { return ((id & 15u) << 16) | ((id & 0x70u) << 1); }
 #define AMBIENT_T 20.0
 
 static const int2 VALVE_DIR[4] = { int2(0, -1), int2(-1, 0), int2(0, 1), int2(1, 0) };
@@ -45,8 +49,6 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_METAL 2
 #define MAT_BASALT 3
 #define MAT_COPPER 4
-#define MAT_TIN 83
-#define MAT_BRONZE 6
 #define MAT_DIRT 70
 #define MAT_WOOD 16
 #define MAT_LEAVES 17
@@ -59,19 +61,17 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_LOGS 23
 #define MAT_LITTER 24
 #define MAT_COPPER_ORE 25
-#define MAT_TIN_ORE 26
 #define MAT_COAL 74
 #define MAT_COKE 27
 #define MAT_GRAPHITE 49
 #define MAT_PLASTIC 54
 #define MAT_COAL_LUMP 28
 #define MAT_PLANKS 29
-#define MAT_IRON_INGOT 30     // ingots: 30 metal, 31 copper, 32 tin, 33 bronze
-#define MAT_BRONZE_INGOT 33
+#define MAT_IRON_INGOT 30     
+#define MAT_COPPER_INGOT 31
 #define MAT_ASH 34
 #define MAT_SAPLING 35
 #define MAT_IRON_ORE 37
-#define MAT_BRONZE_SCRAP 38
 #define MAT_STEEL 81
 #define MAT_STEEL_INGOT 41
 #define MAT_STEEL_SCRAP 42

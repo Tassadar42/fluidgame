@@ -255,6 +255,7 @@ public partial class MachineSystem
         w.paid = Mathf.Min(w.paid, w.rods);
         w.drilling = false;
         Layers(m);
+        Alerts.Melts("rod");
         Alerts.Tell(Alerts.Kind.Fire, Alerts.Level.Red, $"Штанга скважины расплавилась: на глубине {m.origin.y - s.top} — {MaterialDB.Names[s.mat].ToLowerInvariant()}, {t:0}°C", m.WorldRect);
     }
 

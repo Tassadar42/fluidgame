@@ -7,7 +7,8 @@ using UnityEngine;
 /// -jumptest (-autotest 60 -fast -showui -hidedebug): goods that cannot get any further lie still instead of hopping to and
 /// fro. `one`: a single cube on every pair of belts, `jam`: after the belts have been fed for a while; both count the cubes
 /// that changed places in 3 s. `hops`: cubes that slid back up a belt while it was fed. `flicker`: how often the numbers
-/// inside of jammed machines changed. What they have to be is in README.md.
+/// inside of jammed machines changed. `over`: goods of a jammed belt that got onto another one above it : goods in the
+/// queue; `stairs`, `turn`: heaps that came up belts led into each other, step by step and back over themselves. What they have to be is in README.md.
 public partial class SandboxApp
 {
     bool jumpTest;
@@ -66,6 +67,17 @@ public partial class SandboxApp
         jam[0].stock[Mat.Gravel] = jam[0].stock[Mat.Sand] = 60;
         jam[1].stock[Mat.Logs] = 10;
         Belt(94, 90, 16, 1);
+        // two belts one over the other, the lower one jammed; stairs of belts; a turn upwards
+        const int Q = 130, OverW = 60, StepW = 60, TurnW = 50;
+        foreach (var (x, w) in new[] { (0, OverW), (70, StepW), (140, TurnW) })
+        {
+            Fill(x, Q, w, 1, Mat.Stone);
+            Fill(x, Q + 1, 1, 8, Mat.Stone); Fill(x + w - 1, Q + 1, 1, 8, Mat.Stone);
+        }
+        Belt(8, Q + 22, 14, 1, -1); Belt(22, Q + 9, 9, 1); Fill(31, Q + 9, 1, 5, Mat.Stone);
+        Belt(8, Q + 26, 10, 1, -1); Belt(18, Q + 17, 20, 1);
+        for (int k = 0; k < 3; k++) Belt(74 + 10 * k, Q + 6 + k, 10, 1);
+        Belt(154, Q + 6, 14, 1); Belt(168, Q + 7, 8, -1, 1); Belt(160, Q + 14, 8, -1);
         ppc = 3f; camPos = new Vector2((X0 + 118) * C, (Y0 + 55) * C) - new Vector2(Screen.width, Screen.height) * 0.5f / ppc;
         yield return Ticks(0.5f);
 
@@ -115,11 +127,31 @@ public partial class SandboxApp
         jumpLog = $"one=({List(moves)})";
         System.Array.Clear(hops, 0, n);
         int fed = 0;
-        yield return Watch(22f, () => { Give(); if (fed++ < 16) Fill(95, 91, 1, 1, Mat.Gravel); });
+        yield return Watch(22f, () =>
+        {
+            Give();
+            Fill(10, Q + 21, 1, 2, Mat.Logs);
+            if (fed % 3 == 0 && fed < 36) { Fill(76, Q + 7, 1, 3, Mat.Logs); Fill(156, Q + 7, 1, 3, Mat.Logs); }
+            if (fed++ < 16) Fill(95, 91, 1, 1, Mat.Gravel);
+        });
         jumpLog += $" hops=({List(hops)})";
         yield return Watch(5f);
         ScreenCapture.CaptureScreenshot(Path.Combine(shotDir, "jump.png"));
         yield return null;
+        ppc = 4f; camPos = new Vector2((X0 + 95) * C, (Y0 + Q + 14) * C) - new Vector2(Screen.width, Screen.height) * 0.5f / ppc;
+        yield return null; yield return null;
+        ScreenCapture.CaptureScreenshot(Path.Combine(shotDir, "queue.png"));
+        yield return null;
+        int over = 0, queue = 0, stairs = 0, turn = 0;
+        void Logs(int x, int w, System.Action<int, int> each)
+        {
+            waiting++;
+            sim.ReadBlock(X0 + x, Y0 + Q, w, 34, (now, _) => { waiting--; for (int i = 0; now != null && i < now.Length; i++) if (now[i] == Mat.Logs) each(i % w, i / w); });
+        }
+        Logs(0, OverW, (x, y) => { if (x > 31 || y > (x < 18 ? 34 - x : 17)) over++; else queue++; });
+        Logs(70, StepW, (x, y) => { if (x > 25 && y < 7) stairs++; });
+        Logs(140, TurnW, (x, y) => { if (x < 20 && y < 7) turn++; });
+        while (waiting > 0) yield return null;
         System.Array.Clear(moves, 0, n);
         int Sum() => jam.Sum(m => m.Total * 1000 + m.stock.Sum() * 7 + m.output.Sum() * 3);
         int flicker = 0, sum = Sum();
@@ -129,7 +161,7 @@ public partial class SandboxApp
             yield return null;
             if (Sum() != sum) { flicker++; sum = Sum(); }
         }
-        jumpLog += $" jam=({List(moves)}) flicker={flicker} inside={string.Join("/", jam.Select(m => m.Total))} done";
+        jumpLog += $" jam=({List(moves)}) flicker={flicker} inside={string.Join("/", jam.Select(m => m.Total))} over={over}:{queue} stairs={stairs} turn={turn} done";
         yield return Ticks(1.2f);
         quitFrames = 3;
     }

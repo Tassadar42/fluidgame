@@ -94,6 +94,7 @@ public class BlockTip
         var t = new Target { mat = cube != 0 ? cube : part, flags = cube != 0 ? (int)d[4] & 255 : 0, charred = cube != 0 ? ((int)d[4] >> 8 & 255) / 255f : 0f, temp = d[7] };
         if (cube != 0 && sim.MatTable[cube].fission > 0f) { t.neutrons = d[8]; t.power = d[9]; t.used = d[10]; }
         if (tools.Signals.At(world) is SignalSystem.Device box) return new Target { mat = Mat.Stone, owner = box, temp = d[7] };
+        if (tools.Dosers.At(world) is DoserSystem.Doser dose) return new Target { mat = Mat.Copper, owner = dose, temp = d[7] };
         var w = sim.Wheels.List.Find(x => OnWheel(x, world));
         w ??= tools.Net.DynamoAt(world);
         if (w != null) return new Target { mat = w.mat, owner = w, temp = w.MaxTemp };
@@ -107,6 +108,8 @@ public class BlockTip
         if (pump != null) return new Target { mat = Mat.Metal, owner = pump, temp = d[7] };
         var tap = device ? tools.Pipes.TapAt(world) : null;
         if (tap != null) return new Target { mat = Mat.Copper, owner = tap, temp = d[7] };
+        var tube = cube == 0 && part == 0 && tools.Machines.At(world) == null ? tools.Tubes.At(world) : null;
+        if (tube != null) return new Target { mat = tube.mat, owner = tube, temp = d[7] };
         var pipe = cube == 0 && part == 0 && tools.Machines.At(world) == null ? tools.Pipes.At(world) : null;
         if (pipe != null) return new Target { mat = pipe.mat, owner = pipe, temp = d[7] };
         var wire = cube == 0 && part == 0 ? tools.Net.WireAt(world) : null;
@@ -172,6 +175,7 @@ public class BlockTip
 
     string Describe(Target t)
     {
+        if (t.owner is DoserSystem.Doser dose) return tools.Dosers.About(dose, Good, Grey);
         if (t.owner is SignalSystem.Device box) return tools.Signals.About(box, Good, Grey);
         if (t.owner is SignalSystem.Link link) return $"<b><size=14>Сигнальный провод</size></b>\n{SignalSystem.NameOf(link.from)} → {SignalSystem.NameOf(link.target)}: {(link.from.value > 0f ? "сигнал есть" : "сигнала нет")}\n<color={Good}>Можно разобрать (X)</color>";
         if (t.owner is LampSystem.Lamp l)
@@ -179,6 +183,7 @@ public class BlockTip
         if (t.owner is PowerSystem.Pole { sw: not null } post) return $"<b><size=14>Выключатель</size></b>\n{tools.Net.About(post.sw)}\nСеть: {PowerSystem.About(tools.Net.NetOf(post))}\n<color={Good}>Клик — рычаг и предел. Можно разобрать (X)</color>{Signal(post.sw)}";
         if (t.owner is PowerSystem.Pole pole) return $"<b><size=14>Опора</size></b>\nСеть: {PowerSystem.About(tools.Net.NetOf(pole))}\n<color={Good}>Можно разобрать (X)</color>";
         if (t.owner is PowerSystem.Wire wire) return $"<b><size=14>Провод</size></b> <color={Grey}>· {MaterialDB.Names[wire.mat]}, {PowerSystem.Length(wire.from, wire.to):0} куб.</color>\n<color=#ffd070>{tools.Net.About(wire)}</color>\nСеть: {PowerSystem.About(wire.net)}\n<color={Good}>Можно разобрать (X)</color>";
+        if (t.owner is Tube tube) return $"<b><size=14>Пневмотруба</size></b> <color={Grey}>· {MaterialDB.Names[tube.mat]}</color>\n{tools.Tubes.About(tube, tools.Net)}\n<color={Good}>Можно разобрать целиком (X)</color>";
         if (t.owner is PipeSystem.Pipe pipe) return $"<b><size=14>Труба</size></b> <color={Grey}>· {MaterialDB.Names[pipe.mat]}, {pipe.Len:0} куб.</color>\n{tools.Pipes.About(pipe)}\n<color={Good}>Можно разобрать (X)</color>";
         if (t.owner is PipeSystem.Tap tap) return $"<b><size=14>Вентиль</size></b>\n{tools.Pipes.About(tap)}\n<color={Good}>Можно разобрать (X)</color>{Signal(tap)}";
         if (t.owner is PipeSystem.Pump pu) return $"<b><size=14>Насос</size></b>\nПоднимает на {PipeSystem.Lift} куб.\n<color=#ffd070>Ток: {PowerSystem.Watts(pu.Wants * pu.Power)} из {PowerSystem.Watts(PipeSystem.PumpWatts)}</color>{Wrong(pu)}{(pu.busy ? "" : "\nПоднимать нечего")}\n<color={Good}>Можно разобрать (X)</color>{Signal(pu)}";

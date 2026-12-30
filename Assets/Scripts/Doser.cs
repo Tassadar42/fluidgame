@@ -1,167 +1,324 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 
-/// State of a doser: which material each of its cells waits for. What has come in lies in the machine's stock, a batch
-/// on its way out in its output.
-public class Doser
+/// Dosers: a box put on a belt that lets no more than so many cubes a second past. The belt cube under it carries the
+/// doser's number (DOSE_BITS), and the belt kernel (ConveyorK) takes one off its allowance (DoseLeft) for every cube that goes over
+/// it. DoseK gives a new allowance every second of the world and leaves as much of the last one, no more: goods that come in
+/// bunches still make the rate on average, and a long wait does not end in a flood.
+/// It has no cubes of its own: belts, goods and liquids pass under it.
+public partial class DoserSystem
 {
-    public const int Cells = 4;
-    public readonly int[] want = new int[Cells];                 // 0: the cell is not used
-    public bool open;                                            // a belt or a machine stands at the outlet (told by PortK)
-    public float ride;                                           // the batch from the cells to the outlet, 0..1
-    public int batches;
+    public class Doser
+    {
+        public int id;                  // 1..Max, in the flags of the belt cube
+        public Vector2Int at;           // that cube
+        public float rate;              // cubes a second at most
+        public bool off;                // stopped by a signal
+        public int belt;                // material of the belt it stands on, 0: not known yet
+        public float flow = -1f;        // what really passes, a second, evened out; below 0: not known
+        public float credit;            // the part of a cube carried on to the next second
+        public int wait, left = -1, missed;
+        public bool fresh = true;       // nothing is left over from before
+        public RectInt Rect => RectAt(at);
+        public Vector2 Center => ((Vector2)at + new Vector2(0.5f, Height * 0.5f)) * Cube;
+        public Vector2 Head => ((Vector2)at + new Vector2(0.5f, Height - 1.5f)) * Cube;
+    }
 
-    public int Need(int mat) { int n = 0; foreach (int w in want) if (w == mat) n++; return n; }
-    public bool Set => Array.Exists(want, w => w != 0);
+    public const int Max = 127, Width = 3, Height = 6;       // cubes
+    const int Second = 60;              // ticks
+    const float Cube = FluidSim.Cube;
+    public const float Least = 0.1f;
+
+    public readonly List<Doser> List = new List<Doser>();
+    public Doser Selected;
+    public Rect Panel { get; private set; }
+    readonly FluidSim sim;
+    readonly MachineSystem machines;
+    readonly ConstructionSystem sites;
+    readonly List<Doser> asked = new List<Doser>();
+    readonly List<Doser> gone = new List<Doser>();          // their numbers have to come off the belts
+    readonly List<FluidSim.DoseGpu> doses = new List<FluidSim.DoseGpu>();
+    int gen;
+
+    public DoserSystem(FluidSim sim, MachineSystem machines, ConstructionSystem sites) { this.sim = sim; this.machines = machines; this.sites = sites; }
+
+    public static RectInt RectAt(Vector2Int at) => new RectInt(at.x - 1, at.y, Width, Height);
+
+    /// Cubes a second a belt of this material carries at most: every other cube of it is taken in a dense stream.
+    public static float Full(MatProps[] mats, int belt) => Mathf.Round(30f / FluidSim.ConveyorEvery * mats[belt].beltSpeed * 10f) / 10f;
+
+    public void Clear() { List.Clear(); gone.Clear(); Selected = null; gen++; sim.ResetDoses(); }
+
+    public Doser At(Vector2 world) { var q = BuildUI.CubeAt(world); return List.Find(d => d.Rect.Contains(q)); }
+    public Doser On(Vector2Int cube) => List.Find(d => d.at == cube);
+    public bool Overlaps(RectInt r) => List.Exists(d => d.Rect.Overlaps(r));
+
+    /// `id`: of a saved one, the belt has it already.
+    public Doser Add(Vector2Int at, float rate, int id = 0)
+    {
+        for (int k = 1; id == 0 && k <= Max; k++) if (!List.Exists(d => d.id == k) && !gone.Exists(d => d.id == k)) id = k;
+        if (id == 0) return null;
+        var l = new Doser { id = id, at = at, rate = Mathf.Max(Least, rate) };
+        List.Add(l);
+        return l;
+    }
+
+    public void Remove(Doser d)
+    {
+        if (!List.Remove(d)) return;
+        gone.Add(d);
+        if (Selected == d) Selected = null;
+    }
+
+    public void Set(Doser d, float rate) { rate = Mathf.Clamp(rate, Least, 99f); if (rate == d.rate) return; d.rate = rate; Fresh(d); }
+    /// By a signal.
+    public void Switch(Doser d, bool on) { if (d.off == !on) return; d.off = !on; Fresh(d); }
+    static void Fresh(Doser d) { d.wait = 0; d.credit = 0f; d.fresh = true; }
+
+    /// Every tick of the world.
+    public void Update()
+    {
+        doses.Clear(); asked.Clear();
+        foreach (var d in gone) { doses.Add(new FluidSim.DoseGpu { x = d.at.x, y = d.at.y, id = d.id, grant = -2 }); asked.Add(null); }
+        gone.Clear();
+        foreach (var d in List)
+        {
+            if (--d.wait > 0) continue;
+            d.wait = Second;
+            int grant = 0;
+            if (!d.off)
+            {
+                // half a cube a second is one in two seconds: until then the last allowance goes on
+                d.credit += d.rate;
+                grant = Mathf.FloorToInt(d.credit + 0.001f);
+                d.credit -= grant;
+                if (grant == 0) grant = -1;
+            }
+            doses.Add(new FluidSim.DoseGpu { x = d.at.x, y = d.at.y, id = d.id, grant = grant, keep = d.fresh || d.off ? 0 : Mathf.CeilToInt(d.rate) });
+            d.fresh = false;
+            asked.Add(d);
+        }
+        if (doses.Count == 0) return;
+        var who = asked.ToArray();
+        int was = gen;
+        sim.RunDoses(doses, r =>
+        {
+            if (r == null || was != gen) return;
+            for (int i = 0; i < who.Length; i++) if (who[i] != null && List.Contains(who[i])) Read(who[i], r[4 * i], r[4 * i + 1], r[4 * i + 2], r[4 * i + 3]);
+        });
+    }
+
+    void Read(Doser d, int belt, int mat, int had, int has)
+    {
+        if (d.left >= 0)
+        {
+            float passed = Mathf.Max(0, d.left - had);
+            d.flow = d.flow < 0f ? passed : Mathf.Lerp(d.flow, passed, 0.2f);
+        }
+        d.left = has;
+        if (belt != 0) { d.belt = mat; d.missed = 0; return; }
+        // a belt being replaced is gone for a few frames, one still to be built is an order
+        if (sites.Covers(d.at) || ++d.missed < 3) return;
+        Remove(d);
+        machines.Refund(d.Center, BuildCatalog.OptionOf(BuildCatalog.Kind.Doser, Mat.Copper));
+        Alerts.Tell(Alerts.Kind.Wreck, Alerts.Level.Yellow, "Дозатор снят: под ним больше нет ленты", Alerts.Spot(d.Center, 6f));
+    }
+
+    // ------------------------------------------------------------ drawing (OnGUI, after Gfx.SetView)
+    public static string Num(float v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+
+    public void Draw(Doser hover)
+    {
+        foreach (var d in List)
+        {
+            DrawAt(d.at, d.rate, d.off, d.flow, 1f);
+            if (d == hover || d == Selected) Gfx.Frame(HeadRect(d.at), new Color(1f, 0.8f, 0.35f, 0.9f), 2f);
+        }
+    }
+
+    static Rect HeadRect(Vector2Int at)
+    {
+        float x = (at.x + 0.5f) * Cube, y = at.y * Cube;
+        return Gfx.WorldRect(x - 4.2f, y + 6.4f, x + 4.2f, y + Height * Cube);
+    }
+
+    static GUIStyle digits;
+
+    /// Two legs at the sides of the belt and a box with a dial over the goods.
+    public static void DrawAt(Vector2Int at, float rate, bool off, float flow, float alpha)
+    {
+        float x = (at.x + 0.5f) * Cube, y = at.y * Cube;
+        var head = HeadRect(at);
+        if (head.xMax < -40 || head.yMax < -40 || head.x > Screen.width + 40 || head.y > Screen.height + 40) return;
+        Color C(float r, float g, float b, float a = 1f) => new Color(r, g, b, a * alpha);
+        for (int side = -1; side <= 1; side += 2)
+        {
+            float u = x + side * 3.3f;
+            Gfx.Fill(Gfx.WorldRect(u - 0.55f, y - 0.3f, u + 0.55f, y + 6.6f), C(0.30f, 0.33f, 0.38f));
+            Gfx.Fill(Gfx.WorldRect(u - 0.55f, y - 0.3f, u - 0.2f, y + 6.6f), C(0.46f, 0.50f, 0.56f));
+            Gfx.Fill(Gfx.WorldRect(u - 0.9f, y - 0.5f, u + 0.9f, y + 0.5f), C(0.72f, 0.42f, 0.24f));
+        }
+        // the flap that hangs over the goods: down while nothing may pass
+        Gfx.Fill(Gfx.WorldRect(x - 0.35f, y + (off ? 2.1f : 4.6f), x + 0.35f, y + 6.6f), C(0.72f, 0.42f, 0.24f, 0.9f));
+        Gfx.Fill(head, C(0.60f, 0.35f, 0.21f));
+        float b = Mathf.Max(1f, 0.45f * Gfx.Ppc);
+        var dial = new Rect(head.x + b, head.y + b, head.width - 2 * b, head.height - 2 * b);
+        Gfx.Fill(dial, C(0.06f, 0.08f, 0.10f));
+        var lamp = off ? C(1f, 0.32f, 0.26f) : flow > 0.05f ? C(0.45f, 0.95f, 0.5f) : C(0.5f, 0.45f, 0.3f);
+        Gfx.Fill(new Rect(dial.x, dial.yMax - Mathf.Max(1f, 0.6f * Gfx.Ppc), dial.width, Mathf.Max(1f, 0.6f * Gfx.Ppc)), lamp);
+        if (Gfx.Ppc < 1.6f) return;
+        digits ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, wordWrap = false, clipping = TextClipping.Overflow, padding = new RectOffset() };
+        string s = Num(rate);
+        digits.fontSize = Mathf.Clamp(Mathf.RoundToInt(Gfx.Ppc * (s.Length > 3 ? 2.6f : 3.4f)), 5, 60);
+        digits.normal.textColor = off ? C(0.7f, 0.4f, 0.35f) : C(1f, 0.80f, 0.42f);
+        GUI.Label(new Rect(dial.x, dial.y, dial.width, dial.height - 0.6f * Gfx.Ppc), s, digits);
+    }
+
+    // ------------------------------------------------------------ settings
+    const string Field = "doser";
+    string typed, focus;
+    Doser shown;
+    bool dropFocus;
+    GUIStyle field;
+    public bool Typing => Selected != null && focus == Field;
+    public void StopTyping() => dropFocus = true;
+
+    public string Status(Doser d) => d.off ? "<color=#ff8a70>Закрыт сигналом</color>" : d.belt == 0 ? "<color=#ffb060>Ждёт ленту</color>"
+        : d.flow < 0f ? "Измеряет поток" : $"Сейчас проходит: <b>{d.flow.ToString("0.0", CultureInfo.InvariantCulture)}</b> в секунду";
+
+    /// For the card under the cursor.
+    public string About(Doser d, string good, string grey) =>
+        $"<b><size=14>Дозатор</size></b>\nПропускает до {Num(d.rate)} куб. в секунду\n{Status(d)}\n<color={grey}>Клик — настройки</color>\n<color={good}>Можно разобрать (X)</color>";
+
+    public void DrawPanel(GUIStyle title, GUIStyle small)
+    {
+        var d = Selected;
+        focus = GUI.GetNameOfFocusedControl();
+        if (dropFocus || shown != d) { if (Typing || dropFocus) GUI.FocusControl(null); dropFocus = false; shown = d; typed = null; }
+        if (d == null) { Panel = Rect.zero; return; }
+        field ??= new GUIStyle(GUI.skin.textField) { alignment = TextAnchor.MiddleCenter, fontSize = 15, fontStyle = FontStyle.Bold };
+        const float W = 372f, H = 214f;
+        var anchor = Ui.ToUi(d.Head + new Vector2(0f, 2f * Cube));
+        var r = Panel = Ui.Clamp(new Rect(anchor.x - W * 0.5f, anchor.y - H - 10f, W, H));
+        Gfx.Fill(r, new Color(0.08f, 0.08f, 0.1f, 0.94f));
+        Gfx.Frame(r, new Color(1f, 0.8f, 0.35f, 0.7f));
+        float full = d.belt != 0 ? Full(sim.MatTable, d.belt) : 0f, y = r.y + 6;
+        GUI.Label(new Rect(r.x + 10, y, W - 20, 22), "<b>Дозатор</b>", title);
+        y += 26;
+        GUI.Label(new Rect(r.x + 10, y, W - 20, 18), "Не больше кубов в секунду" + (d.belt != 0 ? $" (вся лента, {MaterialDB.Names[d.belt].ToLowerInvariant()}, везёт до {Num(full)}):" : ":"), small);
+        y += 22;
+        float now = d.rate, x = r.x + 10;
+        void Step(string name, float by) { if (GUI.Button(new Rect(x, y, 46, 28), name)) { now = Mathf.Round((now + by) * 100f) / 100f; typed = null; dropFocus = true; } x += 50; }
+        Step("−1", -1f); Step("−0.1", -0.1f);
+        GUI.SetNextControlName(Field);
+        string shows = focus == Field && typed != null ? typed : Num(now), t = GUI.TextField(new Rect(x, y, 96, 28), shows, 6, field);
+        x += 100;
+        Step("+0.1", 0.1f); Step("+1", 1f);
+        if (t != shows || (focus == Field && typed != null))
+        {
+            typed = t;
+            if (float.TryParse(t.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out float v) && v >= Least) now = v;
+        }
+        if (focus != Field) typed = null;
+        y += 34;
+        x = r.x + 10;
+        var ready = new List<(string, float)> { ("0.5", 0.5f), ("1", 1f), ("2", 2f), ("4", 4f) };
+        if (full > 0f) ready.Add(($"вся лента: {Num(full)}", full));
+        foreach (var (name, v) in ready)
+        {
+            float w = v == full ? 148f : 46f;
+            var was = GUI.backgroundColor;
+            if (Mathf.Abs(now - v) < 0.001f) GUI.backgroundColor = new Color(1f, 0.8f, 0.35f);
+            if (GUI.Button(new Rect(x, y, w, 24), name)) { now = v; typed = null; dropFocus = true; }
+            GUI.backgroundColor = was;
+            x += w + 4;
+        }
+        if (now != d.rate) Set(d, now);
+        y += 30;
+        string every = d.rate < 0.999f ? $"Это 1 куб в {Num(1f / d.rate)} с. " : "";
+        GUI.Label(new Rect(r.x + 10, y, W - 20, 48), every + "Счёт начинается заново каждую секунду. Для стали поставьте 4 на ленту с железом и 1 на ленту с углём и сведите их в одну.", small);
+        GUI.Label(new Rect(r.x + 10, r.yMax - 31, W - 130, 22), Status(d), small);
+        if (GUI.Button(new Rect(r.xMax - 110, r.yMax - 34, 100, 26), "Закрыть")) Selected = null;
+    }
 }
 
-/// The doser: 10 x 6 cubes, three inlets and one outlet. Each of its four cells is set to a material; when all are full
-/// the four pieces leave as one batch and the cells fill again, so a mix always has the proportion seen in the cells.
-/// It takes a second batch ahead, so that a belt need not wait for the other, and never more: belts of one material
-/// each cannot jam one another.
-public partial class MachineSystem
+/// Putting dosers on belts.
+public partial class BuildUI
 {
-    public const int DoserW = 10, DoserH = 6;
-    const int DoserAhead = 2;                      // batches it holds of every material
-    static readonly (int x, int y, int dir, bool output)[] DoserPorts = { (0, 1, 1, false), (0, DoserH - 2, 1, false), (DoserW - 1, DoserH - 2, 3, false), (DoserW - 1, 1, 3, true) };
+    public DoserSystem Dosers;
+    bool DoserItem => Selected != null && Selected.kind == BuildCatalog.Kind.Doser;
+    static BuildCatalog.Option DoserPrice => BuildCatalog.OptionOf(BuildCatalog.Kind.Doser, Mat.Copper);
 
-    /// Ready mixes for the buttons.
-    static readonly (string name, int[] want)[] Mixes =
+    /// A belt of the player's own, no part of a machine or a valve, that goods ride on: on a slope the upper cube of a step.
+    bool DoserBelt(Vector2Int q)
     {
-        ("Бронза", new[] { Mat.CopperOre, Mat.CopperOre, Mat.CopperOre, Mat.TinOre }),
-        ("Сталь", new[] { Mat.IronOre, Mat.IronOre, Mat.IronOre, Mat.CoalLump }),
-    };
-
-    static ulong DoserIntake(Machine m)
-    {
-        ulong mask = 0;
-        foreach (int w in m.doser.want) if (w != 0 && m.stock[w] < m.doser.Need(w) * DoserAhead) mask |= 1ul << w;
-        return mask;
+        uint f = view.FlagsAt(q);
+        return Replaceable(q) && (f & BuildCatalog.FlagConveyor) != 0 && (f & BuildCatalog.FlagUnder) == 0;
     }
 
-    static int OutputTotal(Machine m) { int n = 0; foreach (int k in m.output) n += k; return n; }
-
-    /// What a batch still lacks, 0: nothing.
-    static int DoserLacks(Machine m)
+    /// The belt cube nearest to the cursor in its column.
+    Vector2Int? DoserSpot(Vector2 world)
     {
-        foreach (int w in m.doser.want) if (w != 0 && m.stock[w] < m.doser.Need(w)) return w;
-        return 0;
-    }
-
-    void StepDoser(Machine m, float dt)
-    {
-        var d = m.doser;
-        if (OutputTotal(m) > 0) { d.ride = Mathf.Min(1f, d.ride + dt * sim.MatTable[m.mat].beltSpeed / 0.6f); return; }
-        if (!d.Set || DoserLacks(m) != 0) return;
-        foreach (int w in d.want) if (w != 0) { m.stock[w]--; m.output[w]++; }
-        d.ride = 0f;
-        d.batches++;
-    }
-
-    /// Another material for a cell; what no cell waits for any more falls out on top.
-    public void SetCell(Machine m, int cell, int mat)
-    {
-        int old = m.doser.want[cell];
-        m.doser.want[cell] = mat;
-        int extra = old == 0 ? 0 : m.stock[old] - m.doser.Need(old) * DoserAhead;
-        if (extra <= 0) return;
-        m.stock[old] -= extra;
-        DropAt(m.Above, old, extra);
-    }
-
-    public static string DoserStatus(Machine m)
-    {
-        var d = m.doser;
-        if (m.site != null) return $"Перестраивается: {m.site.Progress}";
-        if (!d.Set) return "<color=#ffb060>Ячейки не заданы</color>";
-        if (!d.open) return "<color=#ffb060>Нет ленты у выхода</color>";
-        int lacks = DoserLacks(m);
-        return lacks != 0 ? $"Ждёт: <b>{MaterialDB.Names[lacks]}</b>" : "<color=#8fe08f>Работает</color>";
-    }
-
-    // ------------------------------------------------------------ drawing
-    void DrawDoser(Machine m)
-    {
-        const float W = DoserW * Cube, Tray = 3.7f;
-        float X0 = m.origin.x * Cube, Y0 = m.origin.y * Cube;
-        float L(float u) => m.mirrored ? X0 + W - u : X0 + u;
-        Gfx.Fill(Gfx.WorldRect(X0 + Cube, Y0 + Cube, X0 + W - Cube, Y0 + (DoserH - 1) * Cube), new Color(0.073f, 0.096f, 0.14f, 0.96f));
-        var d = m.doser;
-        for (int i = 0; i < Doser.Cells; i++)
+        const int Near = 5;
+        var q = CubeAt(world);
+        if (!view.Covers(q.y - Near, q.y + Near)) return null;
+        for (int k = 0; k <= Near; k++)
         {
-            float x = L(4f + i * 4f), y = Y0 + 5.9f;
-            var r = Gfx.WorldRect(x - Tray * 0.5f, y, x + Tray * 0.5f, y + Tray);
-            int want = d.want[i], before = 0;
-            for (int k = 0; k < i; k++) if (d.want[k] == want) before++;
-            bool full = want != 0 && m.stock[want] > before;
-            Gfx.Fill(r, full ? new Color(0.20f, 0.26f, 0.34f) : new Color(0.12f, 0.15f, 0.20f));
-            if (want != 0)
-            {
-                var old = GUI.color;
-                GUI.color = new Color(1f, 1f, 1f, full ? 1f : 0.28f);
-                GUI.DrawTexture(r, ToolIcons.Item(want));
-                GUI.color = old;
-            }
-            Gfx.Frame(r, full ? Gold : ClosedCol, Mathf.Max(1f, 0.25f * Gfx.Ppc));
+            if (DoserBelt(q + Vector2Int.down * k)) return q + Vector2Int.down * k;
+            if (DoserBelt(q + Vector2Int.up * k)) return q + Vector2Int.up * k;
         }
-        // the batch rides out along the floor
-        int n = OutputTotal(m), at = 0;
-        float head = Mathf.Lerp(8f, W - Cube - 1f, d.ride);
-        for (int mat = 1; mat < Mat.Count && at < n; mat++)
-            for (int k = 0; k < m.output[mat]; k++, at++)
-            {
-                float u = L(head - at * 2f);
-                var r = Gfx.WorldRect(u - 0.85f, Y0 + 2.05f, u + 0.85f, Y0 + 3.75f);
-                Gfx.Fill(r, MatColor(mat));
-                Gfx.Frame(r, new Color(0, 0, 0, 0.5f));
-            }
+        return null;
     }
 
-    int cellSel;
-
-    void DoserPanel(Machine m, GUIStyle title, GUIStyle small)
+    string DoserBlocked(Vector2Int at)
     {
-        const float W = 400f, Box = 62f, Cell = 36f;
-        const int PerRow = 10;
-        int rows = (StorageItems.Length + PerRow) / PerRow;       // and one for "nothing"
-        var r = PanelRect(m, W, 192f + rows * (Cell + 3f));
-        var d = m.doser;
-        GUI.Label(new Rect(r.x + 10, r.y + 6, r.width - 20, 22), $"<b>Дозатор</b> · {MaterialDB.Names[m.mat]}", title);
-        GUI.Label(new Rect(r.x + 10, r.y + 28, r.width - 20, 34), "Отдаёт партию, только когда полны все ячейки. Выберите ячейку, потом материал для неё.", small);
-        cellSel = Mathf.Clamp(cellSel, 0, Doser.Cells - 1);
-        float y = r.y + 66;
-        var back = GUI.backgroundColor;
-        for (int i = 0; i < Doser.Cells; i++)
+        var r = DoserSystem.RectAt(at);
+        if (Dosers.Overlaps(r)) return "здесь уже стоит дозатор";
+        if (Dosers.List.Count >= DoserSystem.Max) return $"не больше {DoserSystem.Max} дозаторов";
+        if (Sites.List.Exists(s => s.behind && s.order == OrderKind.Doser && s.cubes.Overlaps(r))) return "здесь уже идёт стройка";
+        return null;
+    }
+
+    /// `rate` 0: all that the belt carries. `planned`: the belt comes with it (a blueprint).
+    public bool PlaceDoser(Vector2Int at, float rate = 0f, bool planned = false, Action<DoserSystem.Doser> ready = null)
+    {
+        var rect = DoserSystem.RectAt(at);
+        if (OnForeign(rect)) return false;
+        string why = paid != null ? null : !planned && !DoserBelt(at) ? "ставится только на ленту" : DoserBlocked(at);
+        if (why != null) { Flash("Дозатор: " + why); return false; }
+        if (rate <= 0f) rate = DoserSystem.Full(sim.MatTable, (int)view.MatAt(at));
+        var site = new Site { name = "Дозатор", cubes = rect, cell = (x, y) => y > 0, behind = true };
+        site.spill = site.Center;
+        site.order = OrderKind.Doser;
+        site.write = w => { w.Write(at); w.Write(rate); };
+        site.sketch = c => DoserSystem.DrawAt(at, rate, false, -1f, 0.45f);
+        bool free = Free;
+        DoserSystem.Doser made = null;
+        site.finish = () =>
         {
-            var b = new Rect(r.x + 10 + i * (Box + 6), y, Box, Box);
-            GUI.backgroundColor = i == cellSel ? new Color(1f, 0.8f, 0.35f) : new Color(0.55f, 0.55f, 0.58f);
-            if (GUI.Button(b, d.want[i] == 0 ? "?" : "", number)) cellSel = i;
-            if (d.want[i] != 0) GUI.DrawTexture(new Rect(b.x + 9, b.y + 9, Box - 18, Box - 18), ToolIcons.Item(d.want[i]));
-        }
-        GUI.backgroundColor = back;
-        float bx = r.x + 10 + Doser.Cells * (Box + 6) + 4, bw = r.xMax - 10 - bx;
-        for (int k = 0; k < Mixes.Length; k++)
-            if (GUI.Button(new Rect(bx, y + k * 32, bw, 28), $"{Mixes[k].name} 3:1"))
-                for (int i = 0; i < Doser.Cells; i++) SetCell(m, i, Mixes[k].want[i]);
-        y += Box + 8;
-        string over = d.want[cellSel] != 0 ? MaterialDB.Names[d.want[cellSel]] : "ячейка не занята";
-        float y0 = y + 20;
-        for (int k = 0; k <= StorageItems.Length; k++)
+            if ((made = Dosers.Add(at, rate)) == null) { Sites.Return(site); return; }
+            ready?.Invoke(made);
+        };
+        site.revert = () =>
         {
-            int mat = k == 0 ? 0 : StorageItems[k - 1];
-            var b = new Rect(r.x + 10 + k % PerRow * (Cell + 2), y0 + k / PerRow * (Cell + 3), Cell, Cell);
-            GUI.backgroundColor = d.want[cellSel] == mat ? new Color(1f, 0.8f, 0.35f) : new Color(0.55f, 0.55f, 0.58f);
-            if (GUI.Button(b, mat == 0 ? "—" : "", number))
-            {
-                SetCell(m, cellSel, mat);
-                if (mat != 0) cellSel = (cellSel + 1) % Doser.Cells;
-            }
-            if (mat != 0) GUI.DrawTexture(new Rect(b.x + 4, b.y + 4, Cell - 8, Cell - 8), ToolIcons.Item(mat));
-            if (b.Contains(Event.current.mousePosition)) over = mat == 0 ? "не занимать" : MaterialDB.Names[mat];
-        }
-        GUI.backgroundColor = back;
-        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), $"Ячейка {cellSel + 1}: <b>{over}</b>", small);
-        GUI.Label(new Rect(r.x + 10, r.yMax - 31, r.width - 130, 22), $"{DoserStatus(m)}   партий: {d.batches}", small);
-        if (GUI.Button(new Rect(r.xMax - 110, r.yMax - 34, 100, 26), "Закрыть")) Selected = null;
+            if (made == null || !Dosers.List.Contains(made)) return;
+            Dosers.Remove(made);
+            GiveBack(site.Center, DoserPrice, true, free);
+        };
+        Order(site, DoserPrice, DoserPrice.count);
+        return true;
+    }
+
+    void DrawDoserGhost(Color border)
+    {
+        var spot = DoserSpot(hoverWorld);
+        var at = spot ?? CubeAt(hoverWorld);
+        string why = spot == null ? "наведите на ленту: ровную или наклонную" : DoserBlocked(at);
+        float full = spot == null ? 0f : DoserSystem.Full(sim.MatTable, (int)view.MatAt(at));
+        DoserSystem.DrawAt(at, full, false, -1f, why == null ? 0.8f : 0.4f);
+        Frame(MachineSystem.GuiRect(DoserSystem.RectAt(at)), why != null ? new Color(1f, 0.3f, 0.25f, 0.8f) : border, 1f);
+        DrawCursorLabel(why != null ? $"<color=#ff7a6a>{why}</color>" : CostText(Option.count) + $"   лента везёт до {DoserSystem.Num(full)} куб. в секунду");
     }
 }

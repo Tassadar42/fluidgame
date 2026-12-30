@@ -12,7 +12,7 @@ public static class Alerts
 {
     public enum Level { Red, Yellow, White }        // run and fix it; sort it out some time; good to know
     /// What it is about: picks the icon (ToolIcons.Alert).
-    public enum Kind { Fire, Wreck, Lightning, Drill, Flood, Dark, Lamp, Battery, Well, Column, Burner, Storm, Income, Milestone, Slow, Save, Signal, Storage, Radar, Arc, Reactor, Wire }
+    public enum Kind { Fire, Wreck, Lightning, Drill, Flood, Dark, Lamp, Battery, Well, Column, Burner, Storm, Income, Milestone, Slow, Save, Signal, Storage, Radar, Arc, Reactor, Wire, Tube }
 
     public class Rule { public Color back; public bool sound, glow; public float once, lasting; }     // seconds on the screen
     static readonly Rule[] Rules =
@@ -57,6 +57,8 @@ public static class Alerts
     public const string FireKey = "fire";
     public static Action<GameAudio.Sfx, float> Play = (_, __) => { };
     public static int Sounds;           // autotest
+    /// Something of the player's melts that has no cubes of its own (a wire, a pipe): Watch slows the world down as for a fire. Said again for as long as it goes on.
+    public static Action<string> Melts = _ => { };
 
     /// A new world, also a loaded one: what is wrong in it reports by itself.
     public static void Clear()

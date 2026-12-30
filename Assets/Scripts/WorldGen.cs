@@ -107,6 +107,7 @@ public class WorldGen
     {
         int count = cfg.lakes.count, W1 = FluidSim.GridW;
         int half = rng.Next(cfg.lakes.minWidth, cfg.lakes.maxWidth + 1) * Cube / 2, deep = rng.Next(cfg.lakes.minDepth, cfg.lakes.maxDepth + 1) * Cube;
+        if (k == count / 2) { DigHome(half, deep); return; }
         int most = Funnel + cfg.lakes.maxWidth * Cube / 2, gapFrom = ScenePresets.Origin.x - most, gap = ScenePresets.SceneW + 2 * most, room = (W1 - gap) / count;
         int Real(int x) => x <= gapFrom ? x : x + gap;
         int from = Mathf.Max(half + 40, Real(room * k) + half + Apart / 2), to = Mathf.Min(W1 - half - 40, Real(room * (k + 1)) - half - Apart / 2);
@@ -130,6 +131,29 @@ public class WorldGen
             surface[x] = o <= 0 ? Mathf.RoundToInt(y) : Mathf.Min(surface[x], Mathf.RoundToInt(y));
         }
         bowls.Add(new Bowl { x = best, half = half, deep = deep, rim = rim });
+    }
+
+    /// The middle one of the lakes lies on the land the player starts with (Land), left or right of the flat ground: without
+    /// water near by there is no steam. The hills around it are not chosen but shaped, so it always holds water.
+    void DigHome(int half, int deep)
+    {
+        const int Gap = 30, Bank = 4;                    // units: from the flat ground and from the border at least, and what the banks stand over the water
+        int flat0 = ScenePresets.Origin.x - 20, flat1 = ScenePresets.Origin.x + ScenePresets.SceneW + 20, from = Land.HomeFrom * Cube, to = Land.HomeTo * Cube;
+        bool left = rng.Next(2) == 0;
+        half = Mathf.Min(half, ((left ? flat0 - from : to - flat1) - 2 * Gap) / 2);
+        int lo = (left ? from : flat1) + Gap + half, hi = (left ? flat0 : to) - Gap - half, mid = lo + rng.Next(Mathf.Max(1, hi - lo + 1));
+        float Slope(float o) => o * 0.1f + o * o / 900f;
+        int rim = ScenePresets.BaseSurface - Bank;
+        for (int x = mid - half; x <= mid + half; x++) rim = Mathf.Min(rim, surface[x]);
+        rim = Mathf.Max(rim, ScenePresets.BaseSurface - (int)Slope((left ? flat0 - mid : mid - flat1) - half));       // the flat ground is not cut
+        for (int x = mid - half - Funnel; x <= mid + half + Funnel; x++)
+        {
+            float d = Mathf.Abs(x - mid), o = d - half;
+            if (o <= 0) { surface[x] = Mathf.RoundToInt(rim - deep * (1f - d * d / ((float)half * half))); continue; }
+            float shore = rim + Bank * Mathf.Min(1f, o / 20f), y = Mathf.Min(surface[x], shore + Slope(o));      // not a step: earth slides off a steep one
+            surface[x] = Mathf.RoundToInt(Mathf.Max(y, Mathf.Lerp(shore, y, Mathf.SmoothStep(0f, 1f, (o - 40f) / (Funnel - 40f)))));
+        }
+        bowls.Add(new Bowl { x = mid, half = half, deep = deep, rim = rim });
     }
 
     /// Fills a bowl up to the lower of its two banks, once all of them are dug: a neighbour may have cut into one.

@@ -61,7 +61,7 @@ public partial class SandboxApp
         yield return Ticks(12f);
     }
 
-    IEnumerator WorldBase()         // a factory: 40 machines, 1500 cubes of belts, melt, two planters, four drills, rain
+    IEnumerator WorldBase()         // a factory: 40 machines, 1500 cubes of belts, melt, two foresters, four drills, rain
     {
         int x = EngineX(290), y = GroundY;
         Terrace(x, y, 640, 130);
@@ -74,8 +74,8 @@ public partial class SandboxApp
         }
         for (int k = 0; k < 2; k++)
         {
-            var p = machines.Add(MachineKind.Planter, new Vector2Int(x + 400 + k * 30, y + 24), 0, Mat.Metal);
-            p.stock[Mat.Sapling] = 8;
+            var p = machines.Add(MachineKind.Forester, new Vector2Int(x + 400 + k * MachineSystem.ForesterW, y), 0, Mat.Wood);
+            p.stock[Mat.Sapling] = MachineSystem.ForesterRoom;
             for (int i = 0; i < 6; i++) LayBelt(x + 392, y + 60 + i * 5, 120, i % 2 == 0 ? 1 : -1, i % 3 == 0 ? Mat.Wood : Mat.Copper);
         }
         for (int k = 0; k < 4; k++) drills.Add(new Vector2Int(x + 470 + k * 14, y), Mat.Metal, _ => { });
@@ -83,9 +83,9 @@ public partial class SandboxApp
         Vector2Int c = new Vector2Int(x + 540, y);
         void Box(int bx, int by, int w, int h, int mat) => sim.FillRect(new RectInt((c.x + bx) * 2, (c.y + by) * 2, w * 2, h * 2), mat);
         Box(0, 0, 40, 3, Mat.Stone); Box(0, 3, 3, 22, Mat.Stone); Box(37, 3, 3, 22, Mat.Stone); Box(3, 11, 34, 2, Mat.Stone);
-        Box(3, 3, 34, 7, Mat.Lava); Box(3, 13, 34, 8, Mat.MoltenBronze);
+        Box(3, 3, 34, 7, Mat.Lava); Box(3, 13, 34, 8, Mat.MoltenCopper);
         var cast = machines.Add(MachineKind.Caster, new Vector2Int(x + 600, y), 0, Mat.Stone);
-        cast.recipe = Recipes.Caster[2]; cast.stock[Mat.MoltenBronze] = 10;
+        cast.recipe = Recipes.CastOf(Mat.MoltenCopper); cast.stock[Mat.MoltenCopper] = 10;
         machines.Add(MachineKind.Nursery, new Vector2Int(x + 600, y + 14), 0, Mat.Wood).stock[Mat.Litter] = 80;
         ups.Find("mine").level = 3; ups.Find("grab").level = 2; ups.Find("drill").level = 1; ups.Find("caster").level = 1;
         machines.Market.Coins = 740; machines.Market.Spent = 320;
@@ -150,7 +150,7 @@ public partial class SandboxApp
         sim.Heat(new Vector2(2470, 862) * 2f, 30f, 2000f);
         for (int i = 0; i < 100; i++) lamps.Add(new Vector2Int(x + 10 + i % 50 * 18, y + 26 + i / 50 * 34), i % 2 == 0 ? Mat.Coal : Mat.Wood, 1000f + i);
         build.Free = false;
-        for (int i = 0; i < 30; i++) build.PlaceMachine(new Vector2Int(x + 10 + i * 30, y + 180), MachineKind.Storage, 0, Mat.Bronze);
+        for (int i = 0; i < 30; i++) build.PlaceMachine(new Vector2Int(x + 10 + i * 30, y + 180), MachineKind.Storage, 0, Mat.Metal);
         build.Free = true;
         machines.Market.Coins = 4000; machines.Market.Spent = 900;
         GameClock.Set(20000);
@@ -168,6 +168,7 @@ public partial class SandboxApp
             build.Free = true;
             yield return Ticks(1f);
             yield return make();
+            land.Everywhere = false; land.Adopt(BuiltAreas()); land.Everywhere = true;
             yield return SaveAs(Path.Combine(makeSaves, name + SaveFile.Extension), "Проверка: " + name);
             saveLog += $" {name}: {saves.Took:0.00}s {saves.Size / 1024}K machines={machines.List.Count} particles={sim.AliveParticles} lamps={lamps.List.Count} sites={sites.List.Count}";
         }

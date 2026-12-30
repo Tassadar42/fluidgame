@@ -30,7 +30,7 @@ public partial class SandboxApp
         var cases = new List<(string name, int w, int h)>();
         void Machine(MachineKind k) { var s = MachineSystem.CubesOf(k); machines.Add(k, Q(cases.Count * Step, 0), 0, Mat.Wood); cases.Add((k.ToString(), s.x, s.y)); }
         Machine(MachineKind.Storage); Machine(MachineKind.Launcher); Machine(MachineKind.Sawmill); Machine(MachineKind.Nursery);
-        Machine(MachineKind.Planter); Machine(MachineKind.Splitter); Machine(MachineKind.Doser);
+        Machine(MachineKind.Forester); Machine(MachineKind.Splitter);
         drills.Add(Q(cases.Count * Step + 1, 0), Mat.Wood, _ => { }).running = false; cases.Add(("Drill", 6, 10));
         Fill(cases.Count * Step, 0, 4, 12, Mat.Wood); cases.Add(("Wall", 4, 12));
         Fill(cases.Count * Step, 0, 1, 16, Mat.Wood); cases.Add(("Plate", 1, 16));

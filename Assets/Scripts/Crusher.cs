@@ -24,6 +24,8 @@ public class Crusher
 /// without a belt that runs away from it is shut; with both shut it fills up and stands.
 public partial class MachineSystem
 {
+    static int OutputTotal(Machine m) { int n = 0; foreach (int k in m.output) n += k; return n; }
+
     public const int CrusherSide = 2 * N, CrusherFloor = N;      // cubes: outer size, solid rows under the hopper
     const int CrusherIn = 6, CrusherOut = 8;                     // pieces waiting for the rotors and for the outlets
     const float PassSeconds = 0.35f;                             // for a piece without a recipe

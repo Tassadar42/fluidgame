@@ -5,7 +5,7 @@ using UnityEngine;
 public partial class BuildUI
 {
     public SignalSystem Signals;
-    Vector2Int? linkFrom;               // the device a signal wire starts at
+    Vector2Int? linkFrom, linkBack;     // the device a signal wire starts at, and where the one before it did (see wireBack)
 
     bool DeviceItem => Selected != null && Selected.kind == BuildCatalog.Kind.Device;
     bool LinkItem => Selected != null && Selected.kind == BuildCatalog.Kind.Signal;
@@ -36,6 +36,7 @@ public partial class BuildUI
 
     public bool PlaceDevice(Vector2Int pos, DeviceKind kind, SignalSystem.Setup set = null, Action<SignalSystem.Device> ready = null)
     {
+        if (OnForeign(new RectInt(pos, new Vector2Int(SignalSystem.Side, SignalSystem.Side)))) return false;
         var it = BuildCatalog.DeviceItem(kind);
         string why = paid != null ? null : DeviceBlocked(pos);
         if (why != null) { Flash($"{it.name}: {why}"); return false; }
@@ -85,6 +86,7 @@ public partial class BuildUI
     /// `to`: a point on what is told.
     public bool PlaceLink(Vector2Int from, Vector2 to, int port = -1, bool? off = null)
     {
+        if (OnForeign(Between(from, CubeAt(to)))) return false;
         string why = paid != null ? null : LinkBlocked(from, to);
         if (why != null) { Flash("Сигнальный провод: " + why); return false; }
         Vector2 a = DeviceMid(from), mid = PowerSystem.At(a, to, 0.5f);
@@ -122,6 +124,7 @@ public partial class BuildUI
         if (linkFrom == null)
         {
             linkFrom = SourceAt(world);
+            linkBack = null;
             if (linkFrom == null) Flash("Сигнальный провод начинается от датчика, рычага или логики");
             return;
         }
@@ -130,7 +133,8 @@ public partial class BuildUI
         if (new RectInt(from, Vector2Int.one * SignalSystem.Side).Contains(CubeAt(world))) { linkFrom = null; return; }
         if (o == null && !TargetPlanned(world)) { Flash("Второй конец — на то, чем управлять: бур, насос, вентиль, клапан, заслонку, механизм, лампу, турбину или прибор со входом"); return; }
         if (!PlaceLink(from, o == null ? world : SignalSystem.Fix(o, world))) return;
-        linkFrom = o is SignalSystem.Device d && d.Gives ? d.pos : (Vector2Int?)null;       // and on from here
+        linkBack = o is SignalSystem.Device l && l.Gives ? linkFrom : null;
+        linkFrom = o is SignalSystem.Device d && d.Gives ? d.pos : (Vector2Int?)null;       // on from another device, else it has arrived
     }
 
     void DrawDeviceGhost(Color border)

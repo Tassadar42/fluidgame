@@ -37,15 +37,15 @@ public partial class SandboxApp
             d.running = false;
             inLava.Add((name, d.body, () => drills.List.Contains(d)));
         }
-        Rig("copperDrill", 4, Mat.Copper); Rig("bronzeDrill", 24, Mat.Bronze); Rig("ironDrill", 44, Mat.Metal);
+        Rig("copperDrill", 4, Mat.Copper); Rig("steelDrill", 24, Mat.Steel); Rig("ironDrill", 44, Mat.Metal);
         Basin(61, 14, 9);
-        var split = machines.Add(MachineKind.Splitter, Q(66, 0), 0, Mat.Bronze);
-        inLava.Add(("bronzeSplitter", split.body, () => machines.List.Contains(split)));
+        var split = machines.Add(MachineKind.Splitter, Q(66, 0), 0, Mat.Copper);
+        inLava.Add(("splitter", split.body, () => machines.List.Contains(split)));
         // 2. in a flame at one corner, as at the mouth of a furnace; a store with what mends them
         var iron = machines.Add(MachineKind.Accumulator, Q(100, 0), 0, Mat.Metal);
         var crossing = machines.Add(MachineKind.Crossing, Q(120, 0), 0, Mat.Steel);
         ValveSystem.Valve valve = null;
-        build.PlaceValve(Q(140, 1), BuildCatalog.Categories[6].items.First(i => i.kind == BuildCatalog.Kind.Valve && !i.filter), 0, Mat.Bronze, v => valve = v);
+        build.PlaceValve(Q(140, 1), BuildCatalog.Categories[6].items.First(i => i.kind == BuildCatalog.Kind.Valve && !i.filter), 0, Mat.Copper, v => valve = v);
         var wood = machines.Add(MachineKind.Sawmill, Q(160, 0), 0, Mat.Wood);
         var store = machines.Add(MachineKind.Storage, Q(200, 0), 0, Mat.Stone);
         // 3. struck by lightning
@@ -120,7 +120,7 @@ public partial class SandboxApp
         void Click(Vector2 p) { tools.HandleWorld(p, false, true, true, false); tools.HandleWorld(p, false, false, false, true); }
         foreach (var d in tools.FindDamaged().ToList()) Click(d.rect.center);
         int refused = marked - tools.Repairs;
-        foreach (int m in new[] { Mat.IronIngot, Mat.CopperIngot, Mat.BronzeIngot, Mat.SteelIngot, Mat.Logs, Mat.Planks }) store.stock[m] = 20;
+        foreach (int m in new[] { Mat.IronIngot, Mat.CopperIngot, Mat.SteelIngot, Mat.AluminiumIngot, Mat.Logs, Mat.Planks }) store.stock[m] = 20;
         int full = store.Total;
         yield return Ticks(0.2f);
         Snap("repair_yes");
@@ -175,20 +175,20 @@ public partial class SandboxApp
         float Melted(int solid) => sim.MatCount[solid] + sim.MatCount[sim.MatTable[solid].hotTo] / FluidSim.PartPerCube;
         var pots = new (string name, int mat, int price)[]
         {
-            ("wall", Mat.Metal, BuildCatalog.CubePrice(64)), ("sawmill", Mat.Copper, 5), ("drill", Mat.Bronze, 20), ("crossing", Mat.Steel, 4),
-            ("wheel", Mat.Tin, BuildUI.TurbinePrice(20f)), ("valve", Mat.Basalt, BuildUI.ValvePrice), ("natural", Mat.Gold, 16),
+            ("wall", Mat.Glass, BuildCatalog.CubePrice(64)), ("sawmill", Mat.Copper, 5), ("drill", Mat.Metal, 20), ("crossing", Mat.Steel, 4),
+            ("wheel", Mat.Aluminium, BuildUI.TurbinePrice(20f)), ("valve", Mat.Basalt, BuildUI.ValvePrice), ("natural", Mat.Gold, 16),
         };
         for (int i = 0; i < pots.Length; i++) Basin(i * 28, 22, 14);
-        Fill(7, 0, 8, 8, Mat.Metal);
+        Fill(7, 0, 8, 8, Mat.Glass);
         machines.Add(MachineKind.Sawmill, Q(28 + 3, 0), 0, Mat.Copper);
-        drills.Add(Q(56 + 9, 0), Mat.Bronze, _ => { }).running = false;
+        drills.Add(Q(56 + 9, 0), Mat.Metal, _ => { }).running = false;
         machines.Add(MachineKind.Crossing, Q(84 + 9, 0), 0, Mat.Steel);
         build.PlaceValve(Q(140 + 9, 0), BuildCatalog.Categories[6].items.First(i => i.kind == BuildCatalog.Kind.Valve && !i.filter), 0, Mat.Basalt);
         Fill(168 + 9, 0, 4, 4, Mat.Gold, true);
         Look(98, 8, 4.5f);
         yield return Ticks(4f);
-        sim.Wheels.Add(At(112 + 11, 11), 20f, 6, Mat.Tin);
-        sim.Wheels.List[sim.Wheels.List.Count - 1].temps[0] = 400f;
+        sim.Wheels.Add(At(112 + 11, 11), 20f, 6, Mat.Aluminium);
+        sim.Wheels.List[sim.Wheels.List.Count - 1].temps[0] = 1000f;
         from = GameClock.Exact;
         while (GameClock.Exact < from + 7f)
         {

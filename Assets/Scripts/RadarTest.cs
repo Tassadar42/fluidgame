@@ -1,3 +1,5 @@
+// Of the first ground radar (Radar.cs).
+#if OLD_RADAR
 using System.Collections;
 using System.IO;
 using System.Linq;
@@ -78,3 +80,4 @@ public partial class SandboxApp
         Say("log=[" + string.Join("; ", Alerts.History.Where(e => e.kind == Alerts.Kind.Radar).Select(e => e.text)) + "] done");
     }
 }
+#endif

@@ -36,13 +36,13 @@ public partial class FluidSim : IDisposable
         HeatA, HeatB, HeatDelta, WheelBuf, WheelTorque, WheelTemp, StatsBuf, ProbeBuf, SkyRaw, SkyMax, HardTop,
         TileMark, TileKeep, TileAct, ActiveTiles, TileArgs, CollectBuf, Surface, HotGround,
         AirRho, AirRhoB, AirTB, AirP, AirVel, AirVelB, AirPart, OpBuf, ConvList, DropMask, ValveMasks, PortList, PortResult,
-        SinkList, SinkTiles, SinkResult, SpoutList, SpoutResult, LevelList, LevelResult, FlameList, RayList, RayResult, CoolList, CoolResult, BoltList, BoltResult, DriveList, DriveResult, SenseList, SenseResult, ArcList, ArcResult, Reveal, BlockSum, BlockOut;
+        SinkList, SinkTiles, SinkResult, SpoutList, SpoutResult, LevelList, LevelResult, FlameList, RayList, RayResult, CoolList, CoolResult, BoltList, BoltResult, DriveList, DriveResult, SenseList, SenseResult, DoseList, DoseLeft, DoseResult, ArcList, ArcResult, Reveal, BlockSum, BlockOut;
     ComputeBuffer[] allBuffers;
 
     readonly int kClearB, kExt, kScanB, kScanT, kScanA, kScatter, kFinalize, kCopyBack, kDens, kForces, kInteg, kWheel, kUpdateArgs,
         kHDep, kHInit, kHDiff, kHFin, kHApply, kMelt, kBrushC, kBrushP, kSpawn,
         kStatsP, kStatsC, kProbe, kSkyRaw, kSkyMax, kHardTop, kReset, kResetAir, kTileReset, kTileBuild, kTileArgs,
-        kAirP, kAirV, kAirA, kAirC, kAirF, kPowder, kWheelHeat, kMine, kGrab, kDrop, kGrabFluid, kDropFluid, kConvert, kConveyor, kBurn, kPort, kSink, kSpout, kLevel, kFlame, kSun, kCool, kGate, kSense, kSight, kLamp, kLampHeat, kRain, kRest, kCopyBlock, kArc, kDrive, kNeutron, kFission;
+        kAirP, kAirV, kAirA, kAirC, kAirF, kPowder, kWheelHeat, kMine, kGrab, kDrop, kGrabFluid, kDropFluid, kConvert, kConveyor, kBurn, kPort, kSink, kSpout, kLevel, kFlame, kSun, kCool, kGate, kSense, kDose, kSight, kLamp, kLampHeat, kRain, kRest, kCopyBlock, kArc, kDrive, kNeutron, kFission;
 
     /// Valves: their cubes carry the valve id (CellFlags bits 16..23); ValveMasks[id] = materials let through.
     public const int MaxValves = 256;
@@ -150,8 +150,8 @@ public partial class FluidSim : IDisposable
     /// Trouble in a zone of the world, Zone x Zone cubes (ZoneAdd in FluidSim.compute).
     public struct Spot { public int zone, count; public RectInt box; }     // cubes of the world
     public const int Zone = 64, ZonesW = (CubesW + Zone - 1) / Zone, ZonesH = (CubesH + Zone - 1) / Zone;
-    const int ZoneKinds = 3;
-    public readonly List<Spot> Burning = new List<Spot>(), Afloat = new List<Spot>(), HotFuel = new List<Spot>();      // built cubes on fire; goods swimming over a belt; fuel of a reactor over FUEL_HOT
+    const int ZoneKinds = 4;
+    public readonly List<Spot> Burning = new List<Spot>(), Afloat = new List<Spot>(), HotFuel = new List<Spot>(), Melting = new List<Spot>();      // built cubes on fire; goods swimming over a belt; fuel of a reactor over FUEL_HOT; built cubes that have been melting since the last look
     public int StatsRead { get; private set; }      // how many times the world has been looked over
 
     public FluidSim(ComputeShader shader)
@@ -190,6 +190,7 @@ public partial class FluidSim : IDisposable
         WheelTorque = new ComputeBuffer(WheelSystem.Max, 4);
         WheelTemp = new ComputeBuffer(WheelSystem.Max * WheelSystem.Sectors, 4);
         StatsBuf = new ComputeBuffer(StatsInit.Length, 4);
+        StatsBuf.SetData(StatsInit);
         ProbeBuf = new ComputeBuffer(ProbeData.Length, 4);
         SkyRaw = new ComputeBuffer(GridW, 4);
         HardTop = new ComputeBuffer(CubesW, 4);
@@ -234,12 +235,16 @@ public partial class FluidSim : IDisposable
         DriveResult = new ComputeBuffer(MaxDrives, 4);
         SenseList = new ComputeBuffer(MaxSenses, Marshal.SizeOf<SenseGpu>());
         SenseResult = new ComputeBuffer(MaxSenses, 8);
+        DoseList = new ComputeBuffer(2 * DoserSystem.Max, Marshal.SizeOf<DoseGpu>());
+        DoseLeft = new ComputeBuffer(DoserSystem.Max + 1, 4);
+        DoseResult = new ComputeBuffer(2 * DoserSystem.Max, 16);
+        ResetDoses();
         ArcList = new ComputeBuffer(MaxArcs, Marshal.SizeOf<ArcGpu>());
         ArcResult = new ComputeBuffer(MaxArcs, 4);
         Reveal = new ComputeBuffer(Cubes, 4);
         BlockSum = new ComputeBuffer(256, 4);
         BlockOut = new ComputeBuffer(ReadCubesMax, 8);
-        allBuffers = new[] { Particles, ParticlesB, Latent, LatentB, Densities, VelOut, Pending, Rank, PBucket,
+        allBuffers = new[] { DoseList, DoseLeft, DoseResult, Particles, ParticlesB, Latent, LatentB, Densities, VelOut, Pending, Rank, PBucket,
             Counters, Args, Mats, Flux, TileFuel, FuelTiles, FuelArgs, Reactions, CellMat, CellTemp, CellFlags, BucketCount, BucketStart, HeatAccum, HeatCell,
             HeatA, HeatB, HeatDelta, WheelBuf, WheelTorque, WheelTemp, StatsBuf, ProbeBuf, SkyRaw, SkyMax, HardTop,
             TileMark, TileKeep, TileAct, ActiveTiles, TileArgs, CollectBuf, Surface, HotGround,
@@ -319,6 +324,7 @@ public partial class FluidSim : IDisposable
         kGate = cs.FindKernel("GateK");
         kDrive = cs.FindKernel("DriveK");
         kSense = cs.FindKernel("SenseK");
+        kDose = cs.FindKernel("DoseK");
         kRain = cs.FindKernel("RainK");
         kRest = cs.FindKernel("RestGrid");
         kCopyBlock = cs.FindKernel("CopyBlockK");
@@ -327,7 +333,7 @@ public partial class FluidSim : IDisposable
         foreach (int k in new[] { kClearB, kExt, kScanB, kScanT, kScanA, kScatter, kFinalize, kCopyBack, kDens, kForces, kInteg, kWheel,
                      kUpdateArgs, kHDep, kHInit, kHDiff, kHFin, kHApply, kMelt, kBrushC, kBrushP, kSpawn,
                      kStatsP, kStatsC, kProbe, kSkyRaw, kSkyMax, kHardTop, kReset, kResetAir, kTileReset, kTileBuild, kTileArgs,
-                     kAirP, kAirV, kAirA, kAirC, kAirF, kPowder, kWheelHeat, kMine, kGrab, kDrop, kGrabFluid, kDropFluid, kConvert, kConveyor, kBurn, kPort, kSink, kSpout, kLevel, kFlame, kSun, kCool, kGate, kSense, kSight, kLamp, kLampHeat, kRain, kRest, kCopyBlock, kArc, kDrive, kNeutron, kFission })
+                     kAirP, kAirV, kAirA, kAirC, kAirF, kPowder, kWheelHeat, kMine, kGrab, kDrop, kGrabFluid, kDropFluid, kConvert, kConveyor, kBurn, kPort, kSink, kSpout, kLevel, kFlame, kSun, kCool, kGate, kSense, kDose, kSight, kLamp, kLampHeat, kRain, kRest, kCopyBlock, kArc, kDrive, kNeutron, kFission })
             BindAll(k);
         SetConstants();
         InitSnap();
@@ -415,6 +421,9 @@ public partial class FluidSim : IDisposable
         cs.SetBuffer(k, "DriveResult", DriveResult);
         cs.SetBuffer(k, "SenseList", SenseList);
         cs.SetBuffer(k, "SenseResult", SenseResult);
+        cs.SetBuffer(k, "DoseList", DoseList);
+        cs.SetBuffer(k, "DoseLeft", DoseLeft);
+        cs.SetBuffer(k, "DoseResult", DoseResult);
         cs.SetBuffer(k, "ArcList", ArcList);
         cs.SetBuffer(k, "ArcResult", ArcResult);
         cs.SetBuffer(k, "SpoutResult", SpoutResult);
@@ -618,6 +627,21 @@ public partial class FluidSim : IDisposable
     }
 
     /// What sensors find at their points, right now (SenseK): temperature, cubes with what they look for.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DoseGpu { public int x, y, id, grant, keep; }       // DoseK
+
+    /// Four numbers for each: the way of the belt under it, its material, how many could still pass, how many can now.
+    public void RunDoses(List<DoseGpu> list, Action<int[]> done)
+    {
+        int n = Mathf.Min(list.Count, DoseList.count);
+        DoseList.SetData(list, 0, 0, n);
+        cs.Dispatch(kDose, n, 1, 1);
+        AsyncGPUReadback.Request(DoseResult, n * 16, 0, r => done(r.hasError ? null : r.GetData<int>().ToArray()));
+    }
+
+    /// Belts of a world without dosers let everything through, whatever number they carry.
+    public void ResetDoses() { var all = new int[DoserSystem.Max + 1]; Array.Fill(all, 1 << 29); DoseLeft.SetData(all); }
+
     public void RunSenses(List<SenseGpu> list, Action<Vector2[]> done)
     {
         int n = Mathf.Min(list.Count, MaxSenses);
@@ -1372,13 +1396,17 @@ public partial class FluidSim : IDisposable
     // ------------------------------------------------------------ dynamic objects
     readonly List<WheelSystem.Wheel> breaking = new List<WheelSystem.Wheel>();
 
+    public Action<WheelSystem.Wheel> WheelMelted = _ => { };
+
     void UpdateWheels()
     {
         // a wheel whose hottest sector passed its material's melting point breaks as a whole (no free result slot: next frame)
         for (int i = breaking.Count - 1; i >= 0; i--)
         {
             var w = breaking[i];
-            if (Wheels.List.Contains(w) && !PourWheel(w)) continue;
+            bool there = Wheels.List.Contains(w);
+            if (there && !PourWheel(w)) continue;
+            if (there) WheelMelted(w);
             Wheels.Remove(w);
             breaking.RemoveAt(i);
         }
@@ -1551,7 +1579,6 @@ public partial class FluidSim : IDisposable
 
     public void RequestStats()
     {
-        StatsBuf.SetData(StatsInit);
         DispatchParticles(kStatsP);
         Dispatch(kStatsC, Cubes);
         AsyncGPUReadback.Request(StatsBuf, r =>
@@ -1570,17 +1597,18 @@ public partial class FluidSim : IDisposable
             BadTemp = d[2 * Mat.Count + 1];
             BadAir = d[2 * Mat.Count + 2];
             Fission = d[2 * Mat.Count + 3] * 0.01f;
-            Burning.Clear(); Afloat.Clear(); HotFuel.Clear();
+            Burning.Clear(); Afloat.Clear(); HotFuel.Clear(); Melting.Clear();
             for (int z = 0, i = 2 * Mat.Count + 4; z < ZonesW * ZonesH; z++, i += 5 * ZoneKinds)
                 for (int what = 0; what < ZoneKinds; what++)
                 {
                     int b = i + 5 * what;
                     if (d[b] <= 0) continue;
                     int x = z % ZonesW * Zone, y = z / ZonesW * Zone;
-                    (what == 0 ? Burning : what == 1 ? Afloat : HotFuel).Add(new Spot { zone = z, count = d[b], box = new RectInt(x + d[b + 1], y + d[b + 2], d[b + 3] - d[b + 1] + 1, d[b + 4] - d[b + 2] + 1) });
+                    (what == 0 ? Burning : what == 1 ? Afloat : what == 2 ? HotFuel : Melting).Add(new Spot { zone = z, count = d[b], box = new RectInt(x + d[b + 1], y + d[b + 2], d[b + 3] - d[b + 1] + 1, d[b + 4] - d[b + 2] + 1) });
                 }
             StatsRead++;
         });
+        StatsBuf.SetData(StatsInit);        // now, not before the next look: MeltCells counts into it all the time
     }
 
     public void RequestProbe(Vector2 world)

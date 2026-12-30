@@ -22,12 +22,12 @@ public partial class SandboxApp : MonoBehaviour
     static readonly int[] Palette =
     {
         Mat.Water, Mat.Lava, Mat.Steam, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.LubeOil, Mat.Mazut, Mat.OilGas, Mat.Ethylene, Mat.Slag,
-        Mat.MoltenCopper, Mat.MoltenTin, Mat.MoltenBronze, Mat.MoltenMetal, Mat.MoltenGlass, Mat.MoltenBauxite, Mat.MoltenAluminium,
-        Mat.Stone, Mat.Metal, Mat.Basalt, Mat.Copper, Mat.Tin, Mat.Bronze, Mat.Aluminium,
+        Mat.MoltenCopper, Mat.MoltenMetal, Mat.MoltenGlass, Mat.MoltenBauxite, Mat.MoltenAluminium,
+        Mat.Stone, Mat.Metal, Mat.Basalt, Mat.Copper, Mat.Aluminium,
         Mat.Slate, Mat.Granite, Mat.Quartzite, Mat.Obsidian, Mat.Dirt, Mat.Wood, Mat.Leaves, Mat.Sand,
-        Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.GraniteRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Logs, Mat.Litter, Mat.CopperOre, Mat.TinOre, Mat.IronVein, Mat.IronOre, Mat.BauxiteVein, Mat.Bauxite, Mat.UraniumVein, Mat.UraniumOre, Mat.Uranium, Mat.SpentFuel, Mat.GraphiteRod, Mat.BronzeScrap,
+        Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.GraniteRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Logs, Mat.Litter, Mat.CopperOre, Mat.IronVein, Mat.IronOre, Mat.BauxiteVein, Mat.Bauxite, Mat.UraniumVein, Mat.UraniumOre, Mat.Uranium, Mat.SpentFuel, Mat.GraphiteRod,
         Mat.Coal, Mat.CoalLump, Mat.Coke, Mat.Graphite, Mat.Plastic, Mat.Planks,
-        Mat.IronIngot, Mat.CopperIngot, Mat.TinIngot, Mat.BronzeIngot, Mat.AluminiumIngot, Mat.Glass, Mat.GlassIngot, Mat.Ash, Mat.Sapling,
+        Mat.IronIngot, Mat.CopperIngot, Mat.AluminiumIngot, Mat.Glass, Mat.GlassIngot, Mat.Ash, Mat.Sapling,
     };
 
     /// What the debug collect brush has picked up: a natural cube gives its material's yield, a built one 1,
@@ -44,11 +44,14 @@ public partial class SandboxApp : MonoBehaviour
     MachineSystem machines;
     ConstructionSystem sites;
     LampSystem lamps;
+    DoserSystem dosers;
+    DoserSystem.Doser hoverDoser;
     PowerSystem power;
     bool powerView;          // colours of the nets, numbers
     GameAudio sfx;
     Upgrades ups;
     UpgradeScreen web;
+    Land land;
     InfoOverlay info;
     BlockTip tip;
     /// Sound is off by default (debug panel: "Звук"), switched on to test the sounds.
@@ -63,6 +66,7 @@ public partial class SandboxApp : MonoBehaviour
     Vector3 lastMouse;
     Vector2 lastBrushWorld;
     bool strokeOnUI;
+    Vector2? rightPress;            // where the right button went down, as long as it is a click
 
     Tool tool = Tool.None;
     int material = Mat.Water;
@@ -135,7 +139,7 @@ public partial class SandboxApp : MonoBehaviour
         else if (toolStage == 2 && t > 3.5f)
         {
             sim.Paint(SP(432, 44), 10, Mat.Water);
-            sim.Paint(SP(52, 42), 9, Mat.MoltenTin);
+            sim.Paint(SP(52, 42), 9, Mat.MoltenCopper);
             toolStage = 3;
         }
         else if (toolStage == 3 && t > 12f)
@@ -210,8 +214,8 @@ public partial class SandboxApp : MonoBehaviour
     bool smeltTest;
     int smeltStage, smeltFuel = Mat.Logs, smeltLen, smeltTrough = Mat.Stone, smeltFloor = 1, smeltLogs, smeltOre, smeltFeed = 1;
     bool smeltBeam;                            // plain platforms in place of the troughs
-    int[] smeltOres = { Mat.CopperOre };      // dropped in turn; two different ores make bronze
-    int SmeltMelt => smeltOres.Contains(Mat.CoalLump) ? Mat.MoltenSteel : smeltOres.All(o => sim.MatTable[o].hotTo == sim.MatTable[smeltOres[0]].hotTo) ? sim.MatTable[smeltOres[0]].hotTo : Mat.MoltenBronze;
+    int[] smeltOres = { Mat.CopperOre };      // dropped in turn
+    int SmeltMelt => smeltOres.Contains(Mat.CoalLump) ? Mat.MoltenSteel : sim.MatTable[smeltOres[0]].hotTo;
     int SmeltIngot => Array.Find(Recipes.Caster, r => r.inMat[0] == SmeltMelt).outMat[0];
     int SmeltOreLeft => smeltOres.Distinct().Sum(o => sim.MatTable[o].hotTo == 0 ? 0 : sim.MatCount[o]);
     float smeltNext, smeltOreNext, smeltMapNext = 20f;
@@ -395,7 +399,7 @@ public partial class SandboxApp : MonoBehaviour
             sim.FillRect(new RectInt(x0 + 100, y0, 4, 30), Mat.Stone);
             sim.FillRect(new RectInt(x0 + 176, y0, 4, 30), Mat.Stone);
             sim.FillRect(new RectInt(x0 + 104, y0 + 4, 72, 14), Mat.Lava);
-            sim.Wheels.Add(new Vector2(x0 + 140, y0 + 34), 22, 6, Mat.Tin);       // lower blades reach the lava
+            sim.Wheels.Add(new Vector2(x0 + 140, y0 + 34), 22, 6, Mat.Aluminium);    // lower blades reach the lava
             sim.FillRect(new RectInt(x0 + 220, y0, 40, 4), Mat.Stone);            // metal block heated past 1538 °C melts
             sim.FillRect(new RectInt(x0 + 236, y0 + 4, 8, 6), Mat.Metal);
             camPos = new Vector2(x0 + 70, y0 + 40) - new Vector2(Screen.width, Screen.height) * 0.5f / 5f;
@@ -451,7 +455,7 @@ public partial class SandboxApp : MonoBehaviour
             build.PlaceShape(a, shapes[6], 0, Mat.Stone);                    // triangle
             var b = BlockUnder(new Vector2(x0 + 176 + 3 * tile, y0));
             build.PlaceShape(b, shapes[2], 0, Mat.Stone);                    // plate along the bottom
-            build.PlaceTurbine(new Vector2(x0 + 60, y0 + 90), 30f, Mat.Bronze);
+            build.PlaceTurbine(new Vector2(x0 + 60, y0 + 90), 30f, Mat.Copper);
             buildStage = 2;
         }
         else if (buildStage == 2 && t > 2.5f)
@@ -671,7 +675,7 @@ public partial class SandboxApp : MonoBehaviour
             tipSpots.Add(("belt", new Vector2(x0 + 172, y0 + 1)));
             testStore = build.PlaceMachine(new Vector2Int((x0 + 184) / C, y0 / C), MachineKind.Storage, false, Mat.Wood);
             if (testStore != null) { tipSpots.Add(("empty storage", testStore.Center)); tipSpots.Add(("full storage", testStore.Center)); }
-            sim.Wheels.Add(new Vector2(x0 + 60, y0 + 50), 16, 6, Mat.Bronze);
+            sim.Wheels.Add(new Vector2(x0 + 60, y0 + 50), 16, 6, Mat.Copper);
             tipSpots.Add(("wheel", new Vector2(x0 + 60, y0 + 50)));
             tipSpots.Add(("air", new Vector2(x0 + 110, y0 + 60)));
             // the corners, and right over the bottom bar
@@ -849,7 +853,7 @@ public partial class SandboxApp : MonoBehaviour
                 // neighbouring floor blocks; the upper row is part of the tank
             }
             testValve = build.PlaceValve(At4(tx1 + 2, ty), logi[2], 0, Mat.Metal);
-            testFilter = build.PlaceValve(At4(tx2 + 2, ty), logi[3], 0, Mat.Bronze);
+            testFilter = build.PlaceValve(At4(tx2 + 2, ty), logi[3], 0, Mat.Metal);
             if (testFilter != null) valves.SetMask(testFilter, 1ul << Mat.Sand);
             camPos = new Vector2(x0 + 140, y0 + 30) - new Vector2(Screen.width, Screen.height) * 0.5f / 3.6f;
             ppc = 3.6f;
@@ -1024,15 +1028,15 @@ public partial class SandboxApp : MonoBehaviour
 
     bool farmTest;
     int farmStage;
-    Machine farmNursery, farmPlanter;
+    Machine farmNursery, farmForester;
     readonly Machine[] farmSplit = new Machine[3];
     readonly Machine[,] farmStore = new Machine[3, 3];
-    Machine farmMirror, farmMirrorTree;
+    Machine farmMirror;
     readonly DrillSystem.Drill[] farmDrill = new DrillSystem.Drill[2];
     int farmGrabbed = -1;
     /// Trees, bowls and splitters (-farmtest, with -growth <s> a stage; run it with -fast): empty world, natural ground.
-    /// - 30 pieces of litter make 3 saplings in a nursery; a belt brings them to a planter 24 cubes over the ground,
-    ///   which plants, waits, chops and lifts the tree; its bowl feeds splitter 0, whose outlet II lets no logs out.
+    /// - 75 pieces of litter make 3 saplings in a nursery; a belt brings them to a forester, which plants, waits, chops
+    ///   and lifts the tree; its upper outlet feeds splitter 0, whose outlet II lets no logs out.
     /// - Splitter 1, untouched: 24 gravel leave 12 / 12. Splitter 2: II takes no sand; 12 sand and 12 gravel leave 18 / 6.
     /// - Two drills: one feeds a belt, the other has none: its bowl fills up and it waits; the hook takes from it.
     void FarmTest(float t)
@@ -1066,11 +1070,11 @@ public partial class SandboxApp : MonoBehaviour
             ClearMachines(); sim.Clear();
             Fill(-60, -60, 330, 52, Mat.Stone);
             Fill(-60, -8, 330, 8, Mat.Dirt);
-            farmNursery = build.PlaceMachine(P(-4 - MachineSystem.CubesOf(MachineKind.Nursery).x, 24), MachineKind.Nursery, false, Mat.Metal);
-            Belt(P(-4, 24), 1);
-            farmPlanter = build.PlaceMachine(P(0, 24), MachineKind.Planter, false, Mat.Wood);
-            Belt(P(5, 27), 3);
-            Split(0, P(17, 27));
+            farmNursery = build.PlaceMachine(P(-4 - MachineSystem.CubesOf(MachineKind.Nursery).x, 0), MachineKind.Nursery, false, Mat.Metal);
+            Belt(P(-4, 0), 1);
+            farmForester = build.PlaceMachine(P(0, 0), MachineKind.Forester, false, Mat.Wood);
+            Belt(P(MachineSystem.ForesterW, MachineSystem.ForesterTop), 3);
+            Split(0, P(28, MachineSystem.ForesterTop));
             Belt(P(100, 40), 7); Split(1, P(128, 40));
             Belt(P(100, 70), 7); Split(2, P(128, 70));
             if (farmSplit[0] != null) farmSplit[0].ports[2].mask &= ~(1ul << Mat.Logs);
@@ -1084,14 +1088,11 @@ public partial class SandboxApp : MonoBehaviour
             farmStore[2, 2] = build.PlaceMachine(down + new Vector2Int(12, -4), MachineKind.Storage, true, Mat.Stone);
             // mirrored: the input is on the right
             farmMirror = build.PlaceMachine(P(200, 90), MachineKind.Splitter, true, Mat.Wood);
-            farmMirrorTree = build.PlaceMachine(P(200, 24), MachineKind.Planter, true, Mat.Metal);
             for (int k = 0; k < 3; k++)
             {
                 build.PlaceShape(P(204 + 4 * k, 90), logi[0], 1, Mat.Metal);
-                build.PlaceShape(P(205 + 4 * k, 24), logi[0], 1, Mat.Metal);
                 build.PlaceShape(P(196 - 4 * k, 90), logi[0], 1, Mat.Metal);
                 build.PlaceShape(P(196 - 4 * k, 93), logi[0], 1, Mat.Metal);
-                build.PlaceShape(P(196 - 4 * k, 27), logi[0], 1, Mat.Metal);
             }
             for (int k = 0; k < drills.List.Count && k < 2; k++) farmDrill[k] = drills.List[k];
             ppc = 5f;
@@ -1103,18 +1104,17 @@ public partial class SandboxApp : MonoBehaviour
             if (farmNursery != null) tools.TestRelease(farmNursery.Center, Mat.Litter, 3 * Recipes.Nursery[0].inCount[0]);
             Fill(102, 41, 12, 2, Mat.Gravel);
             Fill(204, 91, 10, 1, Mat.Gravel);
-            Fill(206, 25, 2, 1, Mat.Sapling);
             Fill(102, 71, 12, 1, Mat.Gravel);
             Fill(102, 72, 12, 1, Mat.Sand);
             farmStage = 2;
         }
         else if (farmStage == 2 && t > 3f && showUiInTest) { machines.Selected = farmSplit[0]; farmStage = 3; }
-        else if (farmStage == 3 && t > 11f) { machines.Selected = farmPlanter; farmStage = 4; }
+        else if (farmStage == 3 && t > 11f) { machines.Selected = farmForester; farmStage = 4; }
         else if (farmStage == 4 && t > 21f)
         {
             machines.Selected = null;
-            build.Select(BuildCatalog.Categories.SelectMany(c => c.items).First(i => i.kind == BuildCatalog.Kind.Planter));
-            build.FreezeHover((Vector2)P(-34, 24) * C);
+            build.Select(BuildCatalog.Categories.SelectMany(c => c.items).First(i => i.kind == BuildCatalog.Kind.Forester));
+            build.FreezeHover((Vector2)P(-34, 1) * C);
             farmStage = 5;
         }
         else if (farmStage == 5 && t > 31f)
@@ -1155,10 +1155,11 @@ public partial class SandboxApp : MonoBehaviour
         }
         else if (farmGrabbed > 0 && farmStage == 9 && t > 100f)
         {
-            // taken down with a tree half grown: the tree stays, the saplings and the bowl's goods fall out
+            // taken down with a tree half grown: the tree stays, the saplings and the goods fall out
             tools.Select(PlayerTools.Tool.Deconstruct);
-            tools.HandleWorld(farmPlanter.Center, false, true, true, false);
-            tools.HandleWorld(farmPlanter.Center, false, false, false, true);
+            var post = (farmForester.origin + new Vector2(0.5f, 10.5f)) * C;
+            tools.HandleWorld(post, false, true, true, false);
+            tools.HandleWorld(post, false, false, false, true);
             tools.Select(PlayerTools.Tool.None);
             farmStage = 10;
         }
@@ -1169,10 +1170,10 @@ public partial class SandboxApp : MonoBehaviour
     {
         string Two(int i) => $"{(farmStore[i, 0] != null ? farmStore[i, 0].Total : -1)}/{(farmStore[i, 1] != null ? farmStore[i, 1].Total : -1)}";
         string D(int i) => farmDrill[i] == null ? "-" : $"{farmDrill[i].status} d{farmDrill[i].Depth} load{farmDrill[i].LoadTotal}";
-        var p = farmPlanter?.planter;
+        var p = farmForester?.forester;
         var s0 = farmStore[0, 1];
         return $" | saplings={(farmNursery != null ? farmNursery.crafted : -1)} planted={p?.planted} felled={p?.felled} stage={p?.stage} [{p?.status}] logs={sim.MatCount[Mat.Logs]} litter={sim.MatCount[Mat.Litter]}"
-            + $" split0={Two(0)} logsInII={(s0 != null ? s0.stock[Mat.Logs] : -1)} split1={Two(1)} split2={Two(2)} drillA=[{D(0)}] drillB=[{D(1)}] storeDrill={farmStore[2, 2]?.Total} mirror={farmMirror?.splitter.sent[0]}/{farmMirror?.splitter.sent[1]} mirrorTree={farmMirrorTree?.planter.planted}/{farmMirrorTree?.planter.felled} grabbed={farmGrabbed} saplingsLoose={sim.MatCount[Mat.Sapling]} machines={machines.List.Count}\n";
+            + $" split0={Two(0)} logsInII={(s0 != null ? s0.stock[Mat.Logs] : -1)} split1={Two(1)} split2={Two(2)} drillA=[{D(0)}] drillB=[{D(1)}] storeDrill={farmStore[2, 2]?.Total} mirror={farmMirror?.splitter.sent[0]}/{farmMirror?.splitter.sent[1]} grabbed={farmGrabbed} saplingsLoose={sim.MatCount[Mat.Sapling]} machines={machines.List.Count}\n";
     }
 
     bool lineTest;
@@ -1255,7 +1256,7 @@ public partial class SandboxApp : MonoBehaviour
             strokes.Add((4, Mat.Stone, P(290, 12), P(340, 12)));
             strokes.Add((5, Mat.Stone, P(330, 30), P(302, 2)));
             strokes.Add((0, Mat.Copper, P(0, 50), P(39, 50)));
-            strokes.Add((1, Mat.Tin, P(90, 45), P(119, 74)));
+            strokes.Add((1, Mat.Aluminium, P(90, 45), P(119, 74)));
             if (!camGiven) { ppc = 2.2f; camPos = new Vector2((x0 + 165) * C, (y0 + 40) * C) - new Vector2(Screen.width, Screen.height) * 0.5f / ppc; }
             lineStage = 1;
         }
@@ -1372,7 +1373,7 @@ public partial class SandboxApp : MonoBehaviour
         else if (upStage == 4 && t > 3f)
         {
             ups.Buy(ups.Find("caster")); ups.Buy(ups.Find("copper"));
-            Note($"spent={machines.Market.Spent} planks={machines.Market.Demands[0].perMinute} coins={machines.Market.Coins} hand={tools.HandCapacity} cells={ups.MineCells.Length} prints={build.Ups.BlueprintSlots}");
+            Note($"spent={machines.Market.Spent} copper={(machines.Market.Demands[1].open ? 1 : 0)} planks={machines.Market.Demands[0].perMinute} coins={machines.Market.Coins} hand={tools.HandCapacity} cells={ups.MineCells.Length} prints={build.Ups.BlueprintSlots}");
             string v = web.ViewText;
             web.TestView(new Vector2(150f, 40f), 1.6f);
             string moved = web.ViewText;
@@ -1392,19 +1393,19 @@ public partial class SandboxApp : MonoBehaviour
             build.Free = true;
             // launcher, and what may not stand in its lane (cubes 10..13 of its width)
             upGun = build.PlaceMachine(At4(bx, ty), MachineKind.Launcher, false, Mat.Wood);
-            build.PlaceShape(At4(bx + 2, ty + 14), plat[0], 0, Mat.Tin);          // half of it is in the lane: 8 cubes
+            build.PlaceShape(At4(bx + 2, ty + 14), plat[0], 0, Mat.Aluminium);          // half of it is in the lane: 8 cubes
             bool drill = build.PlaceDrill(At4(bx + 2, ty + 20), Mat.Wood);
             var m = build.PlaceMachine(At4(bx + 1, ty + 20), MachineKind.Sawmill, false, Mat.Wood);
             var v = build.PlaceValve(At4(bx + 3, ty + 20), logi[2], 0, Mat.Stone);
             bool wheel = build.PlaceTurbine(At(0f, 200f), 24f, Mat.Wood);
             Note($"laneThings={(drill ? 1 : 0) + (m != null ? 1 : 0) + (v != null ? 1 : 0) + (wheel ? 1 : 0)}");
-            sim.FillRect(new RectInt((bx + 14) * T, y0 + 300, 48, 8), Mat.Tin);    // a roof far above
+            sim.FillRect(new RectInt((bx + 14) * T, y0 + 300, 48, 8), Mat.Aluminium);    // a roof far above
             sim.FillRect(new RectInt((bx + 24) * T, y0 + 300, 48, 8), Mat.Gravel, true);   // loose cubes do not count
             upStage++;
         }
         else if (upStage == 7 && t > 5f)
         {
-            Note($"laneTin={sim.MatCount[Mat.Tin] - 96}");
+            Note($"laneWall={sim.MatCount[Mat.Aluminium] - 96}");
             var under = build.PlaceMachine(At4(bx + 14, ty), MachineKind.Launcher, false, Mat.Wood);
             Note($"underRoof={(under != null ? 1 : 0)}");
             // cargo by hand: 10 planks and 10 ingots
@@ -1458,10 +1459,10 @@ public partial class SandboxApp : MonoBehaviour
             Snap("water");
             tools.Select(PlayerTools.Tool.Grab);
             tools.HeldMat = Mat.Water;                                             // the probe follows the real mouse in tests
-            tools.HandleWorld(new Vector2(x0 + 342, y0 + 4), false, true, true, false);
+            tools.HandleWorld(new Vector2(x0 + 342, y0 + 1), false, true, true, false);      // the water is one cube deep, the hook reaches 1.5
             upStage++;
         }
-        else if (upStage == 18 && t < mixUntil + 11f) tools.HandleWorld(new Vector2(Mathf.Lerp(x0 + 388, x0 + 342, (mixUntil + 11f - t) / 2f), y0 + 4), false, false, true, false);
+        else if (upStage == 18 && t < mixUntil + 11f) tools.HandleWorld(new Vector2(Mathf.Lerp(x0 + 388, x0 + 342, (mixUntil + 11f - t) / 2f), y0 + 1), false, false, true, false);
         else if (upStage == 18 && t > mixUntil + 11.6f) { Note($"held={(tools.Held > 60 ? "ok" : tools.Held.ToString())} sum={tools.Held + sim.MatCount[Mat.Water]}"); tools.HandleWorld(new Vector2(x0 + 364, y0 + 20), false, false, false, true); upStage++; }
         else if (upStage == 19 && t > mixUntil + 13f)
         {
@@ -1469,10 +1470,10 @@ public partial class SandboxApp : MonoBehaviour
             Note($"back={sim.MatCount[Mat.Water]}");
             // something for the info mode and the blueprint
             upCaster = build.PlaceMachine(At4(bx - 12, ty), MachineKind.Caster, false, Mat.Stone);
-            machines.SetRecipe(upCaster, Recipes.Caster[2]);
-            tools.TestRelease(upCaster.Center, Mat.MoltenBronze, 25);
+            machines.SetRecipe(upCaster, Recipes.CastOf(Mat.MoltenCopper));
+            tools.TestRelease(upCaster.Center, Mat.MoltenCopper, 25);
             tools.TestRelease(upCaster.Center, Mat.Water, 25);                     // refused, stays in the hand
-            Note($"melt={upCaster.stock[Mat.MoltenBronze]} refused={tools.Held}");
+            Note($"melt={upCaster.stock[Mat.MoltenCopper]} refused={tools.Held}");
             tools.Held = 0; tools.HeldMat = 0;
             testStore = build.PlaceMachine(At4(bx - 20, ty), MachineKind.Storage, false, Mat.Wood);
             foreach (var (m, n) in new[] { (Mat.Logs, 120), (Mat.Planks, 1450), (Mat.Gravel, 64), (Mat.CopperOre, 33), (Mat.CopperIngot, 7), (Mat.CoalLump, 12), (Mat.Sapling, 3) }) testStore.stock[m] = n;
@@ -1723,12 +1724,12 @@ public partial class SandboxApp : MonoBehaviour
         }
         if (econSwap == 0 && econStage > 10 && t > 21f)
         {
-            build.Free = true; Place(Mat.Wood, Mat.Stone, Mat.Bronze); build.Free = false;
+            build.Free = true; Place(Mat.Wood, Mat.Stone, Mat.Copper); build.Free = false;
             econSwap++;
         }
         else if (econSwap == 1 && t > 24f)
         {
-            Place(Mat.Metal, Mat.Copper, Mat.Tin);
+            Place(Mat.Metal, Mat.Copper, Mat.Aluminium);
             Note($"rebuildSites={sites.List.Count} drillStops={(drills.List[0].site != null ? 1 : 0)}");
             econSwap++;
         }
@@ -1737,7 +1738,7 @@ public partial class SandboxApp : MonoBehaviour
             tools.TestRelease(At(40.5f, 4), Mat.IronIngot, 16);
             tools.TestRelease(At(40.5f, 4), Mat.IronIngot, 4);
             tools.TestRelease(At(36.5f, 28), Mat.CopperIngot, 2);
-            tools.TestRelease(wheelAt + new Vector2(3, 3), Mat.TinIngot, BuildUI.TurbinePrice(20f));
+            tools.TestRelease(wheelAt + new Vector2(3, 3), Mat.AluminiumIngot, BuildUI.TurbinePrice(20f));
             Note($"rebuilt={drills.List.Count}:{MaterialDB.Names[drills.List[0].mat]},{valves.List.Count}:{MaterialDB.Names[valves.List[0].mat]},{sim.Wheels.Count}:{MaterialDB.Names[sim.Wheels.List[0].mat]} sites={sites.List.Count}");
             econSwap++;
         }
@@ -1825,6 +1826,7 @@ public partial class SandboxApp : MonoBehaviour
         machines = new MachineSystem(sim) { Audio = sfx, Drills = drills, Valves = valves };
         sites = new ConstructionSystem(machines);
         lamps = new LampSystem(sim, machines, sites) { Free = () => build.Free };
+        dosers = new DoserSystem(sim, machines, sites);
         power = new PowerSystem(sim, machines, drills) { Free = () => build.Free };
         machines.Current = power;
         machines.Free = () => build.Free;
@@ -1832,6 +1834,8 @@ public partial class SandboxApp : MonoBehaviour
         machines.Deposits = drills.Deposits = deposits = new Deposits();
         springs = new Springs(sim);
         pipes = new PipeSystem(sim, machines, intakes);
+        tubes = new TubeSystem(sim, machines) { Free = () => build != null && build.Free, Awaited = q => build.TubeAwaited(q), Replaced = (old, now) => power.Rewire(old, now) };
+        machines.Tubes = power.Tubes = tubes;
         power.Pipes = pipes;
         machines.Pour = pipes.Pour;
         machines.Raining = () => weather.Raining;
@@ -1839,21 +1843,27 @@ public partial class SandboxApp : MonoBehaviour
         machines.Shade = () => weather.Raining ? new Vector2(weather.Storm.x - weather.Storm.y, weather.Storm.x + weather.Storm.y) : new Vector2(1f, -1f);
         deposits.Spill = (at, mat, n) => { var f = new Fluid(); f.Put(mat, n, sim.GroundTemp((ScenePresets.BaseSurface - at.y) / FluidSim.Cube)); pipes.Pour(at, f); };
         ups = new Upgrades(machines.Market);
-        signals = new SignalSystem(sim, machines, drills, valves, pipes, lamps) { Power = power };
+        land = new Land(machines.Market);
+        signals = new SignalSystem(sim, machines, drills, valves, pipes, lamps) { Power = power, Dosers = dosers };
         web = new UpgradeScreen(ups, machines.Market, sfx);
         info = new InfoOverlay(sim, machines, valves, drills, lamps, signals);
         matColors = Array.ConvertAll(sim.MatTable, m => (Color)m.color);
-        build = new BuildUI(sim) { Drills = drills, Valves = valves, Machines = machines, Sites = sites, Lamps = lamps, Current = power, Pipes = pipes, Ups = ups, OpenUpgrades = ToggleWeb, Signals = signals };
+        build = new BuildUI(sim) { Land = land, Drills = drills, Valves = valves, Machines = machines, Sites = sites, Lamps = lamps, Dosers = dosers, Current = power, Pipes = pipes, Tubes = tubes, Ups = ups, OpenUpgrades = ToggleWeb, Signals = signals };
         signals.Say = build.Flash;
         signals.StartWire = build.WireFromDevice;
-        tools = new PlayerTools(sim, sfx, drills) { Flash = build.Flash, Valves = valves, Machines = machines, Sites = sites, Lamps = lamps, Signals = signals, Net = power, Pipes = pipes, Deposits = deposits, Ups = ups, Free = () => build.Free };
+        tools = new PlayerTools(sim, sfx, drills) { Flash = build.Flash, Valves = valves, Machines = machines, Sites = sites, Lamps = lamps, Dosers = dosers, Signals = signals, Net = power, Pipes = pipes, Tubes = tubes, Deposits = deposits, Ups = ups, Free = () => build.Free };
         tip = new BlockTip(sim, tools, drills) { Springs = springs };
         machines.Market.Reached = m => Alerts.Tell(Alerts.Kind.Milestone, Alerts.Level.White, $"Веха: {m.name}. {m.text}");
+        land.Sold = plot =>
+        {
+            sfx.Play(GameAudio.Sfx.Coins, 0.6f);
+            Alerts.Tell(Alerts.Kind.Milestone, Alerts.Level.White, $"Земля {(plot < Land.Home ? "слева" : "справа")} куплена: на ней можно строить. Следующий участок — {land.Price} мон.");
+        };
         watch = new Watch(sim, machines, drills, valves) { Raining = () => weather.Raining, CanHeat = () => tools.HeatLevel > 0 };
         Alerts.Clear();
         Alerts.Play = (s, v) => sfx.Play(s, v, 0f);
         alerts.Go = at => { LookAt(at, ppc); ClampCamera(); };
-        build.Picked = () => { tools.Select(PlayerTools.Tool.None); tool = Tool.None; drills.Selected = null; valves.Selected = null; machines.Selected = null; power.Close(); pipes.Selected = null; signals.Selected = signals.Aiming = null; };
+        build.Picked = () => { tools.Select(PlayerTools.Tool.None); tool = Tool.None; drills.Selected = null; valves.Selected = null; machines.Selected = null; power.Close(); pipes.Selected = null; signals.Selected = signals.Aiming = null; dosers.Selected = null; };
         guide = new Guide(build, machines, sites, tools, ups, sim, sfx);
         build.Marked = hud.Marked = web.Marked = guide.Marked;
         paletteNames = Array.ConvertAll(Palette, m => MaterialDB.Names[m]);
@@ -1866,7 +1876,8 @@ public partial class SandboxApp : MonoBehaviour
         weather.BuiltAt = w => machines.At(w) is Machine m ? MachineSystem.NameOf(m.kind).ToLowerInvariant() : drills.At(w)?.Name.ToLowerInvariant();
         saves = new SaveSystem(sim, render) { Say = build.Flash, Coins = () => machines.Market.Coins, Reset = () => { ForgetWorld(); sim.Clear(); weather.Reset(); } };
         saves.NewDeposits = () => { deposits.Reset(); springs.Reset(); };
-        saves.Parts.AddRange(new ISaved[] { this, weather, machines.Market, ups, machines, drills, valves, sim.Wheels, lamps, deposits, pipes, power, signals, build, tools, guide });
+        saves.Lacks = id => { if (id == land.Id) land.Adopt(BuiltAreas()); };
+        saves.Parts.AddRange(new ISaved[] { this, weather, machines.Market, ups, land, machines, tubes, drills, valves, sim.Wheels, lamps, dosers, deposits, pipes, power, signals, build, tools, guide });
         menu.Saves = saves;
         menu.TestWorlds = () => showDebug;
         menu.NewWorld = () => { if (Autosaves) saves.Auto(_ => NewWorld()); else NewWorld(); };
@@ -1887,12 +1898,18 @@ public partial class SandboxApp : MonoBehaviour
         growTest = Given("-growtest");
         drillTest = Given("-drilltest");
         jumpTest = Given("-jumptest");
+        routeTest = Given("-routetest");
+        pointTest = Given("-pointtest");
+        tubeTest = Given("-tubetest");
+        landTest = Given("-landtest");
+        forestTest = Given("-foresttest");
         dockTest = Given("-docktest");
         meltTest = Given("-melttest");
         rockTest = Given("-rocktest");
         springTest = Given("-springtest");
         earthTest = Given("-earthtest");
         lavaTest = Given("-lavatest");
+        leakTest = Given("-leaktest");
         radarTest = Given("-radartest");
         powerTest = Given("-powertest");
         pipeTest = Given("-pipetest");
@@ -1905,6 +1922,7 @@ public partial class SandboxApp : MonoBehaviour
         stormTest = Given("-stormtest");
         alertTest = Given("-alerttest");
         alarmTest = Given("-alarmtest");
+        alarmMelt = alarmTest && Array.IndexOf(given, "melt") == Array.IndexOf(given, "-alarmtest") + 1;
         floodTest = Given("-floodtest");
         heapTest = Given("-heaptest");
         fuelTest = Given("-fueltest");
@@ -1924,6 +1942,7 @@ public partial class SandboxApp : MonoBehaviour
         NewWorld();
         saves.Warm();
         ParseArgs();
+        land.Everywhere = !Playing;          // known only once the flags are read
         if (autotestSeconds <= 0 && !Recording) GameSettings.Load();
         else GameSettings.Current.volume = 0f;
         if (Array.IndexOf(Environment.GetCommandLineArgs(), "-mute") >= 0) GameSettings.Current.volume = 0f;
@@ -1936,6 +1955,7 @@ public partial class SandboxApp : MonoBehaviour
         tools.Empty();
         build.Forget();
         guide.Clear();
+        land.Clear();
         GameClock.Set(0);
         Alerts.Clear();
         watch.Clear();
@@ -2105,7 +2125,7 @@ public partial class SandboxApp : MonoBehaviour
         if (gateTest) StartCoroutine(GateRun());
         if (driveTest) StartCoroutine(DriveRun());
         if (reactorTest != null) StartCoroutine(ReactorRun());
-        if (bigTest) StartCoroutine(BigRun());
+        if (bigTest) StartCoroutine(System.Environment.GetCommandLineArgs().Contains("makes") ? MakesRun() : BigRun());
         if (gridTest) StartCoroutine(GridRun());
         if (signalTest) StartCoroutine(SignalRun());
         if (charTest) StartCoroutine(CharRun());
@@ -2117,12 +2137,19 @@ public partial class SandboxApp : MonoBehaviour
         if (growTest) StartCoroutine(GrowRun());
         if (drillTest) StartCoroutine(DrillRun());
         if (jumpTest) StartCoroutine(JumpRun());
+        if (routeTest) StartCoroutine(RouteRun());
+        if (pointTest) StartCoroutine(PointRun());
+        if (tubeTest) StartCoroutine(TubeRun());
+        if (landTest) StartCoroutine(LandRun());
+        if (forestTest) StartCoroutine(ForestRun());
         if (dockTest) StartCoroutine(DockRun());
         if (meltTest) StartCoroutine(MeltRun());
         if (rockTest) StartCoroutine(RockRun());
         if (springTest) StartCoroutine(SpringRun());
         if (earthTest) StartCoroutine(EarthRun());
         if (lavaTest) StartCoroutine(LavaRun());
+        if (leakTest) StartCoroutine(LeakRun());
+        if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-steammap") >= 0) { leakTest = true; StartCoroutine(SteamMap()); }
         if (radarTest) StartCoroutine(RadarRun());
         if (powerTest) StartCoroutine(PowerRun());
         if (Remote.On) StartCoroutine(RemoteRun());
@@ -2160,6 +2187,7 @@ public partial class SandboxApp : MonoBehaviour
         econTest = Array.IndexOf(args, "-econtest") >= 0;
         lineTest = Array.IndexOf(args, "-linetest") >= 0;
         logiTest = Array.IndexOf(args, "-logitest") >= 0;
+        build.Straight = lineTest || logiTest;
         smeltBeam = Array.IndexOf(args, "-smeltbeam") >= 0;
         metalTest = Array.IndexOf(args, "-metaltest") >= 0;
         densityTest = Array.IndexOf(args, "-densitytest") >= 0;
@@ -2167,7 +2195,7 @@ public partial class SandboxApp : MonoBehaviour
         heatTest = Array.IndexOf(args, "-heattest") >= 0;
         if (heatTest) StartCoroutine(HeatRun());
         smeltTest = Array.IndexOf(args, "-smelttest") >= 0;
-        if (Array.IndexOf(args, "-steeltest") >= 0) { smeltTest = true; smeltFuel = Mat.CoalLump; smeltOres = new[] { Mat.IronOre, Mat.IronOre, Mat.IronOre, Mat.CoalLump }; }
+        if (Array.IndexOf(args, "-steeltest") >= 0) { smeltTest = true; smeltFuel = Mat.CoalLump; smeltOres = new[] { Mat.IronOre, Mat.IronOre, Mat.IronOre, Mat.IronOre, Mat.CoalLump }; }
         farmTest = Array.IndexOf(args, "-farmtest") >= 0;
         burnTest = Array.IndexOf(args, "-burntest") >= 0;
         upgradeTest = Array.IndexOf(args, "-upgradetest") >= 0;
@@ -2267,11 +2295,12 @@ public partial class SandboxApp : MonoBehaviour
     /// What hangs behind everything, for this picture.
     void WiresToBack()
     {
-        bool over = (build.Electric || build.Piping || info.On || powerView) && !Recording;
+        bool over = (build.Electric || build.Piping || build.ShowsTubes || info.On || powerView) && !Recording;
         render.Back.Clear();
         var seen = new Rect(viewPos, new Vector2(ViewW, ViewH) / ppc);
         power.ToBack(render.Back, seen, over, powerView);
         pipes.ToBack(render.Back, seen);
+        tubes.ToBack(render.Back, seen);
         machines.ToBack(render.Back, seen);
         bool told = (build.Signalling || signals.Selected != null || hoverDevice != null || (filming && signals.List.Count > 0)) && !Recording;
         signals.ToBack(render.Back, seen, told || over);
@@ -2290,8 +2319,10 @@ public partial class SandboxApp : MonoBehaviour
         deposits.Update(GameClock.Dt);
         springs.Update(GameClock.Dt);
         pipes.Update(GameClock.Dt);         // it asks for liquid, the machines send the requests off
+        tubes.Update(GameClock.Dt);
         machines.Update(GameClock.Dt);
         lamps.Update(GameClock.Dt);
+        dosers.Update();
         signals.Update(GameClock.Dt);
     }
 
@@ -2331,24 +2362,33 @@ public partial class SandboxApp : MonoBehaviour
             tip.Hide();
             return;
         }
+        if (land.Asking)
+        {
+            if (Input.GetKeyDown(KeyCode.Escape)) land.Close();
+            lastMouse = Input.mousePosition;
+            strokeOnUI = true;
+            tip.Hide();
+            return;
+        }
         if (Input.GetKeyDown(KeyCode.Tab)) info.On = !info.On;
         panelRect = showDebug ? new Rect(8, 8, 244, Ui.H - 16) : Rect.zero;
         Vector3 mouse = Input.mousePosition;
         var gui = Ui.At(new Vector2(mouse.x, Screen.height - mouse.y));
         bool overUI = panelRect.Contains(gui) || hud.Contains(gui) || build.IsOverUI(gui) || guide.Contains(gui) || alerts.Contains(gui) || (drills.Selected != null && drillPanel.Contains(gui))
             || (power.Open && power.Panel.Contains(gui)) || (powerView && power.Legend.Contains(gui)) || (pipes.Selected != null && pipes.Panel.Contains(gui)) || (valves.Selected != null && valves.Panel.Contains(gui)) || (machines.Selected != null && machines.Panel.Contains(gui));
-        overUI |= signals.Selected != null && signals.Panel.Contains(gui);
+        overUI |= (signals.Selected != null && signals.Panel.Contains(gui)) || (dosers.Selected != null && dosers.Panel.Contains(gui));
         Vector2 world = MouseWorld(mouse);
-        if (signals.Typing)         // the keyboard is taken by a field
+        if (signals.Typing || dosers.Typing)         // the keyboard is taken by a field
         {
-            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.Return) || (Input.GetMouseButtonDown(0) && !signals.Panel.Contains(gui))) signals.StopTyping();
+            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.Return) || (Input.GetMouseButtonDown(0) && !signals.Panel.Contains(gui) && !dosers.Panel.Contains(gui))) { signals.StopTyping(); dosers.StopTyping(); }
             lastMouse = mouse;
             strokeOnUI = true;
             return;
         }
 
         float scroll = Input.mouseScrollDelta.y;
-        if (!overUI && Mathf.Abs(scroll) > 0.01f)
+        if (!overUI && Mathf.Abs(scroll) > 0.01f && tools.Current == PlayerTools.Tool.Deconstruct && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))) tools.Resize(scroll);
+        else if (!overUI && Mathf.Abs(scroll) > 0.01f)
         {
             ppc = Mathf.Clamp(ppc * Mathf.Pow(1.15f, scroll), MinPpc, MaxPpc);
             camPos = world - new Vector2(mouse.x, mouse.y) / ppc;
@@ -2356,6 +2396,10 @@ public partial class SandboxApp : MonoBehaviour
         }
         if (Input.GetMouseButton(1) || Input.GetMouseButton(2))
             camPos -= new Vector2(mouse.x - lastMouse.x, mouse.y - lastMouse.y) / ppc;
+        // the right button moves the view, but a click of it that does not builds the belt, tube or pipe that was planned and lets go of a wire
+        if (Input.GetMouseButtonDown(1)) rightPress = overUI ? (Vector2?)null : mouse;
+        else if (rightPress != null && Vector2.Distance(rightPress.Value, mouse) > 6f) rightPress = null;
+        if (Input.GetMouseButtonUp(1) && rightPress != null) { rightPress = null; if (build.Routing) build.ConfirmRoute(); else if (build.PrintMode) build.EndPrint(); }
         float pan = 600f / ppc * Time.unscaledDeltaTime * (Input.GetKey(KeyCode.LeftShift) ? 3f : 1f);
         if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) camPos.x -= pan;
         if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) camPos.x += pan;
@@ -2376,13 +2420,14 @@ public partial class SandboxApp : MonoBehaviour
             if (!Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl)) showDebug = !showDebug;
             else if (build.Undo()) sfx.Play(GameAudio.Sfx.Dismantle, 0.6f);
         }
+        if (Input.GetKeyDown(KeyCode.C) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))) build.StartCopy();
         if (Input.GetKeyDown(KeyCode.G)) PickTool(PlayerTools.Tool.Grab);
         if (Input.GetKeyDown(KeyCode.Q)) PickTool(PlayerTools.Tool.Mine);
         if (Input.GetKeyDown(KeyCode.X)) PickTool(PlayerTools.Tool.Deconstruct);
         if (Input.GetKeyDown(KeyCode.E)) PickTool(PlayerTools.Tool.Ignite);
         if (Input.GetKeyDown(KeyCode.B)) PickTool(PlayerTools.Tool.Repair);
         if (Input.GetKeyDown(KeyCode.N)) PickTool(PlayerTools.Tool.Radar);
-        bool cancels = tools.Current != PlayerTools.Tool.None || tool != Tool.None || drills.Selected != null || valves.Selected != null || machines.Selected != null || power.Open || pipes.Selected != null || signals.Selected != null || signals.Aiming != null || machines.Aiming != null || build.CanCancel;
+        bool cancels = tools.Current != PlayerTools.Tool.None || tool != Tool.None || drills.Selected != null || valves.Selected != null || machines.Selected != null || power.Open || pipes.Selected != null || signals.Selected != null || dosers.Selected != null || signals.Aiming != null || machines.Aiming != null || build.CanCancel;
         if (Input.GetKeyDown(KeyCode.Escape) && !cancels) { menu.Show(); return; }
         if (Input.GetKeyDown(KeyCode.Escape))
         {
@@ -2393,6 +2438,7 @@ public partial class SandboxApp : MonoBehaviour
             power.Close();
             pipes.Selected = null;
             if (signals.Aiming == null) signals.Selected = null;
+            dosers.Selected = null;
             if (tool != Tool.None) tool = Tool.None;
         }
         if (tool != Tool.None && !build.TurbineSelected)
@@ -2426,11 +2472,11 @@ public partial class SandboxApp : MonoBehaviour
         }
         else if (build.PrintMode)
         {
-            if (!overUI || Input.GetMouseButton(0) || Input.GetMouseButtonUp(0)) build.HandlePrint(world, down && !overUI, Input.GetMouseButton(0) && !strokeOnUI);
+            if (!pointTest && (!overUI || Input.GetMouseButton(0) || Input.GetMouseButtonUp(0))) build.HandlePrint(world, down && !overUI, Input.GetMouseButton(0) && !strokeOnUI);
         }
         else if (build.Active)
         {
-            if (!lineTest && !logiTest && (!overUI || Input.GetMouseButton(0) || build.Stroking)) build.HandleWorld(world, down && !overUI, Input.GetMouseButton(0) && !strokeOnUI);
+            if (!lineTest && !logiTest && !routeTest && !pointTest && !tubeTest && !forestTest && !landTest && !filming && (!overUI || Input.GetMouseButton(0) || build.Stroking)) build.HandleWorld(world, down && !overUI, Input.GetMouseButton(0) && !strokeOnUI);
         }
         else if (tools.Current != PlayerTools.Tool.None)
         {
@@ -2451,23 +2497,30 @@ public partial class SandboxApp : MonoBehaviour
             // no tool: a click opens a machine's settings
             var box = signals.Selected = signals.At(world);
             if (box != null && box.kind == DeviceKind.Lever) { signals.Flip(box); sfx.Play(GameAudio.Sfx.Place, 0.5f); }
-            drills.Selected = box == null ? drills.At(world) : null;
-            machines.Selected = box == null && drills.Selected == null ? machines.At(world) : null;
+            dosers.Selected = box == null ? dosers.At(world) : null;
+            bool free = box == null && dosers.Selected == null;
+            drills.Selected = free ? drills.At(world) : null;
+            machines.Selected = free && drills.Selected == null ? machines.At(world) : null;
             if (machines.Selected != null && MachineSystem.Slides(machines.Selected) && machines.Selected.site == null) { machines.StartDrag(machines.Selected, world); machines.Selected = null; }
             if (machines.Selected != null && MachineSystem.OnLever(machines.Selected, world)) { machines.Throw(machines.Selected); machines.Selected = null; }
-            valves.Selected = box == null && drills.Selected == null && machines.Selected == null ? valves.At(world) : null;
-            power.Selected = box == null && drills.Selected == null && machines.Selected == null && valves.Selected == null ? WheelAt(world) : null;
-            power.SelectedSwitch = box == null && drills.Selected == null && machines.Selected == null && valves.Selected == null && power.Selected == null ? power.PoleAt(world)?.sw : null;
-            pipes.Selected = box == null ? PipeAt(world) : null;
+            valves.Selected = free && drills.Selected == null && machines.Selected == null ? valves.At(world) : null;
+            power.Selected = free && drills.Selected == null && machines.Selected == null && valves.Selected == null ? WheelAt(world) : null;
+            power.SelectedSwitch = free && drills.Selected == null && machines.Selected == null && valves.Selected == null && power.Selected == null ? power.PoleAt(world)?.sw : null;
+            pipes.Selected = free ? PipeAt(world) : null;
             if (pipes.Selected != null) pipes.SelectedTap = pipes.TapAt(world);
+            if (free && machines.Selected == null && TubeAt(world) is Tube tube) { machines.Selected = tube.from; pipes.Selected = null; }
+            bool opened = !free || drills.Selected != null || machines.Selected != null || machines.Dragged != null || valves.Selected != null || power.Open || pipes.Selected != null;
+            if (!opened && !build.Free) land.Ask(BuildUI.CubeAt(world));
         }
         bool idle = !build.Active && !build.PrintMode && tools.Current == PlayerTools.Tool.None && tool == Tool.None;
         hoverSite = !overUI ? sites.At(world) : null;
         if (autotestSeconds <= 0) tools.SetMouse(world, overUI);   // tests move their own mouse
         if (autotestSeconds <= 0) render.HoverPos = overUI ? new Vector2(-1000, -1000) : world;
         hoverDevice = !overUI && idle ? signals.At(world) : null;
+        hoverDoser = !overUI && idle ? dosers.At(world) : null;
         hoverDrill = !overUI ? drills.At(world) : null;
-        hoverPipe = !overUI && idle ? PipeAt(world) : null;
+        hoverTube = !overUI && idle ? TubeAt(world) ?? tubes.Of(machines.At(world)) : null;
+        hoverPipe = !overUI && idle && hoverTube == null ? PipeAt(world) : null;
         hoverWheel = !overUI && idle && hoverDrill == null && machines.At(world) == null ? WheelAt(world) : null;
         hoverMachine = !overUI && hoverDrill == null && idle ? machines.At(world) : null;
         hoverValve = !overUI && hoverDrill == null && hoverMachine == null && idle ? valves.At(world) : null;
@@ -2482,7 +2535,7 @@ public partial class SandboxApp : MonoBehaviour
 
     void SetSpeed(int n) { GameClock.Speed = Mathf.Clamp(n, 1, GameClock.MaxSpeed); paused = false; }
 
-    void ClearMachines() { drills.Clear(); valves.Clear(); machines.Clear(); sites.Clear(); lamps.Clear(); signals.Clear(); pipes.Clear(); intakes.Clear(); deposits.Reset(); springs.Reset(false); power.Clear(); ups.Clear(); StartWith(); }
+    void ClearMachines() { drills.Clear(); valves.Clear(); machines.Clear(); sites.Clear(); lamps.Clear(); dosers.Clear(); signals.Clear(); pipes.Clear(); tubes.Clear(); intakes.Clear(); deposits.Reset(); springs.Reset(false); power.Clear(); ups.Clear(); StartWith(); }
 
     int startMine, startCoins;      // -minelevel, -coins: kept over a clearing
     void StartWith() { ups.Find("mine").level = startMine; machines.Market.Coins = startCoins; }
@@ -2496,10 +2549,13 @@ public partial class SandboxApp : MonoBehaviour
     SignalSystem.Device hoverDevice;
     PipeSystem.Pipe hoverPipe;
     PipeSystem pipes;
+    TubeSystem tubes;
+    Tube hoverTube;
     Intakes intakes;
     Deposits deposits;
     Springs springs;
 
+    Tube TubeAt(Vector2 p) => drills.At(p) != null || machines.At(p) != null || valves.At(p) != null || WheelAt(p) != null || power.PoleAt(p) != null || sim.ProbeData[0] > 0f ? null : tubes.At(p);
     /// Pipes hang behind: only where nothing is in front of them.
     PipeSystem.Pipe PipeAt(Vector2 p) => drills.At(p) != null || machines.At(p) != null || valves.At(p) != null || WheelAt(p) != null || (sim.ProbeData[0] > 0f && !DeviceInRock(p)) ? null : pipes.At(p);
     /// A pump or a tap laid through the ground still answers: it is drawn over it.
@@ -2553,12 +2609,15 @@ public partial class SandboxApp : MonoBehaviour
         }
         Gfx.SetView(viewPos, ppc);
         machines.InfoMode = info.On;
+        if (!build.Free) land.DrawWorld(LandPointed(mgui));
         lamps.Draw(null);
         pipes.Draw(hoverPipe, build.Piping);
+        tubes.Draw(hoverTube ?? machines.Selected?.tube, build.ShowsTubes);
         power.Draw(hoverWheel, build.Electric);
         drills.Draw(sim, hoverDrill);
         valves.Draw(hoverValve);
         machines.Draw(hoverMachine, small);
+        dosers.Draw(hoverDoser);
         signals.Draw(hoverDevice, build.Signalling);
         machines.DrawAiming(MouseWorld(new Vector3(mgui.x, Screen.height - mgui.y)));
         sites.Draw(hoverSite, small);
@@ -2574,9 +2633,9 @@ public partial class SandboxApp : MonoBehaviour
         build.DrawPreview(viewPos, ppc, menu.Open || panelRect.Contains(pm) || hud.Contains(pm) || build.IsOverUI(pm) || guide.Contains(pm) || alerts.Contains(pm) || (powerView && power.Legend.Contains(pm)));
 
         Ui.Begin();
-        GUI.enabled = !menu.Open;
+        GUI.enabled = !menu.Open && !land.Asking;
         if (showDebug) DrawDebugPanel();
-        hud.Layout(showDebug ? panelRect.xMax : 0f);
+        hud.Layout(showDebug ? panelRect.xMax : 0f, tools.Current == PlayerTools.Tool.Radar);
         if (heatView) hud.DrawHeatLegend(small);
         if (airView) hud.DrawAirLegend(small);
         if (neutronView) hud.DrawNeutronLegend(small);
@@ -2593,11 +2652,12 @@ public partial class SandboxApp : MonoBehaviour
         power.DrawPanel(title, small);
         pipes.DrawPanel(title, small);
         signals.DrawPanel(title, small, matColors);
+        dosers.DrawPanel(title, small);
         hud.DrawPopup();
         GUI.enabled = true;
         if (showIcons)   // -showicons: every procedural icon and crack stage, large (art check)
         {
-            var all = new[] { ToolIcons.Menu, ToolIcons.Heat, ToolIcons.Air, ToolIcons.Pickaxe, ToolIcons.Axe, ToolIcons.Shovel, ToolIcons.Hook, ToolIcons.Wrench, ToolIcons.Hammer, ToolIcons.Drill, ToolIcons.Conveyor, ToolIcons.ConveyorDiag, ToolIcons.Torch, ToolIcons.Valve, ToolIcons.ValveFilter, ToolIcons.Caster, ToolIcons.Trough, ToolIcons.TroughDiag, ToolIcons.Crate, ToolIcons.Workbench, ToolIcons.Sawmill, ToolIcons.SawBlade, ToolIcons.Launcher, ToolIcons.Lock, ToolIcons.Bucket, ToolIcons.Blueprint, ToolIcons.Info, ToolIcons.Nursery, ToolIcons.Planter, ToolIcons.Splitter, ToolIcons.Crossing, ToolIcons.Doser, ToolIcons.Dynamo, ToolIcons.Accumulator, ToolIcons.Pole, ToolIcons.Wire, ToolIcons.Switch, ToolIcons.Transformer, ToolIcons.Well, ToolIcons.Column, ToolIcons.Burner, ToolIcons.Pipe, ToolIcons.Pump, ToolIcons.Current, ToolIcons.Lamp, ToolIcons.Coin, ToolIcons.Log }.Concat(((Alerts.Kind[])Enum.GetValues(typeof(Alerts.Kind))).Select(ToolIcons.Alert)).ToArray();
+            var all = new[] { ToolIcons.Menu, ToolIcons.Heat, ToolIcons.Air, ToolIcons.Pickaxe, ToolIcons.Axe, ToolIcons.Shovel, ToolIcons.Hook, ToolIcons.Wrench, ToolIcons.Hammer, ToolIcons.Drill, ToolIcons.Conveyor, ToolIcons.Tube, ToolIcons.ConveyorDiag, ToolIcons.Torch, ToolIcons.Valve, ToolIcons.ValveFilter, ToolIcons.Caster, ToolIcons.Trough, ToolIcons.TroughDiag, ToolIcons.Crate, ToolIcons.Workbench, ToolIcons.Sawmill, ToolIcons.SawBlade, ToolIcons.Launcher, ToolIcons.Lock, ToolIcons.Bucket, ToolIcons.Blueprint, ToolIcons.Info, ToolIcons.Nursery, ToolIcons.Planter, ToolIcons.Splitter, ToolIcons.Crossing, ToolIcons.Doser, ToolIcons.Dynamo, ToolIcons.Accumulator, ToolIcons.Pole, ToolIcons.Wire, ToolIcons.Switch, ToolIcons.Transformer, ToolIcons.Well, ToolIcons.Column, ToolIcons.Burner, ToolIcons.Pipe, ToolIcons.Pump, ToolIcons.Current, ToolIcons.Lamp, ToolIcons.Coin, ToolIcons.Log }.Concat(((Alerts.Kind[])Enum.GetValues(typeof(Alerts.Kind))).Select(ToolIcons.Alert)).ToArray();
             for (int i = 0; i < all.Length; i++) { var at = new Vector2(20 + i % 12 * 110, i < 12 ? 20 : i < 24 ? 240 : 350); Gfx.Fill(new Rect(at.x, at.y, 100, 100), new Color(0.3f, 0.32f, 0.36f)); GUI.DrawTexture(new Rect(at.x + 2, at.y + 2, 96, 96), all[i]); }
             int at0 = 0;
             foreach (int m in ValveSystem.Filterable) { var at = new Vector2(20 + at0 % 16 * 78, 470 + at0 / 16 * 78); at0++; Gfx.Fill(new Rect(at.x, at.y, 72, 72), new Color(0.3f, 0.32f, 0.36f)); GUI.DrawTexture(new Rect(at.x + 4, at.y + 4, 64, 64), ToolIcons.Item(m)); }
@@ -2608,21 +2668,44 @@ public partial class SandboxApp : MonoBehaviour
         hud.AddRects(tip.Avoid);
         tip.Avoid.Add(guide.Panel);
         alerts.AddRects(tip.Avoid);
-        tip.Avoid.Add(panelRect); tip.Avoid.Add(drillPanel); tip.Avoid.Add(valves.Panel); tip.Avoid.Add(machines.Panel); tip.Avoid.Add(signals.Panel); tip.Avoid.Add(power.Panel);
+        tip.Avoid.Add(panelRect); tip.Avoid.Add(drillPanel); tip.Avoid.Add(valves.Panel); tip.Avoid.Add(machines.Panel); tip.Avoid.Add(signals.Panel); tip.Avoid.Add(dosers.Panel); tip.Avoid.Add(power.Panel);
         if (powerView) tip.Avoid.Add(power.Legend);
         tip.Avoid.Add(Ui.ToUi(tools.HintRect)); tip.Avoid.Add(Ui.ToUi(tools.HeldRect));
         tip.Draw();
+        land.DrawQuestion();
         menu.Draw();
         DrawSaving();
         Ui.End();
         if (testHover != null) { var h = Gfx.ToGui(testHover.Value); Gfx.Frame(new Rect(h.x - 5, h.y - 5, 10, 10), Color.magenta, 2f); }
-        if (Event.current.type == EventType.Repaint) Cursor.visible = menu.Open || !tools.CursorShown;
-        if (!menu.Open) tools.DrawCursor(mgui, small);
+        if (Event.current.type == EventType.Repaint) Cursor.visible = menu.Open || land.Asking || !tools.CursorShown;
+        if (!menu.Open && !land.Asking) tools.DrawCursor(mgui, small);
+    }
+
+    /// The cube under the mouse if a click there would ask to buy its land, else null.
+    Vector2Int? LandPointed(Vector2 gui)
+    {
+        if (testHover != null) return BuildUI.CubeAt(testHover.Value);
+        var p = Ui.At(gui);
+        bool free = !menu.Open && !land.Asking && tools.Current == PlayerTools.Tool.None && tool == Tool.None && !panelRect.Contains(p) && !hud.Contains(p) && !build.IsOverUI(p) && !guide.Contains(p) && !alerts.Contains(p) && !OnWindow(p);
+        return free ? BuildUI.CubeAt(MouseWorld(new Vector3(gui.x, Screen.height - gui.y))) : (Vector2Int?)null;
+    }
+
+    /// Where the player has built, cubes.
+    IEnumerable<RectInt> BuiltAreas()
+    {
+        foreach (var m in machines.List) yield return new RectInt(m.origin, m.Size);
+        foreach (var d in drills.List) yield return d.Foot;
+        foreach (var v in valves.List) yield return new RectInt(v.pos, Vector2Int.one * BuildCatalog.N);
+        foreach (var l in lamps.List) yield return new RectInt(l.pos, Vector2Int.one * LampSystem.Side);
+        foreach (var p in power.Poles) yield return p.Rect;
+        foreach (var w in sim.Wheels.List) yield return new RectInt(BuildUI.CubeAt(w.center - Vector2.one * w.radius), Vector2Int.one * Mathf.CeilToInt(2f * w.radius / FluidSim.Cube));
+        foreach (var p in pipes.Pipes) { var lo = Vector2Int.Min(p.a, p.b); yield return new RectInt(lo, Vector2Int.Max(p.a, p.b) - lo + Vector2Int.one); }
+        foreach (var s in sites.List) if (!s.IsWheel) yield return s.cubes;
     }
 
     /// Over the window of a drill, a machine and so on: they lie on top of the bars.
     bool OnWindow(Vector2 p) => (drills.Selected != null && drillPanel.Contains(p)) || (power.Open && power.Panel.Contains(p)) || (pipes.Selected != null && pipes.Panel.Contains(p))
-        || (valves.Selected != null && valves.Panel.Contains(p)) || (machines.Selected != null && machines.Panel.Contains(p)) || (signals.Selected != null && signals.Panel.Contains(p));
+        || (valves.Selected != null && valves.Panel.Contains(p)) || (machines.Selected != null && machines.Panel.Contains(p)) || (signals.Selected != null && signals.Panel.Contains(p)) || (dosers.Selected != null && dosers.Panel.Contains(p));
 
     /// The buttons of the player's bars.
     void FillHud()
@@ -2648,11 +2731,17 @@ public partial class SandboxApp : MonoBehaviour
             + $"Обводит погоревшие и подтаявшие механизмы и показывает, сколько материала нужно каждому. Клик — починить со складов. Без {Body.Spare * 100f:0} % корпуса механизм ещё работает, дальше сгорает или плавится целиком.");
         hud.Tools[3].locked = () => !tools.CanRepair;
         Tool(PlayerTools.Tool.Radar, ToolIcons.Radar, "Георадар", "N", () => (tools.RadarLevel > 0 ? "" : $"<color=#ffc060>Откройте в улучшениях (U), до него {ups.Find("radar").PathCost} мон.</color>\n")
-            + "Клик отправляет луч вниз до самого дна мира: он просвечивает столб земли под собой, а что нашёл — пишет в журнал. В мире ничего не меняет, через минуту столб снова темнеет."
-            + (tools.RadarLevel > 0 ? $"\nСтолб {PlayerTools.RadarWidth(tools.RadarLevel)} клеток, перезарядка {PlayerTools.RadarRest(tools.RadarLevel):0} с (лучше — в улучшениях)." : ""));
+            + "Выберите в списке справа, что искать, и кликните в любом месте: линии покажут, в какой стороне ближайшая залежь под землёй и ближайшая богатая жила. Как далеко — видно, если кликнуть ещё раз из другого места."
+            + (tools.RadarLevel > 0 ? $"\nПерезарядка {PlayerTools.RadarRest(tools.RadarLevel):0} с. Больше руд и меньше ждать — в улучшениях." : ""));
         hud.Tools[4].locked = () => tools.RadarLevel == 0;
-        Tool(PlayerTools.Tool.Deconstruct, ToolIcons.Wrench, "Разбор", "X", () => "Убирает построенное: механизм под курсором целиком, иначе постройки в квадрате 4×4 вокруг курсора (можно вести). Материалы уходят на склад, где такие уже лежат, иначе падают на землю. Стройку отменяет.");
+        Tool(PlayerTools.Tool.Deconstruct, ToolIcons.Wrench, "Разбор", "X", () => "Убирает построенное: механизм под курсором целиком, иначе постройки в квадрате вокруг курсора (можно вести). Размер квадрата — Ctrl + колесо, от 1×1 до 8×8. Материалы уходят на склад, где такие уже лежат, иначе падают на землю. Стройку отменяет.");
         hud.Tools[5].apart = true;
+        hud.Tools.Add(new Hud.ToolButton
+        {
+            icon = ToolIcons.Copy, name = "Копия", key = "Ctrl+C", shown = () => ups.BlueprintSlots > 0, on = () => build.Copying,
+            click = () => { if (build.Copying) build.EndPrint(); else build.StartCopy(); },
+            hint = () => "Скопировать выбранное: обведите постройки рамкой, и такие же окажутся на курсоре, каждый клик ставит их ещё раз. Настройки (фильтры, рецепты, датчики, провода) те же, содержимое не копируется: склады и аккумуляторы пустые. Плата обычная.",
+        });
     }
 
     void ShowHeat(bool on) { heatView = on; if (on) airView = neutronView = false; }
@@ -2660,7 +2749,7 @@ public partial class SandboxApp : MonoBehaviour
     void ShowNeutrons(bool on) { neutronView = on; if (on) heatView = airView = false; }
 
     /// A tool was picked: whatever else was on the cursor or open goes.
-    void DropOthers() { build.Deselect(); tool = Tool.None; drills.Selected = null; valves.Selected = null; machines.Selected = null; signals.Selected = signals.Aiming = null; }
+    void DropOthers() { build.Deselect(); tool = Tool.None; drills.Selected = null; valves.Selected = null; machines.Selected = null; signals.Selected = signals.Aiming = null; dosers.Selected = null; }
 
     void DrawDrillPanel()
     {
@@ -2836,12 +2925,12 @@ public partial class SandboxApp : MonoBehaviour
             nextLog += 1f;
             var w = sim.Wheels.Count > 0 ? sim.Wheels.List[0] : null;
             string line = string.Format(CultureInfo.InvariantCulture,
-                "t={0:0} sim={1:0.0} fps={2:0} alive={3} water={4} steam={5} lava={6} slag={7} tiles={8} metalMax={9} waterMax={10} lavaMax={11} wheelRpm={12:0.00} angle={13:0.00} oil={14} mCu={15} mSn={16} mBr={17} br={18} inv={19} cuMax={20:0} radT={21:0}/{22:0}/{23:0}/{24:0} wheelT={25:0} sand={26} bad={27}/{28} wheels={29} mSnAll={30} stone={31} storeGravel={32} storeBronze={33} wood={34} metal={35} mFe={36}\n",
+                "t={0:0} sim={1:0.0} fps={2:0} alive={3} water={4} steam={5} lava={6} slag={7} tiles={8} metalMax={9} waterMax={10} lavaMax={11} wheelRpm={12:0.00} angle={13:0.00} oil={14} mCu={15} inv={19} cuMax={20:0} radT={21:0}/{22:0}/{23:0}/{24:0} wheelT={25:0} sand={26} bad={27}/{28} wheels={29} stone={31} storeGravel={32} wood={34} metal={35} mFe={36}\n",
                 t, sim.SimTime, fps, sim.AliveParticles, sim.MatCount[Mat.Water], sim.MatCount[Mat.Steam], sim.MatCount[Mat.Lava],
                 sim.MatCount[Mat.Slag], sim.ActiveTileCount, sim.MatMaxT[Mat.Metal], sim.MatMaxT[Mat.Water], sim.MatMaxT[Mat.Lava],
                 w != null ? w.Rpm : 0f, w != null ? w.angle : 0f, sim.MatCount[Mat.Oil], sim.MatCount[Mat.MoltenCopper],
-                sim.MatCount[Mat.MoltenTin], sim.MatCount[Mat.MoltenBronze], sim.MatCount[Mat.Bronze], InventoryText(), sim.MatMaxT[Mat.Copper], radT[0], radT[1], radT[2], radT[3], w != null ? w.MaxTemp : 0f, sim.MatCount[Mat.Sand], sim.BadTemp, sim.BadAir, sim.Wheels.Count, sim.MatCount[Mat.MoltenTin] + sim.MatCount[Mat.Tin],
-                sim.MatCount[Mat.Stone], machines.InStorages(Mat.Gravel), machines.InStorages(Mat.BronzeIngot), sim.MatCount[Mat.Wood], sim.MatCount[Mat.Metal], sim.MatCount[Mat.MoltenMetal]);
+                0, 0, 0, InventoryText(), sim.MatMaxT[Mat.Copper], radT[0], radT[1], radT[2], radT[3], w != null ? w.MaxTemp : 0f, sim.MatCount[Mat.Sand], sim.BadTemp, sim.BadAir, sim.Wheels.Count, 0,
+                sim.MatCount[Mat.Stone], machines.InStorages(Mat.Gravel), 0, sim.MatCount[Mat.Wood], sim.MatCount[Mat.Metal], sim.MatCount[Mat.MoltenMetal]);
             if (mineTest)
                 line = line.TrimEnd('\n') + string.Format(CultureInfo.InvariantCulture,
                     " | leaves={0} logs={1} litter={2} looseDirt={3} gravel={4} cuOre={5} dirt={6} copper={7} felled={8} burstHits={9} grabbed={10} held={11} drill=[{12} d{13} load{14}] belt={15} heldHits={16}\n",
@@ -2899,8 +2988,13 @@ public partial class SandboxApp : MonoBehaviour
             if (windTest || arcTest || mazutTest || plasticTest || aluTest) line = line.TrimEnd('\n') + $" | new=[{windLog}{arcLog}{mazutLog}{plasticLog}{aluLog}]\n";
             if (growTest) line = line.TrimEnd('\n') + $" | grow=[{growLog}]\n";
             if (drillTest) line = line.TrimEnd('\n') + $" | drill=[{drillLog}]\n";
+            if (routeTest) line = line.TrimEnd('\n') + $" | route=[{routeLog}]\n";
+            if (pointTest) line = line.TrimEnd('\n') + $" | point=[{pointLog}]\n";
+            if (tubeTest) line = line.TrimEnd('\n') + $" | tube=[{tubeLog}]\n";
+            if (landTest) line = line.TrimEnd('\n') + $" | land=[{landLog}]\n";
+            if (forestTest) line = line.TrimEnd('\n') + $" | forest=[{forestLog}]\n";
             if (jumpTest) line = line.TrimEnd('\n') + $" | jump=[{jumpLog}]\n";
-            if (dockTest || rockTest || springTest || meltTest || earthTest || lavaTest || radarTest) line = line.TrimEnd('\n') + $" | [{dockLog}{rockLog}{springLog}{meltLog}{earthLog}{lavaLog}{radarLog}]\n";
+            if (dockTest || rockTest || springTest || meltTest || earthTest || lavaTest || radarTest || leakTest) line = line.TrimEnd('\n') + $" | [{dockLog}{rockLog}{springLog}{meltLog}{earthLog}{lavaLog}{radarLog}{leakLog}]\n";
             if (guideTest) line = line.TrimEnd('\n') + $" | guide=[{guideLog}]\n";
             if (saveLog != "") line = line.TrimEnd('\n') + $" | save=[{saveLog}]\n";
             if (lampTest || caveTest) line = line.TrimEnd('\n') + $" | lamps=[{lampLog}]\n";
@@ -2912,7 +3006,7 @@ public partial class SandboxApp : MonoBehaviour
             if (metalTest) line = line.TrimEnd('\n') + $" | [{metalNote}]\n";
             if (logiTest) line = line.TrimEnd('\n') + $" | [{logiNote}]\n";
             if (lineTest)
-                line = line.TrimEnd('\n') + $" | storeA={InStore(0)} storeB={InStore(1)} storeC={InStore(2)} back={InStore(3)}/{InStore(4)}/{InStore(5)} level={sim.MatCount[Mat.Copper]} slope={sim.MatCount[Mat.Tin]} gravel={sim.MatCount[Mat.Gravel]} [{lineNote}]\n";
+                line = line.TrimEnd('\n') + $" | storeA={InStore(0)} storeB={InStore(1)} storeC={InStore(2)} back={InStore(3)}/{InStore(4)}/{InStore(5)} level={sim.MatCount[Mat.Copper]} slope={sim.MatCount[Mat.Aluminium]} gravel={sim.MatCount[Mat.Gravel]} [{lineNote}]\n";
             if (evapTest) line = line.TrimEnd('\n') + string.Format(CultureInfo.InvariantCulture, " | {0} T={1:0.0}/{2:0.0}/{3:0.0}/{4:0.0} warm={5:0}\n", evapNote, evapT[0], evapT[1], evapT[2], evapT[3], evapWarm);
             if (farmTest) line = line.TrimEnd('\n') + FarmLine();
             if (upgradeTest) line = line.TrimEnd('\n') + $" | coins={machines.Market.Coins} spent={machines.Market.Spent} shots={machines.Fired} sites={sites.List.Count} [{upNote}]\n";

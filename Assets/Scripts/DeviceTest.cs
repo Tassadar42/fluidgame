@@ -215,7 +215,7 @@ public partial class SandboxApp
         var plough = Put(x, y - 1 + 1, 3, 16, Mat.Metal);
         // 4: down into a heap in a box, 5: up under a load
         DevFill(x + 38, y, 1, 8, Mat.Stone); DevFill(x + 49, y, 1, 8, Mat.Stone); DevFill(x + 39, y, 10, 4, Mat.Sand);
-        var down = Put(x + 42, y + 12, 0, 11, Mat.Bronze);
+        var down = Put(x + 42, y + 12, 0, 11, Mat.Metal);
         var lift = Put(x + 60, y, 2, 10, Mat.Steel);
         yield return Ticks(0.3f);
         DevFill(x + 60, y + 4, 1, 20, Mat.Stone); DevFill(x + 63, y + 4, 1, 20, Mat.Stone); DevFill(x + 61, y + 4, 2, 3, Mat.Gravel);

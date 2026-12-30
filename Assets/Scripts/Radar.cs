@@ -1,3 +1,6 @@
+// The first ground radar: a column of ground open to the sight. Switched off, not removed: the author may come back to it.
+// To get it: define OLD_RADAR and take out OreRadar.cs, OreRadarTest.cs and the list of ores in Hud.cs.
+#if OLD_RADAR
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -132,3 +135,4 @@ public partial class PlayerTools
         Gfx.Fill(new Rect(at.x, at.y, at.width, 1.5f), new Color(c.r, c.g, c.b, 0.8f));
     }
 }
+#endif

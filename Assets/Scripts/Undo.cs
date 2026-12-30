@@ -59,6 +59,7 @@ public partial class BuildUI
 
     public bool Undo()
     {
+        if (UnpointRoute()) return true;
         if (stroke && Selected != null && Selected.line) { stroke = false; return true; }      // still being drawn
         stroke = false;
         var d = act != null && act.reads > 0 && !act.undone ? act : last;

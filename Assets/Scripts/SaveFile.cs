@@ -48,11 +48,12 @@ public class SaveReader : BinaryReader
     public Vector2 ReadVector2() => new Vector2(ReadSingle(), ReadSingle());
     public Vector2Int ReadVector2Int() => new Vector2Int(ReadInt32(), ReadInt32());
     public int ReadMat() => mats[ReadByte()];
+    public int MatNow(int inFile) => mats[inFile];
 
     public void ReadCounts(int[] n)
     {
         Array.Clear(n, 0, n.Length);
-        for (int k = ReadByte(); k > 0; k--) { int m = ReadMat(); n[m] = ReadInt32(); }
+        for (int k = ReadByte(); k > 0; k--) { int m = ReadMat(), v = ReadInt32(); if (m != 0) n[m] += v; }
     }
 
     public ulong ReadMask(ulong all)
@@ -232,14 +233,22 @@ public static class SaveFile
         return s.ToArray();
     }
 
-    /// ... and the numbers now of those a file was saved with. A material that is gone turns into nothing.
+    /// Materials taken out of the game and what stands in their place, so that the walls and veins of old worlds do not
+    /// leave holes. What is not here turns into nothing.
+    static readonly Dictionary<string, string> Gone = new Dictionary<string, string>
+    {
+        ["Bronze"] = nameof(Mat.Copper), ["MoltenBronze"] = nameof(Mat.MoltenCopper), ["BronzeIngot"] = nameof(Mat.CopperIngot), ["BronzeScrap"] = nameof(Mat.CopperOre),
+        ["Tin"] = nameof(Mat.Stone),
+    };
+
+    /// ... and the numbers now of those a file was saved with.
     public static int[] Translate(byte[] names)
     {
         using (var r = new BinaryReader(new MemoryStream(names), Encoding.UTF8))
         {
             var map = new int[256];
             int n = r.ReadInt32();
-            for (int i = 0; i < n && i < map.Length; i++) { string id = r.ReadString(); map[i] = id == "" ? 0 : Mathf.Max(0, Array.IndexOf(MaterialDB.Ids, id)); }
+            for (int i = 0; i < n && i < map.Length; i++) { string id = r.ReadString(); if (Gone.TryGetValue(id, out var now)) id = now; map[i] = id == "" ? 0 : Mathf.Max(0, Array.IndexOf(MaterialDB.Ids, id)); }
             return map;
         }
     }

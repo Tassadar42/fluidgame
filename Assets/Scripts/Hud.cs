@@ -25,7 +25,7 @@ public static class Ui
     {
         float want = GameSettings.Current.uiScale;
         if (want <= 0f) want = Screen.height >= 2000 ? 1.5f : Screen.height >= 1300 ? 1.25f : 1f;
-        Scale = Mathf.Max(0.75f, Mathf.Min(want, Screen.width / 1000f, Screen.height / 560f));     // the bars must fit
+        Scale = Mathf.Max(0.75f, Mathf.Min(want, Screen.width / 1000f, Screen.height / 600f));     // the bars must fit
     }
 
     public static readonly Color Gold = new Color(1f, 0.78f, 0.3f), Blue = new Color(0.45f, 0.75f, 1f);
@@ -81,6 +81,9 @@ public class Hud
         public System.Func<string> hint;
         public System.Func<bool> locked = () => false;
         public bool apart;      // stands a little away from the rest
+        /// Not a tool of PlayerTools but an action that is under way while `on`.
+        public System.Action click;
+        public System.Func<bool> on, shown = () => true;
     }
 
     public readonly List<Toggle> Views = new List<Toggle>();
@@ -90,17 +93,19 @@ public class Hud
     public System.Func<string, bool> Marked = _ => false;       // the guide points at a button
 
     const float ViewW = 66f, ViewH = 44f, ToolW = 78f, ToolH = 60f, SpeedW = 38f, Gap = 4f, Edge = 8f;
-    Rect views, column, speed;
+    Rect views, column, speed, ores;
     float left;
 
-    /// `leftReserved`: what the debug panel takes.
-    public void Layout(float leftReserved)
+    /// `leftReserved`: what the debug panel takes; `radar`: its tool is in the hand, the list of what it looks for is open.
+    public void Layout(float leftReserved, bool radar = false)
     {
         left = leftReserved + Edge;
         views = new Rect(left, Edge, Views.Count * (ViewW + Gap) - Gap + 8, ViewH + 8);
         float apart = Tools.Exists(t => t.apart) ? 10f : 0f;
-        float h = Tools.Count * (ToolH + Gap) - Gap + 8 + apart;
+        float h = Tools.FindAll(t => t.shown()).Count * (ToolH + Gap) - Gap + 8 + apart;
         column = new Rect(left, Mathf.Clamp((Ui.H - h) * 0.45f, views.yMax + 10f, Mathf.Max(views.yMax + 10f, Ui.H - h - 70f)), ToolW + 8, h);
+        int at = Tools.FindIndex(t => t.tool == PlayerTools.Tool.Radar);
+        ores = radar && at >= 0 ? new Rect(column.xMax + 4f, Mathf.Clamp(column.y + at * (ToolH + Gap) - 60f, views.yMax + 10f, Mathf.Max(views.yMax + 10f, Ui.H - PlayerTools.OreListH - 70f)), PlayerTools.OreListW, PlayerTools.OreListH) : Rect.zero;
         float w = 4 * (SpeedW + Gap) - Gap + 8;
         speed = new Rect(Mathf.Max((Ui.W - w) * 0.5f, views.xMax + 10f), Edge, w, 34f);
         if (speed.xMax > Ui.W - 252f) speed = new Rect(views.x + 270f, views.yMax + 6f, w, 34f);        // no room before the upgrades and coins: under the views, beside their scale
@@ -111,8 +116,8 @@ public class Hud
     public Rect ViewsRect => views;
     public Rect SpeedRect => speed;
 
-    public bool Contains(Vector2 p) => views.Contains(p) || column.Contains(p) || speed.Contains(p);
-    public void AddRects(List<Rect> to) { to.Add(views); to.Add(column); to.Add(speed); }
+    public bool Contains(Vector2 p) => views.Contains(p) || column.Contains(p) || speed.Contains(p) || ores.Contains(p);
+    public void AddRects(List<Rect> to) { to.Add(views); to.Add(column); to.Add(speed); if (ores.width > 0f) to.Add(ores); }
 
     GUIStyle caption, speedStyle, big;
 
@@ -152,8 +157,23 @@ public class Hud
         float y = column.y + 4;
         foreach (var t in Tools)
         {
+            if (!t.shown()) continue;
             if (t.apart) y += 10f;
             var r = new Rect(column.x + 4, y, ToolW, ToolH);
+            if (t.click != null)
+            {
+                bool on = t.on();
+                var was = GUI.backgroundColor;
+                if (on) GUI.backgroundColor = new Color(1f, 0.8f, 0.35f);
+                if (GUI.Button(r, GUIContent.none)) t.click();
+                GUI.backgroundColor = was;
+                if (on) Gfx.Frame(r, Ui.Gold, 2f);
+                GUI.DrawTexture(new Rect(r.center.x - 19f, r.y + 3f, 38f, 38f), t.icon);
+                GUI.Label(new Rect(r.x - 4f, r.yMax - 19f, r.width + 8f, 18f), $"{t.name} <color=#888>{t.key}</color>", caption);
+                if (r.Contains(mouse)) { tip = $"<b>{t.name}</b>  <color=#aaa>{t.key}</color>\n{t.hint()}"; anchor = r; }
+                y += ToolH + Gap;
+                continue;
+            }
             var before = tools.Current;
             var h = tools.DrawButton(r, t.tool, t.icon, t.name, t.key, r.Contains(mouse) ? t.hint() : "", caption, t.locked());
             if (h != null) { tip = h; anchor = r; }
@@ -161,6 +181,8 @@ public class Hud
             if (Marked("tool:" + t.tool)) Guide.Mark(r);
             y += ToolH + Gap;
         }
+
+        if (ores.width > 0f && tools.DrawOres(ores, caption) is string about) { tip = about; anchor = new Rect(ores.x, mouse.y - 14f, ores.width, 28f); }
 
         // ---- time
         Back(speed);

@@ -89,7 +89,7 @@ public partial class BuildUI
     public bool Snap = true;
     const int SnapRadius = 3, ShapeSnapRadius = 2, MaxRun = 160;
 
-    readonly CubeView view;
+    CubeView view;
 
     const uint LineFlags = BuildCatalog.FlagConveyor | BuildCatalog.FlagTrough | BuildCatalog.FlagSlope;
     const uint LookFlags = LineFlags | BuildCatalog.FlagLeft | BuildCatalog.FlagUnder | BuildCatalog.FlagRiseLeft;
@@ -188,6 +188,7 @@ public partial class BuildUI
     /// built piece by piece).
     public void PlaceRun(Run r, BuildCatalog.Item it, int mat)
     {
+        if (OnForeign(Between(r.Main(0), r.Main(r.Count - 1)))) return;
         if (it.kind != BuildCatalog.Kind.Conveyor) r.flow = 0;
         int gen = Sites.Generation;
         bool free = Free;
@@ -628,6 +629,7 @@ public partial class BuildUI
         bool drill = IsDrill(it);
         if (!drill && !IsMachine(it)) return 0f;
         var ghost = drill ? null : MachineSystem.Ghost(KindOf(it), rot);
+        if (ghost?.forester != null && Machines.JoinsRow(p)) score += 60f;      // a row of foresters is one building
         void Port(Vector2Int cube, int side, bool output, Port own)
         {
             foreach (var w in nearPorts)

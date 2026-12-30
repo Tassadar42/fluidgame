@@ -54,7 +54,7 @@ public partial class SandboxApp
         Fill(x - 200, y - 6, 400, 6, Mat.Dirt, true);
         Tree(x - 100, 3);
         machines.Add(MachineKind.Sawmill, new Vector2Int(x - 80, y), 0, Mat.Wood);
-        var blocks = new[] { Mat.Copper, Mat.Bronze, Mat.Tin, Mat.Metal, Mat.Steel, Mat.Stone, Mat.Basalt };
+        var blocks = new[] { Mat.Copper, Mat.Metal, Mat.Steel, Mat.Stone, Mat.Basalt };
         for (int i = 0; i < blocks.Length; i++) Fill(x - 50 + 20 * i, y, 8, 8, blocks[i]);
         Fill(x + 95, y, 14, 1, Mat.Stone); Fill(x + 95, y, 1, 6, Mat.Stone); Fill(x + 108, y, 1, 6, Mat.Stone); Fill(x + 96, y + 1, 12, 5, Mat.Water);
         ppc = 3.4f; camPos = new Vector2(x * C, (y + 60) * C) - new Vector2(Screen.width, Screen.height) * 0.5f / ppc;

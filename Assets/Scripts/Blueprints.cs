@@ -6,7 +6,7 @@ using UnityEngine;
 public class Blueprint
 {
     public struct CubeAt { public Vector2Int at; public int mat, flags; }
-    public class MachineAt { public Vector2Int at; public MachineKind kind; public int turn, mat; public Recipe recipe; public ulong[] masks; public int[] cells; }
+    public class MachineAt { public Vector2Int at; public MachineKind kind; public int turn, mat; public Recipe recipe; public ulong[] masks; public float[] set; }      // set: MachineSystem.SettingsOf
     public struct DrillAt { public Vector2Int at; public int mat, w; }
     public class ValveAt { public Vector2Int at; public int rot, mat, belt; public bool filter; public ulong mask, cells; }
     public struct WheelAt { public Vector2 center; public float radius; public int mat, dynamo, rows; }
@@ -27,6 +27,10 @@ public class Blueprint
     public readonly List<SwitchAt> switches = new List<SwitchAt>();
     public readonly List<WireAt> wires = new List<WireAt>();        // both ends are in it
     public readonly List<PipeAt> pipes = new List<PipeAt>();
+    public struct TubeAt { public Vector2Int[] way; public int mat; }       // its mouths are among the machines
+    public readonly List<TubeAt> tubes = new List<TubeAt>();
+    public struct DoserAt { public Vector2Int at; public float rate; }      // at: the belt cube it stands on
+    public readonly List<DoserAt> dosers = new List<DoserAt>();
     public struct PumpAt { public Vector2Int at; public bool back; }
     public struct TapAt { public Vector2Int at; public ulong mask; public bool hand; }
     public readonly List<PumpAt> pumps = new List<PumpAt>();
@@ -44,23 +48,27 @@ public class Blueprint
 /// - Saved are walls and lines with their looks, and the machines, drills, valves and turbines wholly inside the frame
 ///   with their recipes and filters; natural ground, goods and liquids are not.
 /// - Placing is all or nothing: every cube has to be free. It makes ordinary orders (Site), paid like any other.
-/// - How many can be kept is an upgrade. They live as long as the game runs.
+/// - How many can be kept is an upgrade.
+/// - A copy (Ctrl+C) is framed the same way, but goes straight to the cursor and takes no slot. Any level of the upgrade will do.
 public partial class BuildUI
 {
-    public const int MaxPrintSide = 96;
+    public const int MaxPrintSide = 200;
     const int PrintsPerPage = 7;
     public static int PrintsCategory => BuildCatalog.Categories.Count - 1;
 
     public readonly List<Blueprint> Prints = new List<Blueprint>();
     public Upgrades Ups;
     Blueprint stamp;                // the one on the cursor
-    bool capturing, framing;
+    bool capturing, framing, copying;       // copying: what is framed goes to the cursor
+    Blueprint copied;               // the last copy
     Vector2Int frameFrom, frameTo;
     int printNo, printPage;
 
     public bool PrintMode => capturing || stamp != null;
 
-    void EndPrint() { capturing = framing = false; stamp = null; }
+    public bool Copying => copying && capturing || stamp != null && stamp == copied;
+
+    public void EndPrint() { capturing = framing = copying = false; stamp = null; }
 
     public void StartCapture()
     {
@@ -68,6 +76,15 @@ public partial class BuildUI
         if (Prints.Count >= Ups.BlueprintSlots) { Flash($"Все места заняты ({Prints.Count}): удалите ненужный чертёж или улучшите «Чертежи» (U)"); return; }
         Deselect();
         capturing = true;
+        Picked?.Invoke();
+    }
+
+    /// Frame first, then place what was in it: everything of it, with all its settings and nothing inside.
+    public void StartCopy()
+    {
+        if (Ups.BlueprintSlots == 0) { Flash("Копирование откроется вместе с «Чертежами» в улучшениях (U)"); return; }
+        Deselect();
+        capturing = copying = true;
         Picked?.Invoke();
     }
 
@@ -86,6 +103,7 @@ public partial class BuildUI
         {
             RefreshPrintHover();
             if (!down) return;
+            if (!Free && Land.Foreign(new RectInt(StampAt, stamp.size)) is Vector2Int far) { Land.Ask(far); return; }
             doing = act = new Deed { free = Free, gen = Sites.Generation };
             PlacePrint(stamp, StampAt);
             doing = null;
@@ -97,7 +115,7 @@ public partial class BuildUI
         frameTo = new Vector2Int(Mathf.Clamp(q.x, frameFrom.x - MaxPrintSide + 1, frameFrom.x + MaxPrintSide - 1), Mathf.Clamp(q.y, frameFrom.y - MaxPrintSide + 1, frameFrom.y + MaxPrintSide - 1));
         if (held) return;
         framing = false;
-        Capture(Framed);
+        Capture(Framed, copying);
     }
 
     RectInt Framed { get { var lo = Vector2Int.Min(frameFrom, frameTo); return new RectInt(lo, Vector2Int.Max(frameFrom, frameTo) - lo + Vector2Int.one); } }
@@ -109,13 +127,13 @@ public partial class BuildUI
     static bool Inside(RectInt r, RectInt o) => o.xMin >= r.xMin && o.yMin >= r.yMin && o.xMax <= r.xMax && o.yMax <= r.yMax;
 
     // ------------------------------------------------------------ saving
-    public void Capture(RectInt r)
+    public void Capture(RectInt r, bool copy = false)
     {
         int gen = Sites.Generation;
         var v = new CubeView(sim);
         v.Read(r.yMin, r.yMax - 1, ok =>
         {
-            if (!ok || gen != Sites.Generation || Prints.Count >= Ups.BlueprintSlots) return;
+            if (!ok || gen != Sites.Generation || (copy ? !(copying && capturing) || framing : Prints.Count >= Ups.BlueprintSlots)) return;
             var b = new Blueprint();
             bool cutOff = false;
             Vector2Int lo = r.max, hi = r.min;
@@ -127,7 +145,15 @@ public partial class BuildUI
                 return false;
             }
             foreach (var m in Machines.List)
-                if (Take(m.Rect)) b.machines.Add(new Blueprint.MachineAt { at = m.origin, kind = m.kind, turn = m.turn, mat = m.mat, recipe = m.recipe, masks = m.ports.ConvertAll(p => p.mask).ToArray(), cells = (int[])m.doser?.want.Clone() });
+                if (!TubeSystem.IsMouth(m.kind) && Take(m.Rect)) b.machines.Add(new Blueprint.MachineAt { at = m.origin, kind = m.kind, turn = m.turn, mat = m.mat, recipe = m.recipe, masks = m.ports.ConvertAll(p => p.mask).ToArray(), set = MachineSystem.SettingsOf(m) });
+            foreach (var t in Tubes.List)
+            {
+                Vector2Int a = t.points[0], z = a;
+                foreach (var q in t.points) { a = Vector2Int.Min(a, q); z = Vector2Int.Max(z, q); }
+                if (!Take(new RectInt(a - Vector2Int.one, z - a + 3 * Vector2Int.one))) continue;
+                b.tubes.Add(new Blueprint.TubeAt { way = t.points.ToArray(), mat = t.mat });
+                foreach (var m in new[] { t.from, t.to }) b.machines.Add(new Blueprint.MachineAt { at = m.origin, kind = m.kind, turn = m.turn, mat = m.mat, masks = new ulong[0] });
+            }
             foreach (var d in Drills.List) if (Take(d.Foot)) b.drills.Add(new Blueprint.DrillAt { at = d.pos, mat = d.mat, w = d.w });
             foreach (var l in Valves.List)
                 if (Take(ValveSystem.Bounds(l))) b.valves.Add(new Blueprint.ValveAt { at = l.pos, rot = l.rot, mat = l.mat, filter = l.filter, mask = l.mask, cells = l.cells, belt = l.belt });
@@ -152,17 +178,20 @@ public partial class BuildUI
                 PowerSystem.Switch s => b.switches.Exists(x => x.at == s.pole.pos),
                 Terminal side => Has(side.owner),
                 Machine m => b.machines.Exists(x => x.at == m.origin && x.kind == m.kind),
+                Tube t2 => b.tubes.Exists(x => x.way[0] == t2.points[0]),
                 DrillSystem.Drill d => b.drills.Exists(x => x.at == d.pos),
                 WheelSystem.Wheel w => b.wheels.Exists(x => x.center == w.center),
                 PipeSystem.Pump u => b.pumps.Exists(x => x.at == u.at),
                 PipeSystem.Tap t1 => b.taps.Exists(x => x.at == t1.at),
                 ValveSystem.Valve v1 => b.valves.Exists(x => x.at == v1.pos),
+                DoserSystem.Doser d2 => b.dosers.Exists(x => x.at == d2.at),
                 LampSystem.Lamp l1 => b.lamps.Exists(x => x.at == l1.pos),
                 SignalSystem.Device d1 => b.devices.Exists(x => x.at == d1.pos),
                 _ => false,
             };
             foreach (var l in Current.Wires) if (Has(l.a) && Has(l.b)) b.wires.Add(new Blueprint.WireAt { from = l.from, to = l.to, mat = l.mat });
             foreach (var l in Lamps.List) if (Take(l.Rect)) b.lamps.Add(new Blueprint.LampAt { at = l.pos, mat = l.mat });
+            foreach (var d in Dosers.List) if (Take(d.Rect)) b.dosers.Add(new Blueprint.DoserAt { at = d.at, rate = d.rate });
             foreach (var d in Signals.List) if (Take(d.Rect)) b.devices.Add(new Blueprint.DeviceAt { at = d.pos, kind = d.kind, set = d.set.Copy() });
             foreach (var l in Signals.Links) if (Has(l.from) && Has(l.target)) b.links.Add(new Blueprint.LinkAt { from = l.from.pos, to = l.to, port = l.port, off = l.off });
             for (int y = Mathf.Max(0, r.yMin); y < Mathf.Min(r.yMax, FluidSim.CubesH); y++)
@@ -186,19 +215,30 @@ public partial class BuildUI
             for (int i = 0; i < b.poles.Count; i++) b.poles[i] -= lo;
             for (int i = 0; i < b.switches.Count; i++) { var s = b.switches[i]; s.at -= lo; b.switches[i] = s; }
             for (int i = 0; i < b.pipes.Count; i++) { var p = b.pipes[i]; p.a -= lo; p.b -= lo; b.pipes[i] = p; }
+            foreach (var t in b.tubes) for (int i = 0; i < t.way.Length; i++) t.way[i] -= lo;
             for (int i = 0; i < b.pumps.Count; i++) { var p = b.pumps[i]; p.at -= lo; b.pumps[i] = p; }
             for (int i = 0; i < b.taps.Count; i++) { var t = b.taps[i]; t.at -= lo; b.taps[i] = t; }
+            for (int i = 0; i < b.dosers.Count; i++) { var d = b.dosers[i]; d.at -= lo; b.dosers[i] = d; }
             for (int i = 0; i < b.devices.Count; i++) { var d = b.devices[i]; d.at -= lo; b.devices[i] = d; }
             for (int i = 0; i < b.links.Count; i++) { var l = b.links[i]; l.from -= lo; l.to -= (Vector2)lo * FluidSim.Cube; b.links[i] = l; }
             for (int i = 0; i < b.wires.Count; i++) { var w = b.wires[i]; w.from -= (Vector2)lo * FluidSim.Cube; w.to -= (Vector2)lo * FluidSim.Cube; b.wires[i] = w; }
             Reckon(b);
             b.picture = Paint(b);
+            string partly = cutOff ? "Механизмы, которые попали в рамку не целиком, " + (copy ? "не скопированы" : "в чертёж не вошли") : null;
+            if (copy)
+            {
+                if (copied != null) UnityEngine.Object.Destroy(copied.picture);
+                b.name = "Копия";
+                PickPrint(copied = b);
+                if (partly != null) Flash(partly);
+                return;
+            }
             b.name = $"Чертёж {++printNo}";
             Prints.Add(b);
             printPage = (Prints.Count - 1) / PrintsPerPage;
             OpenCategory = PrintsCategory;
             capturing = false;
-            if (cutOff) Flash("Механизмы, которые попали в рамку не целиком, в чертёж не вошли");
+            if (partly != null) Flash(partly);
         });
     }
 
@@ -222,8 +262,10 @@ public partial class BuildUI
         foreach (var _ in b.switches) PayAll(PolePrice(true));
         foreach (var l in b.wires) Pay(MaterialDB.ItemOf[l.mat], PowerSystem.WirePrice(l.from, l.to));
         foreach (var p in b.pipes) Pay(MaterialDB.ItemOf[p.mat], PipeSystem.Price(p.a, p.b));
+        foreach (var tube in b.tubes) Pay(MaterialDB.ItemOf[tube.mat], TubeSystem.Price(tube.way));
         foreach (var _ in b.pumps) PayAll(BuildCatalog.OptionOf(BuildCatalog.Kind.Pump, Mat.Metal));
         foreach (var _ in b.taps) PayAll(BuildCatalog.OptionOf(BuildCatalog.Kind.Tap, Mat.Copper));
+        foreach (var _ in b.dosers) PayAll(DoserPrice);
         foreach (var d in b.devices) PayAll(SignalSystem.PriceOf(d.kind));
         foreach (var l in b.links) Pay(Mat.CopperIngot, SignalSystem.WirePrice(DeviceMid(l.from), l.to));
     }
@@ -238,6 +280,9 @@ public partial class BuildUI
             for (int i = 0; i <= 80; i++) { var q = CubeAt(PowerSystem.At(l.from, l.to, i / 80f)); Dot(q.x, q.y, PowerSystem.LookOf(l.mat).c); }
         foreach (var p in b.pipes)
             for (int i = 0; i <= 160; i++) { var q = Vector2.Lerp(p.a, p.b, i / 160f); Dot((int)q.x, (int)q.y, Color.Lerp(Col(p.mat), Color.gray, 0.4f)); }
+        foreach (var tube in b.tubes)
+            for (int k = 1; k < tube.way.Length; k++)
+                for (int i = 0; i <= 160; i++) { var q = Vector2.Lerp(tube.way[k - 1], tube.way[k], i / 160f); Dot(Mathf.RoundToInt(q.x), Mathf.RoundToInt(q.y), Color.Lerp(Col(tube.mat), Color.white, 0.3f)); }
         foreach (var d in b.devices) for (int i = 0; i < 9; i++) Dot(d.at.x + i % 3, d.at.y + i / 3, i == 4 ? new Color(0.4f, 0.9f, 0.5f) : new Color(0.5f, 0.5f, 0.54f));
         foreach (var p in b.pumps) for (int i = 0; i < 4; i++) Dot(p.at.x - 1 + (i & 1), p.at.y - 1 + (i >> 1), new Color(0.45f, 0.62f, 0.75f));
         foreach (var tap in b.taps) Dot(tap.at.x, tap.at.y, new Color(0.86f, 0.24f, 0.20f));
@@ -271,6 +316,9 @@ public partial class BuildUI
         }
         foreach (var l in b.valves)
             for (int i = 0; i < N * N; i++) if (((l.cells >> i) & 1ul) != 0) Dot(l.at.x + i % N, l.at.y + i / N, Color.Lerp(Col(l.mat), new Color(1f, 0.8f, 0.3f), 0.35f));
+        foreach (var d in b.dosers)
+            for (int y = 0; y < DoserSystem.Height; y++)
+            for (int x = -1; x <= 1; x++) if (x != 0 && y > 0 || y > 2) Dot(d.at.x + x, d.at.y + y, new Color(0.82f, 0.47f, 0.27f));
         foreach (var l in b.lamps) for (int i = 0; i < 4; i++) Dot(l.at.x + (i & 1), l.at.y + (i >> 1), new Color(1f, 0.75f, 0.35f));
         var t = new Texture2D(w, h, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
         t.SetPixels(px);
@@ -316,7 +364,9 @@ public partial class BuildUI
         if (b.switches.Count > 0) none ??= Shut(ItemOf(BuildCatalog.Kind.Switch));
         foreach (var l in b.wires) none ??= Shut(ItemOf(BuildCatalog.Kind.Wire), l.mat);
         foreach (var p in b.pipes) none ??= Shut(ItemOf(BuildCatalog.Kind.Pipe), p.mat);
+        foreach (var tube in b.tubes) none ??= Shut(ItemOf(BuildCatalog.Kind.Tube), tube.mat);
         if (b.pumps.Count > 0) none ??= Shut(ItemOf(BuildCatalog.Kind.Pump));
+        if (b.dosers.Count > 0) none ??= Shut(ItemOf(BuildCatalog.Kind.Doser));
         foreach (var d in b.devices) none ??= Shut(BuildCatalog.DeviceItem(d.kind));
         foreach (var l in b.valves) none ??= Shut(ItemOf(BuildCatalog.Kind.Valve, l.filter), l.mat);
         foreach (var m in b.machines) none ??= Shut(ItemOf(MachineSystem.CatalogKind(m.kind)), m.mat);
@@ -331,6 +381,7 @@ public partial class BuildUI
         bad?.Clear();
         if (!Free && LockedIn(b) is string shut) return $"для него нужно улучшение «{shut}» (U)";
         if (o.x < 1 || o.y < 1 || o.x + b.size.x >= FluidSim.CubesW || o.y + b.size.y >= FluidSim.CubesH) return "край мира";
+        if (!Free && Land.Foreign(new RectInt(o, b.size)) != null) return "часть земли чужая, сначала купите её";
         if (!view.Covers(o.y, o.y + b.size.y - 1)) return "";         // not read yet
         int taken = 0;
         bool lane = false, clash = false;
@@ -400,9 +451,11 @@ public partial class BuildUI
             PlacePipe(o + p.a, o + p.b, p.mat);
             if (p.mask != PipeSystem.AllFluids) Pipes.Filters[o + p.a] = Pipes.Filters[o + p.b] = p.mask;
         }
+        foreach (var t in b.tubes) OrderTube(Array.ConvertAll(t.way, q => o + q), t.mat);
         foreach (var p in b.pumps) PlacePump(o + p.at, p.back);
         foreach (var t in b.taps) PlaceTap(o + t.at, t.mask, t.hand);
         foreach (var l in b.wires) PlaceWire(off + l.from, off + l.to, l.mat);
+        foreach (var d in b.dosers) PlaceDoser(o + d.at, d.rate, true);
         foreach (var d in b.devices) PlaceDevice(o + d.at, d.kind, d.set);
         foreach (var l in b.links) PlaceLink(o + l.from, off + l.to, l.port, l.off);
         // cubes: a site for every 8 x 8 square of one material and kind
@@ -420,7 +473,7 @@ public partial class BuildUI
 
     // ------------------------------------------------------------ drawing
     readonly List<Vector2Int> badCubes = new List<Vector2Int>();
-    (Blueprint, Vector2Int, int, int, int, bool, int) printKey;
+    (Blueprint, Vector2Int, int, int, int, bool, int, int) printKey;
     string printWhy;
 
     void DrawPrintPreview(bool mouseOverUI)
@@ -436,14 +489,14 @@ public partial class BuildUI
                 Gfx.Frame(r, c, 2f);
                 DrawCursorLabel($"{f.width}×{f.height} куб." + (f.width >= MaxPrintSide || f.height >= MaxPrintSide ? " (больше нельзя)" : ""));
             }
-            else if (!mouseOverUI) DrawCursorLabel("Обведите постройки рамкой: зажмите ЛКМ и ведите");
+            else if (!mouseOverUI) DrawCursorLabel((copying ? "Что скопировать: " : "Обведите постройки рамкой: ") + "зажмите ЛКМ и ведите");
             return;
         }
         DrawLanes(null);
         if (mouseOverUI && !frozenHover) return;
         var o = StampAt;
         // thousands of cubes: looked at again only when something may have changed
-        var key = (stamp, o, view.Stamp, Sites.List.Count, Machines.List.Count, Free, hardFrame);
+        var key = (stamp, o, view.Stamp, Sites.List.Count, Machines.List.Count, Free, hardFrame, Land.Bought);
         if (!key.Equals(printKey) || printWhy == "") { printKey = key; printWhy = PrintBlocked(stamp, o, badCubes); }
         if (stamp.machines.Exists(m => m.kind == MachineKind.Launcher)) FollowSky();
         var box = MachineSystem.GuiRect(new RectInt(o, stamp.size));
@@ -476,10 +529,10 @@ public partial class BuildUI
         int slots = Ups.BlueprintSlots;
         var first = new Rect(itemsRect.x + 8, itemsRect.y + 26, itemW, ItemH);
         var prev = GUI.backgroundColor;
-        GUI.backgroundColor = capturing ? new Color(1f, 0.8f, 0.35f) : slots == 0 ? new Color(0.5f, 0.5f, 0.52f) : Color.white;
-        if (GUI.Button(first, GUIContent.none, itemButton)) { if (capturing) EndPrint(); else StartCapture(); }
+        GUI.backgroundColor = capturing && !copying ? new Color(1f, 0.8f, 0.35f) : slots == 0 ? new Color(0.5f, 0.5f, 0.52f) : Color.white;
+        if (GUI.Button(first, GUIContent.none, itemButton)) { if (capturing && !copying) EndPrint(); else StartCapture(); }
         GUI.backgroundColor = prev;
-        if (capturing) Frame(first, Gold, 2f);
+        if (capturing && !copying) Frame(first, Gold, 2f);
         GUI.DrawTexture(new Rect(first.center.x - 20, first.y + 6, 40, 40), ToolIcons.Blueprint);
         if (slots == 0) GUI.DrawTexture(new Rect(first.center.x + 6, first.y + 26, 22, 22), ToolIcons.Lock);
         DrawSlotKey(first, 0);
@@ -487,7 +540,7 @@ public partial class BuildUI
         if (first.Contains(mouse))
         {
             hoverText = "<b>Сохранить чертёж</b>\nОбведите рамкой свои постройки: стены, ленты, желоба и механизмы целиком вместе с рецептами и фильтрами. " +
-                (slots == 0 ? "\n<color=#ffb060>Откройте «Чертежи» в улучшениях (U)</color>" : $"\nЗанято мест: <b>{Prints.Count} из {slots}</b>");
+                (slots == 0 ? "\n<color=#ffb060>Откройте «Чертежи» в улучшениях (U)</color>" : $"\nЗанято мест: <b>{Prints.Count} из {slots}</b>\n<color=#aaa>Скопировать сразу, без чертежа — Ctrl+C.</color>");
             hoverAnchor = first;
         }
         for (int k = 0; k < PrintsPerPage && printPage * PrintsPerPage + k < Prints.Count; k++)

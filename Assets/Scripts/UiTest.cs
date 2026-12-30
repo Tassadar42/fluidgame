@@ -21,7 +21,13 @@ public partial class SandboxApp
         ("machines", () => { build.Free = true; build.OpenCategory = 1; build.Select(BuildCatalog.Categories[1].Shown[2]); }),
         ("film", () => { build.Deselect(); Films.Force = "sawmill"; }),
         ("belts", () => { Films.Force = null; build.OpenCategory = 6; build.Select(BuildCatalog.Categories[6].Shown[0]); }),
-        ("filter_valve", () => { build.Deselect(); build.OpenCategory = -1; FilterBench(); valves.Selected = valves.List[0]; }),
+        ("turbine_of", () => Of(BuildCatalog.Kind.Turbine, Mat.Copper)),
+        ("dynamo_of", () => Of(BuildCatalog.Kind.Dynamo, Mat.Steel)),
+        ("wire_of", () => Of(BuildCatalog.Kind.Wire, Mat.Copper)),
+        ("cell_of", () => Of(BuildCatalog.Kind.Accumulator, Mat.Metal)),
+        ("cell2_of", () => Of(BuildCatalog.Kind.Accumulator, Mat.Gold)),
+        ("trafo_of", () => Of(BuildCatalog.Kind.Transformer, Mat.Steel)),
+        ("filter_valve", () => { build.ForceHoverMaterial = -1; build.Deselect(); build.OpenCategory = -1; FilterBench(); valves.Selected = valves.List[0]; }),
         ("filter_sensor", () => { valves.Selected = null; signals.Selected = signals.List[0]; }),
         ("filter_storage", () => { signals.Selected = null; machines.Selected = machines.List.Find(m => m.kind == MachineKind.Storage); }),
         ("filter_splitter", () => machines.Selected = machines.List.Find(m => m.kind == MachineKind.Splitter)),
@@ -37,6 +43,14 @@ public partial class SandboxApp
         ("upgrades", () => { menu.Close(); web.Toggle(); }),
         ("plain2", () => web.Toggle()),
     };
+
+    /// The page of a material for that building.
+    void Of(BuildCatalog.Kind kind, int mat)
+    {
+        build.OpenCategory = BuildCatalog.Categories.FindIndex(c => c.Shown.Exists(i => i.kind == kind));
+        build.Select(BuildCatalog.Find(kind));
+        build.ForceHoverMaterial = mat;
+    }
 
     /// One of everything that has a list of materials to choose from; what burns is picked in each.
     void FilterBench()
@@ -66,7 +80,7 @@ public partial class SandboxApp
             foreach (Alerts.Level level in System.Enum.GetValues(typeof(Alerts.Level)))      // the longest texts there are
                 for (int k = 0; k < 2; k++)
                     Alerts.Tell(level == Alerts.Level.Red ? Alerts.Kind.Fire : level == Alerts.Level.Yellow ? Alerts.Kind.Flood : Alerts.Kind.Income, level,
-                        level == Alerts.Level.White ? "+1250 монет: доски 96, медные слитки 12, железные слитки 40, бронзовые слитки 8" : "Вода мешает лентам: 3 места. Накройте крышей или выпарите нагревом (E)", key: level.ToString() + k);
+                        level == Alerts.Level.White ? "+1250 монет: доски 96, медные слитки 12, железные слитки 40, стальные слитки 8" : "Вода мешает лентам: 3 места. Накройте крышей или выпарите нагревом (E)", key: level.ToString() + k);
             set();
         }
         else

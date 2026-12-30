@@ -40,6 +40,8 @@ public partial class PowerSystem
     public static float RoomOf(int mat) => Room * (mat == Mat.Gold ? 5f : 1f);
     public static float TakesOf(int mat) => (mat == Mat.Gold ? 400f : 100f) * CellK;
     public static float GivesOf(int mat) => (mat == Mat.Gold ? 400f : 60f) * CellK;
+    /// The share of what an accumulator is charged with that it gives back: a detour the current only takes when it must.
+    public static float CellKeeps(int mat) => mat == Mat.Gold ? 0.8f : 0.6f;
     public static float CellK = 1f;              // tests: a load or a source as strong as they need
 
     const float WireTau = 10f;                  // s: how slowly a wire warms and cools
@@ -208,7 +210,7 @@ public partial class PowerSystem
 
     // ------------------------------------------------------------ a tick
     static float Give(Machine c, float dt) => c.Off ? 0f : Mathf.Min(GivesOf(c.mat), c.charge / dt);
-    static float Take(Machine c, float dt) => c.Off ? 0f : Mathf.Min(TakesOf(c.mat), Mathf.Max(0f, RoomOf(c.mat) - c.charge) / dt);
+    static float Take(Machine c, float dt) => c.Off ? 0f : Mathf.Min(TakesOf(c.mat), Mathf.Max(0f, RoomOf(c.mat) - c.charge) / CellKeeps(c.mat) / dt);
 
     /// Dynamos first, accumulators fill the gap or take the rest, each as fast as it can. A dynamo brakes its wheel only as
     /// hard as it is asked to.
@@ -282,7 +284,7 @@ public partial class PowerSystem
                     w.watts = (float)Out(nodeOf[w]);
                     n.made += w.watts;
                     float load = w.could > 0f ? Mathf.Clamp01(w.watts / w.could) : 0f, part = Part(w);
-                    if (!w.held) w.drag = sim.Wheels.Friction * Brake * part * part * load;
+                    if (!w.held) w.drag = sim.Wheels.Friction * Brake * part * part * load / WheelSystem.MakeOf(w.mat).weight;
                     w.dynamoLoad = load;
                 }
                 foreach (var t in n.winds) n.made += t.wind.watts = (float)Out(nodeOf[t]);
@@ -298,7 +300,7 @@ public partial class PowerSystem
                 var k = nodeOf[c];
                 if (CellLevel(c.mat) != n.level) { n.used += (float)k.g * k.u * k.u; continue; }
                 c.flow = (float)(k.g * k.u * k.u - Out(k));
-                c.charge = Mathf.Clamp(c.charge + c.flow * dt, 0f, Mathf.Max(c.charge, RoomOf(c.mat)));
+                c.charge = Mathf.Clamp(c.charge + c.flow * (c.flow > 0f ? CellKeeps(c.mat) : 1f) * dt, 0f, Mathf.Max(c.charge, RoomOf(c.mat)));
             }
             g.made += n.made; g.used += n.used;
         }
@@ -353,6 +355,7 @@ public partial class PowerSystem
             if (tell && load > NearLimit && w.heat < 1f)
                 Alerts.Trouble(Alerts.Kind.Wire, Alerts.Level.Yellow, load > 1f ? "Провод перегружен и скоро расплавится" : "Провод на пределе", Alerts.Spot(At(w, 0.5f), 12f), "wire");
             if (w.heat < 1f) continue;
+            Alerts.Melts("wire");
             if (tell) Alerts.Trouble(Alerts.Kind.Wire, Alerts.Level.Red, $"Плавится провод: {Amps(w.amps)} из {Amps(MetalOf(w.mat).amps)}", Alerts.Spot(At(w, 0.5f), 12f), "wiremelt");
             Melt(w, Mathf.Clamp(load * load, 1f, 4f) * dt / MeltSeconds * Body.Spare);
         }
@@ -361,6 +364,7 @@ public partial class PowerSystem
             float load = Mathf.Abs(t.watts) / WattsOf(t.m.mat);
             t.heat = Mathf.Min(1.05f, Warm(t.heat, load, dt));
             if (tell && load > 1.02f) Alerts.Trouble(Alerts.Kind.Wire, t.heat < 1f ? Alerts.Level.Yellow : Alerts.Level.Red, t.heat < 1f ? "Трансформатор перегружен" : "Трансформатор плавится от перегрузки", t.m.WorldRect);
+            if (t.heat >= 1f) Alerts.Melts("trafo");
             if (t.heat >= 1f) Scorch(t.m.Center, t.m.Size, t.m.mat);
         }
         foreach (var n in Nets) foreach (var s in n.switches) if (s.limit > 0f)
@@ -392,8 +396,15 @@ public partial class PowerSystem
                 p.cook += dt;
                 if (p.cook > 5f) { Pipes.BurnPump(p, $"{LevelText(level)} вместо {LevelText(made)}"); return; }
                 break;
+            case Tube t:
+                if (!Tubes.List.Contains(t)) return;
+                where = t.from.WorldRect; name = "Пневмотруба";
+                t.cook += dt;
+                if (t.cook > 5f) { Tubes.Burn(t, $"{LevelText(level)} вместо {LevelText(made)}"); return; }
+                break;
             default: return;
         }
+        Alerts.Melts("volts");
         if (tell) Alerts.Trouble(Alerts.Kind.Wire, Alerts.Level.Red, $"{name}: {LevelText(level)} вместо {LevelText(made)}, плавится", where, "volts");
     }
 

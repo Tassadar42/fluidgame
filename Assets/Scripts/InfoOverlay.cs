@@ -104,12 +104,6 @@ public class InfoOverlay
         }
         else if (m.kind == MachineKind.Splitter)
             for (int l = 0; l < 2; l++) Beside(new Card().Text(l == 0 ? "I" : "II").Filter(m.ports[1 + l].mask & MachineSystem.ItemsMask, MachineSystem.StorageItems), m.ports[1 + l], l == 0 ? 1 : -1);
-        else if (m.doser != null)
-        {
-            var c = new Card();
-            foreach (int want in m.doser.want) if (want != 0) c.Icon(want, ""); else c.Text("?");
-            Put(c, whole, 0, 1);
-        }
         else if (m.crusher != null)
         {
             // what it is at now, or what lies ready
@@ -134,6 +128,7 @@ public class InfoOverlay
             c.Row().Text($"выстрел: {machines.Market.Timer}");
             Put(c, whole, 0, 0);
         }
+        else if (m.forester != null) { var c = new Card().Icon(Mat.Sapling, $"{m.stock[Mat.Sapling]}/{MachineSystem.ForesterRoom}"); if (m.forester.HeapTotal > 0) c.Icon(Mat.Logs, $"{m.forester.HeapTotal}"); Put(c, whole, 0, 1); }
         else if (m.kind == MachineKind.Planter) { var c = new Card().Icon(Mat.Sapling, $"{m.stock[Mat.Sapling]}/{MachineSystem.SaplingRoom}"); if (m.Price.feed > 1f) c.Icon(Mat.Ash, $"{m.stock[Mat.Ash]}/{MachineSystem.SaplingRoom}"); Put(c, whole, 0, 1); }
     }
 

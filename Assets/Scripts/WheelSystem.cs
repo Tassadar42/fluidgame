@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Unity.Collections;
@@ -45,6 +46,19 @@ public partial class WheelSystem
     // a strong one gives several times the current of a plain wheel of that size (a dynamo's rating follows the inertia).
     public const int BigRows = 4, BigBlades = 8;
     public static float BigHeavy = 4.5f, BigPush = 3.3f, BigStiff = 16f;
+    /// What a wheel can be made of. weight: how hard it is to spin up, catch: how much of the flow its blades catch, both
+    /// against a wooden one. Thin light blades catch more; the brake of a dynamo does not know what the wheel is of.
+    public class Make { public int mat; public float weight = 1f, push = 1f, current = 1f; public string say; }     // current: what a dynamo on it gives from the same flow, measured (-bigtest makes)
+    public static readonly Make[] Makes =
+    {
+        new Make { mat = Mat.Wood, say = "средняя по весу, но горит: для воды" },
+        new Make { mat = Mat.Stone, weight = 2f, push = 0.8f, current = 0.65f, say = "тяжёлая и медленная, зато не горит и не плавится: для лавы и огня" },
+        new Make { mat = Mat.Copper, weight = 0.7f, push = 1.15f, current = 1.2f, say = "лёгкая, не горит, но плавится: для пара и горячей воды" },
+        new Make { mat = Mat.Aluminium, weight = 0.45f, push = 1.35f, current = 1.5f, say = "самая лёгкая и быстрая, но плавится раньше всех: для пара" },
+    };
+    static readonly Make Plain = new Make();       // other metals: big wheels, old worlds
+    public static Make MakeOf(int mat) => Array.Find(Makes, m => m.mat == mat) ?? Plain;
+
     public readonly List<Wheel> List = new List<Wheel>();
     public float MassScale = 0.1f;
     public float Friction = 0.1f;        // viscous, 1/s
@@ -67,7 +81,7 @@ public partial class WheelSystem
 
     public static float HubOf(float radius) => Mathf.Max(3f, radius * 0.12f);
 
-    /// As WheelK reckons it.
+    /// As WheelK reckons it, for a wooden one: what it can feed goes by its size, not by its make.
     public float Inertia(Wheel w) => Mathf.Max(1f, MassScale * w.blades * 2f * w.halfThick * (w.radius * w.radius * w.radius - w.hub * w.hub * w.hub) / 3f * 0.25f) * (w.Big ? BigHeavy : 1f);
 
     public List<Wheel> RemoveNear(Vector2 p, float r)
@@ -92,7 +106,7 @@ public partial class WheelSystem
                 center = w.center, angle = w.angle, omega = w.omega,
                 radius = w.radius, hub = w.hub, halfThick = w.halfThick, bladeCount = w.blades,
                 mat = w.mat, sectorCap = mats[w.mat].heatCap * w.Area / (FluidSim.Cube * FluidSim.Cube) / Sectors,
-                rows = w.rows, heavy = w.Big ? BigHeavy : 1f, push = w.Big ? BigPush : 1f, stiff = w.Big ? BigStiff : 1f,
+                rows = w.rows, heavy = (w.Big ? BigHeavy : 1f) * MakeOf(w.mat).weight, push = (w.Big ? BigPush : 1f) * MakeOf(w.mat).push, stiff = w.Big ? BigStiff : 1f,
             };
         }
         buf.SetData(gpu);

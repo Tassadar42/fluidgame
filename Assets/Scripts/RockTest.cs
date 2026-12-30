@@ -16,7 +16,7 @@ public partial class SandboxApp
         yield return Ticks(0.5f);
         ForgetWorld(); sim.Clear(); weather.Reset();
         int[] rocks = { Mat.Stone, Mat.Slate, Mat.Basalt, Mat.Granite, Mat.Quartzite, Mat.Obsidian };
-        int[] metals = { Mat.Wood, Mat.Copper, Mat.Bronze, Mat.Metal, Mat.Steel };
+        int[] metals = { Mat.Wood, Mat.Copper, Mat.Metal, Mat.Steel };
         void Fill(int x, int y, int w, int h, int mat, bool natural = false) => sim.FillRect(new RectInt((X0 + x) * C, (Y0 + y) * C, w * C, h * C), mat, natural);
         Vector2 At(float x, float y) => new Vector2(X0 + x, Y0 + y) * C;
 
@@ -44,7 +44,7 @@ public partial class SandboxApp
         LookAt(At(78, 18), 5f);
         string pick = "";
         int spotAt = 2;
-        foreach (string node in new[] { null, "bronze", "iron", "steel" })
+        foreach (string node in new[] { null, "iron", "steel" })
         {
             if (node != null) ups.Find(node).level = 1;
             spotAt += 5;

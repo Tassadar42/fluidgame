@@ -15,6 +15,8 @@ public partial class SandboxApp
     float jetFlow = 8f, jetWheel = 40f;        // cubes a second; radius
 
     /// The engine with accumulators that never get full: what it gives under full load.
+    void Shoot(string name) => ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, $"{name}.png"));
+
     IEnumerator EngineRun()
     {
         yield return Ticks(2f);
@@ -87,7 +89,7 @@ public partial class SandboxApp
         float q0 = cell.charge; double m0 = power.Made, u0 = power.Used + power.Lost;
         yield return Ticks(10f);
         float loaded = wheel.Rpm;
-        powerLog += $" rpm={loaded:0.0} watts={wheel.watts:0} balance={(cell.charge - q0) / System.Math.Max(1e-3, power.Made - m0 - (power.Used + power.Lost - u0)):0.000} lost={power.Nets[0].lost:0.0}";
+        powerLog += $" rpm={loaded:0.0} watts={wheel.watts:0} balance={(cell.charge - q0) / PowerSystem.CellKeeps(cell.mat) / System.Math.Max(1e-3, power.Made - m0 - (power.Used + power.Lost - u0)):0.000} lost={power.Nets[0].lost:0.0}";
         Shoot("power_run");
         // full: nobody needs current, the wheel turns freely
         cell.charge = PowerSystem.CellRoom;

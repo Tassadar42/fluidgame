@@ -34,15 +34,17 @@ public partial class SandboxApp
                 }
                 return $"{far}/{deep}";
             }
-            string ores = $"cu={Near(Mat.Copper, out int cuFar, out int cuDeep)} sn={Near(Mat.Tin, out int snFar, out _)} coal={Near(Mat.Coal, out int coFar, out _)} al={Near(Mat.BauxiteVein, out int alFar, out _)}";
+            string ores = $"cu={Near(Mat.Copper, out int cuFar, out int cuDeep)} fe={Near(Mat.IronVein, out int feFar, out int feDeep)} coal={Near(Mat.Coal, out int coFar, out int coDeep)} al={Near(Mat.BauxiteVein, out int alFar, out _)}";
             int trees = 0;
             for (int x = home - 200; x < home + 200; x++) if (w.mats[(w.top[x] + 1) * W + x] == Mat.Wood) trees++;
             int lakes = w.LakeList.Count, lake = lakes == 0 ? 9999 : w.LakeList.Min(l => Mathf.Min(Mathf.Abs(l.x0 - home), Mathf.Abs(l.x1 - home)));
+            // one of them has to be on the land the game begins with, clear of the flat ground in its middle
+            var own = w.LakeList.Find(l => l.x0 > Land.HomeFrom && l.x1 < Land.HomeTo && (l.x1 < home - 130 || l.x0 > home + 130) && l.level - l.bed >= WorldConfig.Current.lakes.minDepth - 3);
             int oil = w.DepositList.Count(d => d.liquid == Mat.Oil), water = w.DepositList.Count(d => d.liquid == Mat.Water);
-            string why = (cuFar > 150 || cuDeep > 60 ? " медь" : "") + (snFar > 400 ? " олово" : "") + (coFar > 400 ? " уголь" : "") + (alFar > 600 ? " боксит" : "") + (trees < 8 ? " деревья" : "")
-                + (lakes < WorldConfig.Current.lakes.count ? " озёра" : "") + (lake > 700 ? " вода" : "") + (oil == 0 || water == 0 ? " залежи" : "") + (w.LavaList.Count < WorldConfig.Current.lava.count ? " лава" : "");
+            string why = (cuFar > 150 || cuDeep > 60 ? " медь" : "") + (feFar > 400 ? " железо" : "") + (coFar > 400 ? " уголь" : "") + (alFar > 600 ? " боксит" : "") + (trees < 8 ? " деревья" : "")
+                + (lakes < WorldConfig.Current.lakes.count ? " озёра" : "") + (own == null ? " своё озеро" : "") + (oil == 0 || water == 0 ? " залежи" : "") + (w.LavaList.Count < WorldConfig.Current.lava.count ? " лава" : "");
             if (why != "") bad++;
-            lines.Add($"seed={seed} {ores} treeCubes={trees} lakes={lakes}@{lake} springs={w.SpringList.Count} oil={oil} water={water} lava={w.LavaList.Count} ms={ms}{(why == "" ? "" : " BAD:" + why)}");
+            lines.Add($"seed={seed} {ores} treeCubes={trees} lakes={lakes}@{lake} own={(own == null ? "-" : $"{own.x0 - home}..{own.x1 - home}x{own.level - own.bed}")} springs={w.SpringList.Count} oil={oil} water={water} lava={w.LavaList.Count} ms={ms}{(why == "" ? "" : " BAD:" + why)}");
         }
         lines.Add($"bad={bad} of {count}");
         Directory.CreateDirectory(dir);

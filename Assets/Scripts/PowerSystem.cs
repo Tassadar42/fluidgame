@@ -93,6 +93,7 @@ public partial class PowerSystem
     const float HoldDrag = 30f;                                  // of a turbine a signal holds: it stands within a moment
     const float LowCharge = 0.15f;                               // of all accumulators of a net: time to say so
     public Func<bool> Free = () => false;                        // everything runs without current
+    public TubeSystem Tubes;                                     // a wire holds anywhere along them
     public PipeSystem Pipes;                                     // its pumps need current
     public double Made, Used;                                    // joules since the start (tests)
 
@@ -128,6 +129,7 @@ public partial class PowerSystem
         Terminal { owner: Switch s } t => SwitchClamp(s.pole.pos, t.side),
         Terminal { owner: Machine m } t => TrafoClamp(m.origin, m.mirrored, t.side),
         PipeSystem.Pump u => PipeSystem.Clamp(u.at),
+        Tube t => Tube.Mid(t.points[0]),
         _ => null,
     };
 
@@ -140,6 +142,7 @@ public partial class PowerSystem
         Terminal { owner: Switch s } => Poles.Contains(s.pole),
         Terminal { owner: Machine m } => machines.List.Contains(m),
         PipeSystem.Pump u => Pipes.Pumps.Contains(u),
+        Tube t => Tubes.List.Contains(t),
         _ => false,
     });
 
@@ -159,13 +162,14 @@ public partial class PowerSystem
         }
         foreach (var d in drills.List) if (ClampOf(d) is Vector2 v) yield return (d, v);
         foreach (var u in Pipes.Pumps) yield return (u, PipeSystem.Clamp(u.at));
+        foreach (var t in Tubes.List) foreach (var q in t.points) yield return (t, Tube.Mid(q));
     }
 
     /// What has its clamp exactly here.
     public object OwnerAt(Vector2 clamp)
     {
         foreach (var (o, at) in Clamps()) if ((at - clamp).sqrMagnitude < 0.5f) return o;
-        return null;
+        return Tubes.List.Find(t => t.On(clamp));
     }
 
     /// The thing the cursor means: the one it is over, else the nearest clamp within a few cubes.
@@ -178,6 +182,12 @@ public partial class PowerSystem
             float d = Vector2.Distance(at, world);
             if (Over(o, world)) d *= 0.05f;
             if (d < least) { least = d; best = (o, at); }
+        }
+        foreach (var t in Tubes.List)
+        {
+            var (cube, far) = t.Nearest(world);
+            float d = far < 1.6f ? 0.6f + 0.2f * far : far * C;        // over it; what hangs in front of it goes first
+            if (d < least) { least = d; best = (t, Tube.Mid(cube)); }
         }
         return best;
     }
@@ -241,6 +251,17 @@ public partial class PowerSystem
 
     /// Ingots that are still in it: what has dripped off is gone.
     public static int Kept(Wire w) => Mathf.FloorToInt(WirePrice(w.from, w.to) * (1f - w.lost) + 1e-3f);
+
+    /// A tube laid anew: its wires hold on where it still runs.
+    public void Rewire(Tube old, Tube now)
+    {
+        foreach (var w in Wires)
+        {
+            if (w.a == old && now.On(w.from)) w.a = now;
+            if (w.b == old && now.On(w.to)) w.b = now;
+        }
+        dirty = true;
+    }
 
     /// Wires whose thing is gone fall off, their metal comes back.
     void Check()
@@ -316,6 +337,7 @@ public partial class PowerSystem
         foreach (var d in drills.List) d.Power = alone;
         foreach (var m in machines.List) { m.Power = alone; m.flow = 0f; if (m.wind != null) m.wind.watts = 0f; if (m.trafo != null) m.trafo.watts = m.trafo.loss = 0f; }
         foreach (var u in Pipes.Pumps) u.Power = alone;
+        foreach (var t in Tubes.List) t.Power = alone;
         foreach (var w in sim.Wheels.List) { w.watts = w.could = 0f; w.drag = w.held ? HoldDrag : 0f; }
         SetLevels(rebuilt);
         foreach (var g in Grids)
@@ -447,6 +469,7 @@ public partial class PowerSystem
         foreach (var d in drills.List) if (Starves(d, d.Price)) DrawBolt(DrillClamp(d.pos, d.w));
         foreach (var m in machines.List) if (Starves(m, m.Price)) DrawBolt(m.Center);
         foreach (var u in Pipes.Pumps) if (Starves(u, null)) DrawBolt((Vector2)u.at * C);
+        foreach (var t in Tubes.List) if (t.stands) DrawBolt(t.At(t.Length * 0.5f));
     }
 
     /// What only gets faster from current is left in peace until somebody has wired it.
@@ -568,6 +591,7 @@ public partial class PowerSystem
             else if (m.Price.watts > 0f) Tag(m.Center, Takes(m, m.Price), NetOf(m) == null && m.Price.boost > 1f ? idle : Of(m), 0f);
         }
         foreach (var u in Pipes.Pumps) Tag(PipeSystem.Clamp(u.at), Takes(u, null), Of(u), 14f);
+        foreach (var t in Tubes.List) Tag(t.At(t.Length * 0.5f), Takes(t, null), Of(t), 14f);
         foreach (var p in Poles) if (p.sw != null) Tag(SwitchClamp(p.pos, 0) + new Vector2((SwitchW * 0.5f - 0.4f) * C, 0f), p.sw.Closed ? Amps(p.sw.amps) : p.sw.tripped ? "сработал" : "разомкнут", p.sw.Closed ? Fine : none, -14f);
         foreach (var w in Wires)
         {

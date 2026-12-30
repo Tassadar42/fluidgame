@@ -372,6 +372,42 @@ float3 ACES(float3 x)
     return saturate((x * (a * x + b)) / (x * (c * x + d) + e));
 }
 
+// ---------------------------------------------------------------- steam and walls
+bool WallCube(int2 q) { return !InCubes(q) || CellMat[CubeIndex(q)] != 0; }
+
+// Whether steam in the open cube q shows in the cube d (up to 3) away from it: not through a wall, however thin, nor between two
+// cubes that touch by their corners.
+bool Reaches(int2 q, int2 d)
+{
+    int n = max(abs(d.x), abs(d.y));
+    int2 was = q;
+    for (int k = 1; k <= n; k++)
+    {
+        int2 now = q + int2(round(float2(d) * k / n));
+        if (WallCube(now) || (now.x != was.x && now.y != was.y && WallCube(int2(now.x, was.y)) && WallCube(int2(was.x, now.y)))) return false;
+        was = now;
+    }
+    return true;
+}
+
+// The gas at a point of the field (in texels) for one who stands in the open texel `own`: what lies behind a wall counts as if it was
+// like here. `shift`: from a texel to its cube.
+float4 GasOpen(Texture2D<float4> tex, float2 at, int2 own, int2 shift, int2 size)
+{
+    float2 f = at - 0.5;
+    int2 b = int2(floor(f));
+    f -= float2(b);
+    float4 mine = tex[own], sum = 0;
+    for (int k = 0; k < 4; k++)
+    {
+        int2 o = int2(k & 1, k >> 1), n = clamp(b + o, int2(0, 0), size - 1), d = n - own;
+        float w = (o.x ? f.x : 1.0 - f.x) * (o.y ? f.y : 1.0 - f.y);
+        if (w <= 0.0) continue;
+        sum += w * (any(d != 0) && all(abs(d) <= 3) && Reaches(own + shift, d) ? tex[n] : mine);
+    }
+    return sum;
+}
+
 // ---------------------------------------------------------------- particle fields
 [numthreads(256, 1, 1)]
 void Splat(uint3 tid : SV_DispatchThreadID)
@@ -391,13 +427,14 @@ void Splat(uint3 tid : SV_DispatchThreadID)
         // steam is white; of a gas with a colour goes along what it takes from white, so that a mixture has the colours mixed
         float3 dye = max(max(m.color.r, m.color.g), m.color.b) - m.color.rgb;
         bool dyed = any(dye > 0.1);
+        int2 home = int2(floor(p.pos * 0.5)), shift = FieldOrigin >> 1;
         for (int gy = glo.y; gy <= ghi.y; gy++)
         for (int gx = glo.x; gx <= ghi.x; gx++)
         {
             if (gx < 0 || gy < 0 || gx >= GasW || gy >= GasH) continue;
             float2 d = float2(gx, gy) + 0.5 - gp;
             float q = 1.0 - dot(d, d) * ginv;
-            if (q <= 0) continue;
+            if (q <= 0 || !Reaches(home, int2(gx, gy) + shift - home)) continue;
             int at = (gy * GasW + gx) * 4;
             InterlockedAdd(AccGas[at], (int)(q * q * FPW));
             [branch] if (dyed) for (int k = 0; k < 3; k++) InterlockedAdd(AccGas[at + 1 + k], (int)(q * q * dye[k] * FPW));
@@ -536,24 +573,36 @@ void GasSmooth(uint3 tid : SV_DispatchThreadID)
     int2 t = int2(tid.xy), o;
     bool was = WasThere(t, o);
     if (was && GasMix <= 0.0) { GasTex[t] = GasOldR[o]; return; }
-    float4 s = 0;
-    float ws = 0;
-    for (int y = -2; y <= 2; y++)
-    for (int x = -2; x <= 2; x++)
+    if (GasRawR[t].x < 0.0) { GasTex[t] = 0; return; }
+    int2 shift = FieldOrigin >> 1, last = int2(GasW, GasH) - 1;
+    float most = 0;
+    int x, y;
+    for (y = -2; y <= 2; y++) for (x = -2; x <= 2; x++) most = max(most, GasRawR[clamp(t + int2(x, y), int2(0, 0), last)].x);
+    float4 d = 0;
+    [branch] if (most > 0.0)
     {
-        int2 n = clamp(t + int2(x, y), int2(0, 0), int2(GasW - 1, GasH - 1));
-        float4 r = GasRawR[n];
-        float w = r.x < 0.0 ? 0.0 : exp(-(x * x + y * y) / 2.5);
-        s += r * w;
-        ws += w;
+        float4 s = 0;
+        float ws = 0;
+        for (y = -2; y <= 2; y++)
+        for (x = -2; x <= 2; x++)
+        {
+            int2 n = clamp(t + int2(x, y), int2(0, 0), last);
+            float4 r = GasRawR[n];
+            if (r.x < 0.0 || !Reaches(t + shift, n - t)) continue;
+            float w = exp(-(x * x + y * y) / 2.5);
+            s += r * w;
+            ws += w;
+        }
+        d = s / ws;                          // the mean over the open cubes on this side of the walls: steam does not fade along them
     }
-    float4 d = ws > 0.0 ? s / ws : 0.0;      // the mean over open cubes: steam does not fade along walls
     if (was)
     {
         // the old steam is looked up where it came from, so a fast plume stays sharp
         float4 air = AirTexR[t];
         float2 from = float2(o) + 0.5 - (air.w > 0.05 ? air.xy / air.w : 0.0) * GasStep;
-        d = lerp(GasOldR.SampleLevel(sampler_linear_clamp, OldUV(from), 0), d, GasMix);
+        float4 old = GasOldR.SampleLevel(sampler_linear_clamp, OldUV(from), 0);
+        [branch] if (old.x > 0.0) old = GasOpen(GasOldR, from, o, shift - GasShift, GasOldSize);
+        d = lerp(old, d, GasMix);
     }
     GasTex[t] = d.x < 0.01 ? 0.0 : d;
 }
@@ -727,7 +776,7 @@ void LightStep(uint3 tid : SV_DispatchThreadID)
 // ---------------------------------------------------------------- scene pass (opaque world)
 // One 16 px design grid per cube. Broad facets span cube boundaries.
 // Only exposed edges receive ink; details fade before they alias at distant zoom.
-bool IsIngot(uint m) { return (m >= MAT_IRON_INGOT && m <= MAT_BRONZE_INGOT) || m == MAT_STEEL_INGOT || m == MAT_GOLD_INGOT || m == MAT_GLASS_INGOT || m == MAT_ALUMINIUM_INGOT; }
+bool IsIngot(uint m) { return m == MAT_IRON_INGOT || m == MAT_COPPER_INGOT || m == MAT_STEEL_INGOT || m == MAT_GOLD_INGOT || m == MAT_GLASS_INGOT || m == MAT_ALUMINIUM_INGOT; }
 // Staggered, clipped stone faces and short inclusions in soil.
 // One hash per stamp controls its cut, position and tone. No height-field normals.
 float Strata(float2 w, bool soil)
@@ -820,10 +869,10 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
         if (built) baseColor *= float3(1.26,1.34,1.22) * (uv.y < 0.075 ? 0.68 : uv.y > 0.88 ? 1.12 : 1);
         return baseColor * lerp(1.0,k,detail);
     }
-    if ((!built && (m == MAT_COPPER || m == MAT_TIN || m == MAT_IRON_VEIN || m == MAT_GOLD_VEIN || m == MAT_COAL || m == MAT_BAUXITE_VEIN || m == MAT_URANIUM_VEIN)) ||
+    if ((!built && (m == MAT_COPPER || m == MAT_IRON_VEIN || m == MAT_GOLD_VEIN || m == MAT_COAL || m == MAT_BAUXITE_VEIN || m == MAT_URANIUM_VEIN)) ||
         m == MAT_LEAVES || m == MAT_LITTER || m == MAT_SAND || m == MAT_ASH ||
         IsRubble(m) || m == MAT_LOOSE_DIRT ||
-        m == MAT_COPPER_ORE || m == MAT_TIN_ORE || m == MAT_IRON_ORE || m == MAT_GOLD_ORE || m == MAT_BRONZE_SCRAP || m == MAT_STEEL_SCRAP || m == MAT_COAL_LUMP || m == MAT_CHARCOAL ||
+        m == MAT_COPPER_ORE || m == MAT_IRON_ORE || m == MAT_GOLD_ORE || m == MAT_STEEL_SCRAP || m == MAT_COAL_LUMP || m == MAT_CHARCOAL ||
         m == MAT_COKE || m == MAT_GRAPHITE || m == MAT_PLASTIC || m == MAT_BAUXITE || m == MAT_URANIUM_ORE || m == MAT_URANIUM || m == MAT_SPENT_FUEL)
     {
         int2 at = int2(floor(w * 8.0)) & 63;
@@ -857,7 +906,7 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
         paint = baseColor * (y < 0.16 || x < 0.06 ? 0.65 : y > 0.76 ? 1.18 : 0.95);
         if (board && abs(y-0.53)<0.11 && frac(x+floor(uv.y*3)*0.38)<0.4) paint *= 0.88;
     }
-    else if (built && (m == MAT_STONE || m == MAT_BASALT || m <= MAT_BRONZE || m == MAT_STEEL || m == MAT_TIN || IsDeepRock(m)))
+    else if (built && (m == MAT_STONE || m == MAT_BASALT || m == MAT_METAL || m == MAT_COPPER || m == MAT_STEEL || IsDeepRock(m)))
     {
         // Dressed faces are one build tile wide, not one simulation cell.
         float2 d = min(tile, 1.0 - tile);
@@ -886,7 +935,7 @@ int ValveCubes(int2 c, int2 dir, uint f)
 float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, float Ambient)
 {
     MatProps mp = Mats[m];
-    bool metallic = (m == MAT_METAL || m == MAT_COPPER || m == MAT_TIN || m == MAT_BRONZE || m == MAT_STEEL || m == MAT_ALUMINIUM);
+    bool metallic = (m == MAT_METAL || m == MAT_COPPER || m == MAT_STEEL || m == MAT_ALUMINIUM);
     uint cf = InGrid(c) ? CellFlags[CellIndex(c)] : 0u;
     bool shiny = (metallic && (cf & CELL_BUILT) != 0u) || IsIngot(m) || m == MAT_GLASS;
     int slope = InGrid(c) ? SlopeOf(c >> 1) : 0;
@@ -1362,6 +1411,16 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
     float4 tt = TempTexR.SampleLevel(sampler_linear_clamp, fuv, 0);
     float4 air = m == 0 && inside ? AirAt(world) : float4(0, 0, AMBIENT_T, 0);
     float4 gas4 = GasTexR.SampleLevel(sampler_linear_clamp, GasUV(world), 0);
+    float2 gasAt = (world - float2(FieldOrigin)) * 0.5;
+    int2 gasOwn = int2(floor(gasAt));
+    [branch] if (gas4.x > 0.0 && inside)
+    {
+        // beside the edge of a slope one looks past its cube at what is on that side
+        float2 off = gasAt - float2(gasOwn) - 0.5;
+        if (WallCube(c >> 1)) gasOwn += abs(off.x) > abs(off.y) ? int2(off.x > 0 ? 1 : -1, 0) : int2(0, off.y > 0 ? 1 : -1);
+        gasOwn = clamp(gasOwn, int2(0, 0), int2(GasW, GasH) - 1);
+        gas4 = WallCube(gasOwn + (FieldOrigin >> 1)) ? 0.0 : GasOpen(GasTexR, gasAt, gasOwn, FieldOrigin >> 1, int2(GasW, GasH));
+    }
     float gasD = gas4.x;
     float2 wn; float wt; uint wm;
     float wheel = WheelShade(world, wn, wt, wm);
@@ -1509,13 +1568,14 @@ void FinalPass(uint3 tid : SV_DispatchThreadID)
 
     if (fog > 0.001)
     {
-        float2 gt = GasInv;
-        float2 guv = GasUV(world);
-        float gl = GasTexR.SampleLevel(sampler_linear_clamp, guv - float2(gt.x, 0), 0).x;
-        float gr = GasTexR.SampleLevel(sampler_linear_clamp, guv + float2(gt.x, 0), 0).x;
-        float gd = GasTexR.SampleLevel(sampler_linear_clamp, guv - float2(0, gt.y), 0).x;
-        float gu = GasTexR.SampleLevel(sampler_linear_clamp, guv + float2(0, gt.y), 0).x;
-        float2 gg = float2(gr - gl, gu - gd);
+        float side[4];
+        for (int k = 0; k < 4; k++)          // beyond a wall it goes on as here: no relief along walls
+        {
+            int2 to = N4[k], n = clamp(gasOwn + to, int2(0, 0), int2(GasW, GasH) - 1);
+            side[k] = WallCube(n + (FieldOrigin >> 1)) ? gasD : GasOpen(GasTexR, gasAt + float2(to), n, FieldOrigin >> 1, int2(GasW, GasH)).x;
+        }
+        float2 gg = 0;
+        for (int j = 0; j < 4; j++) gg += float2(N4[j]) * side[j];
         float2 gn = -gg / (length(gg) + 0.5 + gasD * 0.12);        // relief at the edge of a cloud, not inside of it
         float2 ld = LightDir(world);
         float lit = saturate(0.5 + dot(gn, normalize(float2(-0.3, 1.0))) * 0.3 + dot(gn, ld) * 0.35);

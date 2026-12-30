@@ -23,7 +23,7 @@ public partial class FluidSim
     public int[] OriginSurface { get; private set; }
     public WorldConfig.Ground OriginGround { get; private set; }
 
-    ComputeBuffer TileHash, SnapOut, SnapCount, SnapParts;
+    ComputeBuffer OriginBuf, TileHash, SnapOut, SnapCount, SnapParts;
     int kHashTiles, kSnapTiles, kSnapParts, kUnsnap;
 
     void InitSnap()
@@ -34,6 +34,8 @@ public partial class FluidSim
         kUnsnap = cs.FindKernel("UnsnapTilesK");
         foreach (int k in new[] { kHashTiles, kSnapTiles, kSnapParts, kUnsnap }) BindAll(k);
         TileHash = new ComputeBuffer(Tiles, 4);
+        OriginBuf = new ComputeBuffer(CubesW * CubesH / 4, 4);
+        cs.SetBuffer(kSight, "OriginMatR", OriginBuf);
         SnapCount = new ComputeBuffer(2, 4);
         cs.SetBuffer(kHashTiles, "TileHash", TileHash);
         cs.SetBuffer(kSnapTiles, "TileHashR", TileHash);
@@ -41,12 +43,25 @@ public partial class FluidSim
         cs.SetBuffer(kSnapParts, "SnapCount", SnapCount);
     }
 
-    void DisposeSnap() { TileHash?.Release(); SnapOut?.Release(); SnapCount?.Release(); SnapParts?.Release(); }
+    void DisposeSnap() { OriginBuf?.Release(); TileHash?.Release(); SnapOut?.Release(); SnapCount?.Release(); SnapParts?.Release(); }
 
     void SetOrigin(uint[] mats, uint[] flags, int[] surface, WorldConfig.Ground ground)
     {
         OriginMats = mats; OriginFlags = flags; OriginSurface = surface; OriginGround = ground;
         cs.Dispatch(kHashTiles, TilesW, TilesH, 1);
+        var packed = new uint[CubesW * CubesH / 4];
+        if (mats != null) for (int i = 0; i < mats.Length; i++) packed[i >> 2] |= mats[i] << ((i & 3) * 8);
+        OriginBuf.SetData(packed);
+    }
+
+    /// Autotest: rock laid by a test in an empty world counts as the ground the world was made with, or it would not keep the light (SightK).
+    public void TestGround(int mat, params RectInt[] cubes)
+    {
+        var packed = new uint[CubesW * CubesH / 4];
+        foreach (var r in cubes)
+            for (int y = r.yMin; y < r.yMax; y++)
+                for (int x = r.xMin; x < r.xMax; x++) { int i = y * CubesW + x; packed[i >> 2] |= (uint)mat << ((i & 3) * 8); }
+        OriginBuf.SetData(packed);
     }
 
     /// Makes room for a snapshot, a frame before it is taken; false: it was not there yet.

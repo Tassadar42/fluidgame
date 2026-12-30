@@ -93,6 +93,7 @@ public partial class SignalSystem
     readonly ValveSystem valves;
     readonly PipeSystem pipes;
     readonly LampSystem lamps;
+    public DoserSystem Dosers;
     public PowerSystem Power;           // its switches can be told, its wires looked at
     int tick = Every * 5 - 1;           // the first time everything is looked up
     int gen;
@@ -145,7 +146,7 @@ public partial class SignalSystem
     {
         var d = At(w);
         if (d != null) return d.Takes ? d : null;
-        return pipes.PumpAt(w) ?? (object)pipes.TapAt(w) ?? drills.At(w) ?? (object)machines.At(w) ?? valves.At(w) ?? (object)lamps.At(w)
+        return Dosers?.At(w) ?? (object)pipes.PumpAt(w) ?? pipes.TapAt(w) ?? drills.At(w) ?? (object)machines.At(w) ?? valves.At(w) ?? (object)lamps.At(w)
             ?? (object)sim.Wheels.List.Find(o => Vector2.Distance(o.center, w) < o.radius) ?? Power?.PoleAt(w)?.sw;
     }
 
@@ -164,6 +165,7 @@ public partial class SignalSystem
         ValveSystem.Valve v => valves.List.Contains(v),
         PipeSystem.Pump p => pipes.Pumps.Contains(p),
         PipeSystem.Tap t => pipes.Taps.Contains(t),
+        DoserSystem.Doser d => Dosers.List.Contains(d),
         LampSystem.Lamp l => lamps.List.Contains(l),
         WheelSystem.Wheel w => sim.Wheels.List.Contains(w),
         PowerSystem.Switch s => Power.Poles.Contains(s.pole),
@@ -180,6 +182,7 @@ public partial class SignalSystem
         ValveSystem.Valve v => v.filter ? "Клапан с фильтром" : "Клапан",
         PipeSystem.Pump _ => "Насос",
         PipeSystem.Tap _ => "Вентиль",
+        DoserSystem.Doser _ => "Дозатор",
         LampSystem.Lamp _ => "Лампа",
         WheelSystem.Wheel big => big.Big ? "Большая турбина" : "Турбина",
         PowerSystem.Switch _ => "Выключатель",
@@ -193,6 +196,7 @@ public partial class SignalSystem
     {
         ValveSystem.Valve _ => off ? "закрывает" : "открывает",
         PipeSystem.Tap _ => off ? "закрывает" : "открывает",
+        DoserSystem.Doser _ => off ? "закрывает" : "открывает",
         Machine m when m.gate != null => off ? "закрывает" : "открывает",
         Machine m when m.drive != null => off ? "втягивает" : "выдвигает",
         WheelSystem.Wheel _ => off ? "тормозит" : "отпускает",
@@ -208,6 +212,7 @@ public partial class SignalSystem
         PipeSystem.Pump p => (Vector2)p.at * Cube,
         PipeSystem.Tap t => (Vector2)t.at * Cube,
         ValveSystem.Valve v => v.Center,
+        DoserSystem.Doser d => d.Head,
         LampSystem.Lamp l => l.Center,
         PowerSystem.Switch s => s.pole.Center,
         _ => clicked,
@@ -354,6 +359,7 @@ public partial class SignalSystem
             case PipeSystem.Pump p: p.Off = !works; break;
             case PipeSystem.Tap t: t.shut = !works; break;
             case ValveSystem.Valve v: valves.Shut(v, !works); break;
+            case DoserSystem.Doser d: Dosers.Switch(d, works); break;
             case LampSystem.Lamp l: lamps.Switch(l, works); break;
             case WheelSystem.Wheel w: w.held = !works; break;
             case PowerSystem.Switch s: Power.Tell(s, works); break;

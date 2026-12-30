@@ -44,6 +44,7 @@ public partial class MachineSystem
     /// The material of the cube drawn in a storage at a world point, 0: none there.
     public int GoodsAt(Machine m, Vector2 world)
     {
+        if (m?.forester != null) return HeapAt(m, world);
         if (m == null || m.kind != MachineKind.Storage) return 0;
         var q = BuildUI.CubeAt(world) - m.origin - new Vector2Int(N, N);
         return q.x < 0 || q.y < 0 || q.x >= ShelfW || q.y >= ShelfH ? 0 : ShelvesOf(m).cubes[q.y * ShelfW + q.x];
@@ -52,6 +53,7 @@ public partial class MachineSystem
     /// The hook takes up to n pieces out of one storage.
     public int TakeOut(Machine m, int mat, int n)
     {
+        if (m.forester != null) return TakeFromHeap(m, mat, n);
         int take = Mathf.Min(n, m.Ready(mat));
         m.stock[mat] -= take;
         return take;

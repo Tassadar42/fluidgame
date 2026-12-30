@@ -2,11 +2,11 @@ using System.Collections;
 using System.Linq;
 using UnityEngine;
 
-/// -alarmtest: what must not raise the fire alarm and what must. -floodtest: goods afloat over belts. Results: watchLog in
+/// -alarmtest [melt]: what must not raise the fire alarm (that of melting) and what must. -floodtest: goods afloat over belts. Results: watchLog in
 /// shots/log.txt, "done" last.
 public partial class SandboxApp
 {
-    bool alarmTest, floodTest;
+    bool alarmTest, alarmMelt, floodTest;
     string watchLog = "";
 
     IEnumerator AlarmRun()
@@ -21,6 +21,8 @@ public partial class SandboxApp
         Vector2 At(float x, float y) => new Vector2(X0 + x, Y0 + y) * C;
         void Burn(float x, float y, float r = 9f) { for (int k = 0; k < 14; k++) sim.Ignite(At(x, y), r); }
         Fill(-100, -10, 900, 10, Mat.Stone, true);
+
+        if (alarmMelt) { yield return MeltAlarm(); yield break; }
 
         // 1. a stove full of coal, a burning tree, a burner under a block of iron
         Fill(0, 0, 20, 2, Mat.Stone); Fill(0, 2, 2, 12, Mat.Stone); Fill(18, 2, 2, 12, Mat.Stone);
@@ -63,6 +65,47 @@ public partial class SandboxApp
             Fill((int)x - 20, 0, 60, 60, 0);
             yield return Ticks(5f);
             Say($"out={(Alerts.Live(Alerts.FireKey) ? 0 : 1)}");
+        }
+        GameClock.Speed = 1;
+        Say("done");
+    }
+
+    IEnumerator MeltAlarm()
+    {
+        const int C = FluidSim.Cube, X0 = 700, Y0 = 700;
+        var logi = BuildCatalog.Categories[6].items;
+        void Say(string s) { watchLog += (watchLog == "" ? "" : " ") + s; Debug.Log("watch " + s); }
+        void Fill(int x, int y, int w, int h, int mat) => sim.FillRect(new RectInt((X0 + x) * C, (Y0 + y) * C, w * C, h * C), mat, false);
+        Vector2 At(float x, float y) => new Vector2(X0 + x, Y0 + y) * C;
+        // the same as with fire, of metal; before it a wall that is hot, but far from melting
+        Fill(0, 0, 4, 16, Mat.Metal);
+        build.PlaceRun(new Run { a = new Vector2Int(X0 + 250, Y0 + 5), dx = 1, slope = 0, len = 16, flow = 1 }, logi[0], Mat.Copper);
+        machines.Add(MachineKind.Storage, new Vector2Int(X0 + 500, Y0), 0, Mat.Copper);
+        sim.Wheels.Add(At(620, 12), 16f, 6, Mat.Copper);
+        yield return Ticks(1.5f);
+        int early = watch.Melts;
+        for (int k = 0; k < 14; k++) sim.Ignite(At(2, 4), 9f, 1200f, 500f);
+        yield return Ticks(3f);
+        Say($"warm={watch.Melts - early}:{sim.MatMaxT[Mat.Metal]:0}");
+        foreach (var (name, x, y, temp) in new[] { ("wall", 1.5f, 6f, 2200f), ("belt", 256f, 5.5f, 1500f), ("storage", 501f, 4f, 1500f), ("wheel", 620f, 12f, 1700f) })
+        {
+            LookAt(At(x + (name == "belt" ? 400 : 12), 20), 4f);
+            GameClock.Speed = 3;
+            yield return Ticks(1.5f);
+            int melts = watch.Melts, slowed = watch.Slowed, seen = Alerts.History.Count, frame = Time.frameCount;
+            if (name == "wheel") Fill(608, 12, 24, 14, Mat.MoltenMetal);
+            while (watch.Melts == melts && Time.frameCount - frame < 900) { sim.Ignite(At(x, y), name == "wheel" ? 16f : 9f, temp, 400f); yield return null; }
+            float late = (Time.frameCount - frame) / 60f;
+            int speed = GameClock.Speed;
+            yield return Ticks(0.6f);
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, $"melt_{name}.png"));
+            string rows = string.Join("; ", Alerts.History.Skip(seen).Select(q => q.Text));
+            GameClock.Speed = 3;
+            yield return Ticks(4f);
+            Say($"melt_{name}: late={late:0.0} speed={speed}>{GameClock.Speed} times={watch.Melts - melts} slowed={watch.Slowed - slowed} \"{rows}\"");
+            Fill((int)x - 20, 0, 60, 60, 0);
+            yield return Ticks(5f);
+            Say($"over={(Alerts.Live("melts") ? 0 : 1)}");
         }
         GameClock.Speed = 1;
         Say("done");

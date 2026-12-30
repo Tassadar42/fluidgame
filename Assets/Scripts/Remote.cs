@@ -234,10 +234,10 @@ public partial class SandboxApp
     static readonly Dictionary<int, char> Signs = new Dictionary<int, char>
     {
         [Mat.Stone] = '#', [Mat.Basalt] = 'B', [Mat.Dirt] = 'd', [Mat.Wood] = 'W', [Mat.Leaves] = 'l', [Mat.Sand] = 's', [Mat.LooseDirt] = ',', [Mat.Gravel] = '.', [Mat.Logs] = 'L', [Mat.Litter] = '"',
-        [Mat.Copper] = 'C', [Mat.CopperOre] = 'c', [Mat.Tin] = 'T', [Mat.TinOre] = 't', [Mat.IronVein] = 'F', [Mat.IronOre] = 'f', [Mat.Coal] = 'K', [Mat.CoalLump] = 'k', [Mat.Charcoal] = 'h', [Mat.Ash] = 'a', [Mat.Planks] = 'p',
-        [Mat.GoldVein] = 'G', [Mat.GoldOre] = 'g', [Mat.Slate] = 'S', [Mat.Granite] = 'N', [Mat.Quartzite] = 'Q', [Mat.Obsidian] = 'O', [Mat.Metal] = 'M', [Mat.Bronze] = 'b', [Mat.Steel] = 'X', [Mat.Gold] = 'U', [Mat.Glass] = 'x',
+        [Mat.Copper] = 'C', [Mat.CopperOre] = 'c', [Mat.IronVein] = 'F', [Mat.IronOre] = 'f', [Mat.Coal] = 'K', [Mat.CoalLump] = 'k', [Mat.Charcoal] = 'h', [Mat.Ash] = 'a', [Mat.Planks] = 'p',
+        [Mat.GoldVein] = 'G', [Mat.GoldOre] = 'g', [Mat.Slate] = 'S', [Mat.Granite] = 'N', [Mat.Quartzite] = 'Q', [Mat.Obsidian] = 'O', [Mat.Metal] = 'M', [Mat.Steel] = 'X', [Mat.Gold] = 'U', [Mat.Glass] = 'x',
         [Mat.WaterSand] = 'w', [Mat.OilRock] = 'o', [Mat.Spring] = '^', [Mat.Sapling] = 'y', [Mat.BasaltGravel] = ':', [Mat.SlateRubble] = ':', [Mat.GraniteRubble] = ':', [Mat.QuartziteRubble] = ':', [Mat.ObsidianRubble] = ':',
-        [Mat.CopperIngot] = 'i', [Mat.TinIngot] = 'i', [Mat.BronzeIngot] = 'i', [Mat.IronIngot] = 'i', [Mat.SteelIngot] = 'i', [Mat.GoldIngot] = 'i', [Mat.GlassIngot] = 'i', [Mat.AluminiumIngot] = 'i',
+        [Mat.CopperIngot] = 'i', [Mat.IronIngot] = 'i', [Mat.SteelIngot] = 'i', [Mat.GoldIngot] = 'i', [Mat.GlassIngot] = 'i', [Mat.AluminiumIngot] = 'i',
         [Mat.BauxiteVein] = 'A', [Mat.SetBauxite] = 'A', [Mat.Bauxite] = 'e', [Mat.Aluminium] = 'I', [Mat.Coke] = 'j', [Mat.Graphite] = 'q', [Mat.CokeRod] = 'J', [Mat.GraphiteRod] = 'J', [Mat.Plastic] = 'z', [Mat.UraniumVein] = 'V', [Mat.UraniumOre] = 'v', [Mat.Uranium] = 'u', [Mat.SpentFuel] = 'n',
     };
 
@@ -312,6 +312,7 @@ public partial class SandboxApp
         foreach (var l in power.Wires) if (l.Load > 0.5f) says.AppendLine($"провод ({MaterialDB.Names[l.mat]}) @{l.from.x / 2:0},{l.from.y / 2:0} → {l.to.x / 2:0},{l.to.y / 2:0}: {l.amps:0.0} А, загрузка {l.Load * 100f:0}%, нагрев {l.heat * 100f:0}%");
         foreach (var m in machines.List) if (m.trafo != null) says.AppendLine($"трансформатор @{m.origin.x},{m.origin.y}: {Plain(machines.TrafoStatus(m))}");
         foreach (var p in power.Poles) if (p.sw != null) says.AppendLine($"выключатель @{p.pos.x},{p.pos.y}: {(p.sw.Closed ? "замкнут" : p.sw.tripped ? "сработал" : "разомкнут")}, {p.sw.amps:0.0} А");
+        foreach (var t in tubes.List) says.AppendLine($"Пневмотруба ({MaterialDB.Names[t.mat]}) @{t.points[0].x},{t.points[0].y} → {t.points[t.points.Count - 1].x},{t.points[t.points.Count - 1].y}: в пути {t.items.Count}, приехало {t.sent}, ток {t.Power * 100f:0}%, берёт {t.Wants * t.Power:0.#} Вт");
         foreach (var u in pipes.Pumps) says.AppendLine($"Насос @{u.at.x},{u.at.y}: {(!u.busy ? "поднимать нечего" : u.Runs ? "работает" : "стоит")}, ток {u.Power * 100f:0}%, берёт {u.Wants * u.Power:0} Вт");
         if (lamps.List.Count > 0) says.AppendLine($"ламп {lamps.List.Count}, горят {lamps.List.Count(l => l.Lit)}");
         if (what == "ups") foreach (var u in ups.List) says.AppendLine($"  {u.id}: {u.name} {u.level}/{u.max}{(u.Maxed ? "" : $" цена {u.Price}")}{(u.Unlocked ? "" : " (закрыт)")}{(web.Open ? $" @{web.NodeRect(u).center * Ui.Scale}" : "")}");

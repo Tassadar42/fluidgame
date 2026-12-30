@@ -496,6 +496,50 @@ public static class WorkshopArt
             p.Rect(w-0.9f,2.3f,w,5.7f,Edge);
             p.Bolt(1,1); p.Bolt(w-1,1); p.Bolt(1,7); p.Bolt(w-1,7);
         }
+        else if (kind == MachineKind.Forester)
+        {
+            // open in the middle for the tree; below it earth with the way of the saplings, above it the hoppers beside the shaft
+            const int soil = MachineSystem.ForesterSoil*2, top = MachineSystem.ForesterTop*2;
+            Color earth = new Color32(98,68,46,255), deep = new Color32(74,51,37,255), grass = new Color32(104,132,52,255);
+            p.Rect(0,0,w,soil,earth);
+            p.Rect(2,1,w-2,5,Ink);
+            for (int k=0;k<26;k++)
+            {
+                float x=2.6f+Mathf.Repeat(Mathf.Sin(k*12.99f)*437.5f,1)*(w-6), y=5.6f+Mathf.Repeat(Mathf.Sin(k*78.2f)*437.5f,1)*(soil-7.4f);
+                p.Rect(x,y,x+0.8f+0.25f*(k%3),y+0.55f,k%4==0 ? Color.Lerp(earth,Edge,0.28f) : deep);
+            }
+            p.Rect(2,soil-0.5f,w-2,soil,grass);
+            for (int k=0;k<14;k++) p.Rect(2.4f+k*2,soil-0.9f-0.4f*(k%2),3.2f+k*2,soil-0.5f,grass);
+            // the hatch the claw takes the saplings from
+            p.Panel(3.2f,4.6f,8.6f,soil,low);
+            p.Rect(3.8f,5f,8f,soil,Ink);
+            p.Panel(0,0,w,1,trim);
+            // the roof with the hoppers
+            p.Rect(0,top,w,h,low);
+            for (int k=0;k<8;k++) p.Rect(0,top+2+k*2,w,top+2.25f+k*2,Color.Lerp(low,Ink,0.45f));
+            p.Rect(10.6f,top,w-10.6f,h-2,Color.Lerp(Ink,low,0.28f));
+            for (int side=0;side<2;side++)
+            {
+                float x=side==0 ? 2 : w-10;
+                p.Panel(x-0.4f,top+3.6f,x+8.4f,top+4.6f,trim);
+                p.Rect(x,top+4,x+8,top+10,Ink);
+                p.Rect(x+0.3f,top+4,x+7.7f,top+9.7f,Color.Lerp(Ink,low,0.35f));
+                float lip=side==0 ? x+8 : x-0.7f;
+                p.Panel(lip,top+3,lip+0.7f,top+10,trim);
+            }
+            p.Rect(0,top-1,w,top+3,Ink);
+            p.Panel(0,h-2,w,h,trim);
+            p.Rect(2,h-2.5f,w-2,h-2,Iron);
+            for (int side=0;side<2;side++)
+            {
+                float x=side*(w-2);
+                p.Panel(x,0,x+2,h,trim);
+                for (int k=1;k<h/8;k++) p.Panel(x,k*8-0.5f,x+2,k*8+0.5f,low);
+                for (int k=0;k<h/8;k++) p.Bolt(x+1,k*8+4);
+                p.Rect(x,1.6f,x+2,4.4f,Ink);
+                p.Rect(x,top+1.6f,x+2,top+4.4f,Ink);
+            }
+        }
         else if (kind == MachineKind.Planter)
         {
             p.Panel(0,0,w,8,low);

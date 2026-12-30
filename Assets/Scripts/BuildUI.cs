@@ -37,6 +37,7 @@ public partial class BuildUI
         if (Selected.kind == BuildCatalog.Kind.Launcher) FollowSky();
         if (Selected.kind == BuildCatalog.Kind.Planter) low = q.y - MachineSystem.MaxDrop - SnapRadius - 1;      // the ghost looks for the ground
         if (stroke && Selected.line) { low = Mathf.Min(low, strokeFrom.y - 8); high = Mathf.Max(high, strokeFrom.y + 8); }
+        if (BeltItem) (low, high) = RouteRows(clicked != null ? CubeAt(clicked.Value) : q);
         view.Follow(Mathf.Max(low, q.y - MaxRun - 8), Mathf.Min(high, q.y + MaxRun + 8));
     }
 
@@ -71,6 +72,7 @@ public partial class BuildUI
     public ConstructionSystem Sites;
     public LampSystem Lamps;
     public PowerSystem Current;
+    public Land Land;
     public System.Action Picked;            // an item was picked: the sandbox drops its other tools
 
     string flash;
@@ -92,7 +94,7 @@ public partial class BuildUI
         barRect.Contains(gui) || paletteRect.Contains(gui) || coinRect.Contains(gui) || upgradesRect.Contains(gui) || (OpenCategory >= 0 && itemsRect.Contains(gui)) || (Active && (statusRect.Contains(gui) || snapRect.Contains(gui)));
 
     /// Esc has something to take back here.
-    public bool CanCancel => stroke || framing || PrintMode || Selected != null || OpenCategory >= 0;
+    public bool CanCancel => stroke || Routing || framing || PrintMode || Selected != null || OpenCategory >= 0;
 
     /// The areas of the screen it takes, for popups that must not cover them.
     public void AddRects(System.Collections.Generic.List<Rect> to)
@@ -115,8 +117,7 @@ public partial class BuildUI
         autoTurn = -1;
         Selected = item;
         stroke = false;
-        wireFrom = null;
-        linkFrom = null;
+        DropRoute();
         EndPrint();
         if (item == null) return;
         // the material picked for this building last time, else the last one picked at all if it can be made of it
@@ -142,9 +143,9 @@ public partial class BuildUI
         if (Selected != null) lastMaterial[Selected.kind] = mat;
     }
 
-    public void Deselect() { Selected = null; stroke = false; wireFrom = null; linkFrom = null; EndPrint(); }
+    public void Deselect() { Selected = null; stroke = false; DropRoute(); EndPrint(); }
     /// The mouse goes elsewhere (the upgrades screen): a line being drawn is given up.
-    public void EndStroke() { stroke = framing = false; wireFrom = null; linkFrom = null; }
+    public void EndStroke() { stroke = framing = false; clicked = null; wireFrom = wireBack = null; linkFrom = null; }
 
     public static Vector2Int CubeAt(Vector2 world) =>
         new Vector2Int(Mathf.FloorToInt(world.x / FluidSim.Cube), Mathf.FloorToInt(world.y / FluidSim.Cube));
@@ -163,7 +164,8 @@ public partial class BuildUI
         bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
         if (Input.GetKeyDown(KeyCode.R) && (TileItem || MachineItem))
         {
-            if (stroke && Selected.line) strokeFlip = !strokeFlip;       // the way is set by the mouse, R turns the belt round
+            if (BeltItem) FlipRoute();
+            else if (stroke && Selected.line) strokeFlip = !strokeFlip;       // the way is set by the mouse, R turns the belt round
             else
             {
                 if (autoTurn >= 0) Rotation = autoTurn;           // on from what is seen
@@ -172,13 +174,14 @@ public partial class BuildUI
             }
         }
         if (Input.GetKeyDown(KeyCode.R) && Selected != null && Selected.kind == BuildCatalog.Kind.Pump) pumpBack = !pumpBack;
-        if (Input.GetKeyDown(KeyCode.C) && Active) Snap = !Snap;
+        if (Input.GetKeyDown(KeyCode.R) && TubeItem) tubeFlip = !tubeFlip;
+        if (Input.GetKeyDown(KeyCode.C) && Active && !Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl)) Snap = !Snap;
         if (Input.GetKeyDown(KeyCode.Escape))
         {
-            if (stroke) stroke = false;        // gives up the line, the item stays
+            if (Routing) DropRoute();          // gives up the way, the item stays
+            else if (stroke) stroke = false;
             else if (framing) framing = false;
             else if (PrintMode) EndPrint();
-            else if (wireFrom != null || linkFrom != null) { wireFrom = null; linkFrom = null; }
             else if (Selected != null) Selected = null;
             else OpenCategory = -1;
         }
@@ -230,21 +233,61 @@ public partial class BuildUI
         if (!frozenHover) hoverWorld = world;
         RefreshHover();
         if (frozenHover) return;
+        if (down && !Ours(CubeAt(world))) { stroke = false; Land.Ask(CubeAt(world)); return; }
         if (down) act = new Deed { free = Free, gen = Sites.Generation };       // up to the release it is one thing to undo
         doing = act;
+        refused = null;
         Place(world, down, held);
         doing = null;
+        if (refused != null && (down || !held)) Land.Ask(refused.Value);        // not in the middle of a stroke
     }
+
+    // ------------------------------------------------------------ whose land it is
+    Vector2Int? refused;            // the cube something could not be built on because of that
+
+    /// Land that may be built on.
+    bool Ours(Vector2Int q) => Free || Land.Owns(q);
+
+    /// Something new would stand on land that is not the player's. What was ordered or undone is let through.
+    bool OnForeign(RectInt r)
+    {
+        if (Free || paid != null || undoing || !(Land.Foreign(r) is Vector2Int q)) return false;
+        refused = q;
+        Flash("Здесь чужая земля: чтобы строить, её надо купить");
+        return true;
+    }
+    static RectInt Between(Vector2Int a, Vector2Int b) { var lo = Vector2Int.Min(a, b); return new RectInt(lo, Vector2Int.Max(a, b) - lo + Vector2Int.one); }
+    static RectInt Between(Vector2 a, Vector2 b) => Between(CubeAt(a), CubeAt(b));
+    static RectInt Around(Vector2 center, float radius) => Between(center - Vector2.one * radius, center + Vector2.one * radius);
+
+    /// What the ghost under the cursor covers.
+    RectInt GhostArea()
+    {
+        if (PrintMode) return stamp != null ? new RectInt(StampAt, stamp.size) : new RectInt(CubeAt(hoverWorld), Vector2Int.one);
+        if (IsDrill(Selected)) return DrillSystem.Footprint(HoverPos, ShaftW(Selected));
+        if (MachineItem) return new RectInt(HoverPos, MachineSystem.CubesOf(KindOf(Selected)));
+        if (TurbineSelected) return Around(SnapTurbine(hoverWorld), TurbineRadius);
+        if (TileItem && !Selected.line) return new RectInt(HoverPos, new Vector2Int(N, N));
+        return new RectInt(CubeAt(hoverWorld), Vector2Int.one);
+    }
+    Vector2Int? ghostForeign;
+    public bool Mute;               // films show the ghost without its caption
 
     void Place(Vector2 world, bool down, bool held)
     {
-        if (Selected.line) DrawLine(CubeAt(world), down, held);
+        if (BeltItem) PlanBelt(world, down);
+        else if (TubeItem) PlanTube(world, down);
+        else if (Selected.line) DrawLine(CubeAt(world), down, held);
         else if (Selected.kind == BuildCatalog.Kind.Shape) PaintShape(down, held);
-        else if (PipingItem) PlacePiping(world, down, held);
+        else if (PipingItem) PlacePiping(world, down);
         else if (!down) return;
         else if (Selected.kind == BuildCatalog.Kind.Valve) PlaceValve(HoverPos, Selected, ValveTurn, Material);
         else if (IsDrill(Selected)) PlaceDrill(HoverPos, Material, ShaftW(Selected));
         else if (LampItem) PlaceLamp(HoverPos, Material);
+        else if (DoserItem)
+        {
+            if (DoserSpot(world) is Vector2Int spot) PlaceDoser(spot); else Flash("Дозатор ставится на ленту: ровную или наклонную");
+        }
         else if (DeviceItem) PlaceDevice(HoverPos, Selected.device);
         else if (LinkItem) PlaceLinking(world);
         else if (WiringItem) PlaceWiring(world);
@@ -356,6 +399,7 @@ public partial class BuildUI
             Vector2Int raw;
             autoTurn = -1;
             if (PoleItem) return PolePos(hoverWorld);
+            if (DoserItem) return DoserSpot(hoverWorld) ?? CubeAt(hoverWorld);
             if (DeviceItem) return BlockAt(hoverWorld, SignalSystem.Side, SignalSystem.Side);
             if (LampItem) return Lamps.At(hoverWorld)?.pos ?? BlockAt(hoverWorld, LampSystem.Side, LampSystem.Side);
             if (IsDrill(Selected))
@@ -386,7 +430,7 @@ public partial class BuildUI
     bool ViewKnown(Vector2Int pos) => view.Covers(pos.y - SnapRadius - 1, pos.y + GhostHeight + SnapRadius);
 
     /// Not a pipe, a wire, a turbine: those are not laid out in blocks.
-    bool InBlocks => !PipingItem && !LinkItem && (!WiringItem || PoleItem) && !TurbineSelected;
+    bool InBlocks => !DoserItem && !PipingItem && !TubeItem && !LinkItem && (!WiringItem || PoleItem) && !TurbineSelected;
 
     /// Cubes the ghost of the selected thing is high.
     int GhostHeight => MachineItem ? MachineSystem.CubesOf(KindOf(Selected)).y : IsDrill(Selected) ? DrillSystem.Height : N;
@@ -419,6 +463,7 @@ public partial class BuildUI
     {
         var o = DrillSystem.PriceOf(w, mat);
         var rect = DrillSystem.Footprint(pos, w);
+        if (OnForeign(rect)) return false;
         var old = Drills.List.Find(d => d.pos == pos && d.w == w);
         bool Body(int x, int y) => DrillSystem.Body(w, x, y);
         if (SiteInTheWay(rect)) return false;
@@ -476,7 +521,7 @@ public partial class BuildUI
     }
 
     /// These are put over belts and walls as well and take the place of the old cubes: what they are for is mostly there already.
-    static bool GoesOver(BuildCatalog.Kind k) => k == BuildCatalog.Kind.Valve || k == BuildCatalog.Kind.Splitter || k == BuildCatalog.Kind.Crossing || k == BuildCatalog.Kind.Doser;
+    static bool GoesOver(BuildCatalog.Kind k) => k == BuildCatalog.Kind.Valve || k == BuildCatalog.Kind.Splitter || k == BuildCatalog.Kind.Crossing;
 
     /// A cube of a wall or a line the player built, no part of a machine, a drill or a valve.
     bool Replaceable(Vector2Int q)
@@ -526,6 +571,7 @@ public partial class BuildUI
         var rect = new RectInt(origin, MachineSystem.CubesOf(kind));
         var o = MachineSystem.PriceOf(kind, mat);
         string name = MachineSystem.NameOf(kind);
+        if (OnForeign(rect)) return null;
         if (System.Array.Exists(MachineSystem.Parts(kind, origin), SiteInTheWay)) return null;
         var old = Machines.List.Find(m => m.kind == kind && m.origin == origin);
         if (old != null && old.mat == mat && !Turns(old, turn)) { Flash($"{name} из этого материала здесь уже стоит"); return null; }
@@ -564,7 +610,8 @@ public partial class BuildUI
         {
             if (paid == null && MachineInTheWay(kind, origin)) { Flash("Мешает другой механизм"); return null; }
             bool over = GoesOver(MachineSystem.CatalogKind(kind));
-            int blocked = paid != null ? 0 : Blocked(rect, site.cell, over);
+            // a tree grows inside of a forester
+            int blocked = paid != null ? 0 : Blocked(rect, kind == MachineKind.Forester ? (x, y) => true : site.cell, over);
             if (blocked > 0) { Flash($"{name}: нужно свободное место, занято {blocked} куб."); return null; }
             if (paid == null && LaneHit(rect, site.cell)) { Flash(LaneText); return null; }
             if (kind == MachineKind.Launcher)
@@ -582,7 +629,7 @@ public partial class BuildUI
                 {
                     if (like.recipe != null) Machines.SetRecipe(made, like.recipe);
                     for (int i = 0; i < made.ports.Count && i < like.masks.Length; i++) made.ports[i].mask = like.masks[i];
-                    if (made.doser != null && like.cells != null) System.Array.Copy(like.cells, made.doser.want, Doser.Cells);
+                    MachineSystem.SetAs(made, like.set);
                 }
                 ready?.Invoke(made);
             };
@@ -648,7 +695,7 @@ public partial class BuildUI
     public void PlaceShape(Vector2Int pos, BuildCatalog.Item item, int rotation, int mat)
     {
         if (item.line) { PlaceRun(PieceIn(pos, item, rotation), item, mat); return; }
-        if (!placing.Add(pos)) return;
+        if (OnForeign(new RectInt(pos, new Vector2Int(N, N))) || !placing.Add(pos)) return;
         int gen = Sites.Generation;
         bool free = Free;
         var deed = Reads(doing);
@@ -727,7 +774,7 @@ public partial class BuildUI
     public ValveSystem.Valve PlaceValve(Vector2Int pos, BuildCatalog.Item item, int rotation, int mat, System.Action<ValveSystem.Valve> ready = null, int belt = 0, ulong passes = 0ul)
     {
         var rect = new RectInt(pos, new Vector2Int(N, N));
-        if (SiteInTheWay(rect)) return null;
+        if (OnForeign(rect) || SiteInTheWay(rect)) return null;
         var o = BuildCatalog.OptionOf(item, mat);
         int cx = pos.x, cy = pos.y;
         ulong mask = BuildCatalog.Mask(BuildCatalog.CellsFor(item, rotation));
@@ -804,6 +851,7 @@ public partial class BuildUI
 
     public bool PlaceLamp(Vector2Int pos, int mat, System.Action<LampSystem.Lamp> ready = null)
     {
+        if (OnForeign(new RectInt(pos, new Vector2Int(LampSystem.Side, LampSystem.Side)))) return false;
         var o = BuildCatalog.OptionOf(BuildCatalog.Kind.Lamp, mat);
         var old = Lamps.List.Find(l => l.pos == pos);
         if (old != null && old.mat == mat) { Flash("Такая лампа здесь уже есть"); return false; }
@@ -878,6 +926,7 @@ public partial class BuildUI
         var o = BuildCatalog.OptionOf(rows > 1 ? BuildCatalog.Kind.BigTurbine : BuildCatalog.Kind.Turbine, mat);
         var old = ReplaceableWheel(center, mat, rows);
         if (old != null) { center = old.center; radius = old.radius; }
+        if (OnForeign(Around(center, radius))) return false;
         if (paid == null && Sites.List.Exists(s => s.IsWheel && Vector2.Distance(s.wheelCenter, center) < 4f)) { Flash("Здесь уже идёт стройка"); return false; }
         if (paid == null && old == null && sim.Wheels.Count >= WheelSystem.Max) { Flash($"Не больше {WheelSystem.Max} турбин"); return false; }
         if (paid == null && old == null && LaneHit(center, radius)) { Flash(LaneText); return false; }
@@ -977,11 +1026,12 @@ public partial class BuildUI
     {
         if (!Active && !PrintMode) return;
         Gfx.SetView(camPos, ppc);
-        if (Active) { DrawLanes(null); DrawTargets(); }
+        if (Active) { DrawLanes(null); if (!Mute) DrawTargets(); }
         if (mouseOverUI && !frozenHover && !PrintMode) return;
         cursorGui = frozenHover
             ? new Vector2((hoverWorld.x - camPos.x) * ppc, Screen.height - (hoverWorld.y - camPos.y) * ppc)
             : Event.current.mousePosition;
+        ghostForeign = Free ? null : Land.Foreign(GhostArea());
         if (PrintMode) { DrawPrintPreview(mouseOverUI); return; }
         Rect CubeRect(int cx, int cy)
         {
@@ -992,8 +1042,11 @@ public partial class BuildUI
         Color mc = sim.MatTable[Material].color;
         var fill = new Color(Mathf.Lerp(mc.r, 1f, 0.35f), Mathf.Lerp(mc.g, 1f, 0.35f), Mathf.Lerp(mc.b, 1f, 0.35f), 0.6f);
         var border = Snap ? new Color(1f, 0.8f, 0.35f, 0.75f) : new Color(1, 1, 1, 0.7f);     // gold: snapping is on
-        if (Selected.line) DrawLinePreview(CubeRect, fill, camPos, ppc);
+        if (BeltItem) DrawRoutePreview(fill);
+        else if (TubeItem) DrawTubeGhost();
+        else if (Selected.line) DrawLinePreview(CubeRect, fill, camPos, ppc);
         else if (LampItem) DrawLampGhost(border);
+        else if (DoserItem) DrawDoserGhost(border);
         else if (DeviceItem) DrawDeviceGhost(border);
         else if (LinkItem) DrawLinkGhost();
         else if (WiringItem) DrawWiringGhost(border);
@@ -1083,11 +1136,13 @@ public partial class BuildUI
             for (int y = 0; y < s.y; y++)
             for (int x = 0; x < s.x; x++)
             {
-                if (!MachineSystem.Body(kind, mirrored, x, y)) continue;
+                bool body = MachineSystem.Body(kind, mirrored, x, y);
+                if (!body && kind != MachineKind.Forester) continue;
                 var q = origin + new Vector2Int(x, y);
                 bool taken = old == null && known && !Fits(q, over), swap = old != null || (known && over && Replaceable(q));
                 if (taken) blocked++;
                 else if (swap) under++;
+                if (!body && !taken) continue;
                 Fill(CubeRect(origin.x + x, origin.y + y), taken ? new Color(1f, 0.3f, 0.25f, 0.5f) : swap ? SwapCol(fill) : fill);
             }
             var ports = MachineSystem.LayoutPorts(kind, origin, turn);
@@ -1156,7 +1211,7 @@ public partial class BuildUI
         }
     }
 
-    string TurnText(BuildCatalog.Item it) => it.kind == BuildCatalog.Kind.Crossing ? MachineSystem.CrossName(Turn) : it.kind == BuildCatalog.Kind.Mirrors ? "наводится после постройки" : it.kind == BuildCatalog.Kind.WindTurbine ? $"ветер на этой высоте ×{MachineSystem.HeightShare(MachineSystem.HubOf(HoverPos).y):0.00}" : it.kind == BuildCatalog.Kind.Knife ? "кабели — после постройки" : it.kind == BuildCatalog.Kind.Electrode ? "дуга — от нижнего конца"
+    string TurnText(BuildCatalog.Item it) => it.kind == BuildCatalog.Kind.Forester ? Machines.JoinsRow(HoverPos) ? "встанет в ряд" : "входы внизу, выходы вверху" : it.kind == BuildCatalog.Kind.Crossing ? MachineSystem.CrossName(Turn) : it.kind == BuildCatalog.Kind.Mirrors ? "наводится после постройки" : it.kind == BuildCatalog.Kind.WindTurbine ? $"ветер на этой высоте ×{MachineSystem.HeightShare(MachineSystem.HubOf(HoverPos).y):0.00}" : it.kind == BuildCatalog.Kind.Knife ? "кабели — после постройки" : it.kind == BuildCatalog.Kind.Electrode ? "дуга — от нижнего конца"
         : it.kind == BuildCatalog.Kind.Gate ? $"выезжает {ValveSystem.DirName(Rotation)} на {GateLength} куб." : it.kind == BuildCatalog.Kind.Drive ? $"толкает {ValveSystem.DirName(Rotation)}, ход {DriveLength} куб." : it.kind == BuildCatalog.Kind.Cooler ? MachineSystem.CoolerWay(KindOf(it), Turn == 1) : it.kind == BuildCatalog.Kind.Transformer ? $"высокая сторона {(Turn == 1 ? "слева" : "справа")}" : (Turn & 1) == 1 ? "зеркально" : "обычно";
 
     /// Line from a planter's ghost down to where its tree would stand; returns what is wrong with that place.
@@ -1201,7 +1256,7 @@ public partial class BuildUI
     /// Share of the default speed a building of this material works at ("" if the building has no speed).
     string SpeedText(BuildCatalog.Item it, BuildCatalog.Option o)
     {
-        bool belt = it.kind == BuildCatalog.Kind.Conveyor || it.kind == BuildCatalog.Kind.Splitter || it.kind == BuildCatalog.Kind.Crossing || it.kind == BuildCatalog.Kind.Doser;
+        bool belt = it.kind == BuildCatalog.Kind.Conveyor || it.kind == BuildCatalog.Kind.Splitter || it.kind == BuildCatalog.Kind.Crossing;
         float k = belt ? sim.MatTable[o.mat].beltSpeed : o.speed;
         bool has = belt || IsDrill(it) || (IsMachine(it) && it.kind != BuildCatalog.Kind.Storage && it.kind != BuildCatalog.Kind.Launcher && it.kind != BuildCatalog.Kind.Accumulator && it.kind != BuildCatalog.Kind.Well && it.kind != BuildCatalog.Kind.Column && it.kind != BuildCatalog.Kind.Burner && !Loose(it)) || it.kind == BuildCatalog.Kind.Dynamo;
         return !has ? "" : o.boost > 1f ? $"{k * 100f:0}→{k * o.boost * 100f:0}%" : $"{k * 100f:0}%";
@@ -1354,6 +1409,8 @@ public partial class BuildUI
 
     void DrawCursorLabel(string txt)
     {
+        if (Mute) return;
+        if (ghostForeign is Vector2Int far) txt = Land.Hint(far);
         said = txt; saidAt = Time.frameCount;
         Styles();
         var m = cursorGui;
@@ -1432,7 +1489,7 @@ public partial class BuildUI
                         int n = it.kind == BuildCatalog.Kind.Valve ? ValvePrice : it.kind == BuildCatalog.Kind.Turbine ? TurbinePrice(plainRadius) : it.kind == BuildCatalog.Kind.BigTurbine ? TurbinePrice(bigRadius, WheelSystem.BigRows) : BuildCatalog.CubePrice(it.CellCount);
                         cost = (it.line ? "1 шт. за каждые 4 куба" : $"{n} шт.") + " (брёвна, щебень или слитки — по материалу)";
                     }
-                    string keys = it.kind != BuildCatalog.Kind.Conveyor && it.line ? "Зажать ЛКМ и вести — линия" + (it.diagonal ? ", R — наклон" : "") : it.kind == BuildCatalog.Kind.Shape || it.kind == BuildCatalog.Kind.Valve ? "R / Shift+R — поворот" : it.kind == BuildCatalog.Kind.Conveyor ? "Зажать ЛКМ и вести — линия, R — направление"
+                    string keys = it.kind != BuildCatalog.Kind.Conveyor && it.line ? "Зажать ЛКМ и вести — линия" + (it.diagonal ? ", R — наклон" : "") : it.kind == BuildCatalog.Kind.Shape || it.kind == BuildCatalog.Kind.Valve ? "R / Shift+R — поворот" : it.kind == BuildCatalog.Kind.Conveyor ? "ЛКМ — начало, повороты и конец, ПКМ — построить, Esc — сбросить путь, R — направление"
                         : it.kind == BuildCatalog.Kind.Wire ? "ЛКМ по двум зажимам, Esc — отпустить провод, Shift+1–3 — металл" : it.kind == BuildCatalog.Kind.Dynamo ? "ЛКМ по оси турбины, Shift+1–2 — ротор" : it.kind == BuildCatalog.Kind.Accumulator ? "ЛКМ — поставить, Shift+1–2 — материал"
                         : it.kind == BuildCatalog.Kind.Pipe ? "Зажать ЛКМ и вести — труба, Shift+1–2 — материал" : it.kind == BuildCatalog.Kind.Pump ? "ЛКМ по трубе, R — в какую сторону качать" : it.kind == BuildCatalog.Kind.Tap ? "ЛКМ по трубе, клик по готовому — настройки"
                         : it.kind == BuildCatalog.Kind.Signal ? "ЛКМ по прибору, потом по тому, чем управлять" : it.kind == BuildCatalog.Kind.Device ? "ЛКМ — поставить, клик по готовому — настройки"
@@ -1453,15 +1510,17 @@ public partial class BuildUI
                 : Selected.kind == BuildCatalog.Kind.Shape
                 ? $"<b>{Selected.name}</b> · {MaterialDB.Names[Material]} · поворот {Rotation * 90}°   <color=#aaa>R — вращать, ЛКМ — ставить или вести прямую, с Shift — как угодно, Esc — отмена</color>"
                 : Selected.kind == BuildCatalog.Kind.Conveyor
-                ? $"<b>{Selected.name}</b> · {MaterialDB.Names[Material]} · {ConveyorText(Selected, Rotation)}   <color=#aaa>R — направление, {Hold}</color>"
+                ? RouteStatus()
+                : TubeItem ? TubeStatus()
                 : Selected.kind == BuildCatalog.Kind.Valve
                 ? $"<b>{Selected.name}</b> · {MaterialDB.Names[Material]} · пропускает {ValveSystem.DirName(Rotation)}   <color=#aaa>R / Shift+R — повернуть, ЛКМ — поставить, Esc — отмена</color>"
                 : MachineItem
-                ? $"<b>{Selected.name}</b> · {MaterialDB.Names[Material]} {(Selected.kind == BuildCatalog.Kind.Launcher ? "" : " · " + TurnText(Selected))}   <color=#aaa>{(Selected.kind == BuildCatalog.Kind.Launcher ? "" : Selected.kind == BuildCatalog.Kind.Crossing ? "R — куда едут потоки, " : Selected.kind == BuildCatalog.Kind.Gate ? "R — куда выезжает, [ ] — длина, " : Selected.kind == BuildCatalog.Kind.Drive ? "R — куда толкает, [ ] — ход, " : Selected.kind == BuildCatalog.Kind.Cooler ? "R — повернуть, " : Selected.kind == BuildCatalog.Kind.Mirrors || Plain(Selected) ? "" : "R — зеркально, ")}ЛКМ — поставить (курсор — середина{(Selected.kind == BuildCatalog.Kind.Crossing ? "" : " низа")}), Esc — отмена</color>"
+                ? $"<b>{Selected.name}</b> · {MaterialDB.Names[Material]} {(Selected.kind == BuildCatalog.Kind.Launcher ? "" : " · " + TurnText(Selected))}   <color=#aaa>{(Selected.kind == BuildCatalog.Kind.Launcher ? "" : Selected.kind == BuildCatalog.Kind.Crossing ? "R — куда едут потоки, " : Selected.kind == BuildCatalog.Kind.Gate ? "R — куда выезжает, [ ] — длина, " : Selected.kind == BuildCatalog.Kind.Drive ? "R — куда толкает, [ ] — ход, " : Selected.kind == BuildCatalog.Kind.Cooler ? "R — повернуть, " : Selected.kind == BuildCatalog.Kind.Mirrors || Selected.kind == BuildCatalog.Kind.Forester || Plain(Selected) ? "" : "R — зеркально, ")}ЛКМ — поставить (курсор — середина{(Selected.kind == BuildCatalog.Kind.Crossing ? "" : " низа")}), Esc — отмена</color>"
                 : WiringItem ? WiringStatus()
                 : PipingItem ? PipingStatus()
+                : DoserItem ? $"<b>{Selected.name}</b>   <color=#aaa>ЛКМ — надеть на ленту, Esc — отмена; сколько пропускать — клик по готовому дозатору</color>"
                 : DeviceItem ? $"<b>{Selected.name}</b>   <color=#aaa>ЛКМ — поставить, Esc — отмена; настройки — клик по готовому прибору</color>"
-                : LinkItem ? $"<b>Сигнальный провод</b>   <color=#aaa>{(linkFrom == null ? "кликните по датчику, рычагу или логике" : "кликните по тому, чем управлять, Esc — отпустить")}</color>"
+                : LinkItem ? $"<b>Сигнальный провод</b>   <color=#aaa>{(linkFrom == null ? "кликните по датчику, рычагу или логике" : "кликните по тому, чем управлять, ПКМ — закончить")}</color>"
                 : LampItem
                 ? $"<b>Лампа</b> {LampSystem.FuelOf(Material).on}   <color=#aaa>ЛКМ — повесить, круг — докуда достаёт свет, Esc — отмена</color>"
                 : IsDrill(Selected)
@@ -1480,7 +1539,7 @@ public partial class BuildUI
         }
         else if (PrintMode)
         {
-            string s = capturing ? "<b>Новый чертёж</b>   <color=#aaa>зажать ЛКМ и обвести постройки рамкой, Esc — отмена</color>" : $"<b>{stamp.name}</b>   <color=#aaa>ЛКМ — поставить целиком (курсор — середина), Esc — отмена</color>";
+            string s = capturing ? (copying ? "<b>Копирование</b>" : "<b>Новый чертёж</b>") + "   <color=#aaa>зажать ЛКМ и обвести постройки рамкой, ПКМ или Esc — отмена</color>" : $"<b>{stamp.name}</b>   <color=#aaa>ЛКМ — поставить целиком (курсор — середина), ПКМ или Esc — закончить</color>";
             statusRect.width = label.CalcSize(new GUIContent(s)).x + 20;
             Fill(statusRect, new Color(0, 0, 0, 0.6f));
             GUI.Label(new Rect(statusRect.x + 8, statusRect.y + 2, statusRect.width, 20), s, label);
@@ -1562,15 +1621,7 @@ public partial class BuildUI
         else if (hoverText != null) Ui.Popup(hoverText, hoverAnchor, 270f);
     }
 
-    const string SnapHint = "<b>Прилипание</b>  <color=#aaa>C</color>\nПостройка сама сдвигается на пару кубов туда, где ей место: лента и жёлоб — к порту склада или к концу соседней линии (начнёте вести от конца ленты назад — ляжет так, чтобы подхватить её груз), стена — вплотную к соседней, механизм — портом к порту, ленте или клапану. Без него всё встаёт ровно под курсор.";
-
-    static string ConveyorText(BuildCatalog.Item it, int rot)
-    {
-        bool left = BuildCatalog.ConveyorLeft(it, rot);
-        if (!it.diagonal) return left ? "везёт влево" : "везёт вправо";
-        bool up = (rot & 3) == 0 || (rot & 3) == 2;
-        return (up ? "поднимает " : "спускает ") + (left ? "влево" : "вправо");
-    }
+    const string SnapHint = "<b>Прилипание</b>  <color=#aaa>C</color>\nПостройка сама сдвигается на пару кубов туда, где ей место: лента и пневмотруба — к порту механизма или к концу другой ленты, стена — вплотную к соседней, механизм — портом к порту, ленте или клапану. Без него всё встаёт ровно под курсор.";
 
     readonly System.Collections.Generic.Dictionary<BuildCatalog.Item, Texture2D[]> rotatedIcons = new System.Collections.Generic.Dictionary<BuildCatalog.Item, Texture2D[]>();
 
@@ -1592,42 +1643,92 @@ public partial class BuildUI
         { Mat.Obsidian, "Самая твёрдая порода. Не плавится и почти не пропускает тепло: лучшая изоляция." },
         { Mat.Metal, "Проводит тепло втрое хуже меди, но держит высокую температуру." },
         { Mat.Copper, "Лучший проводник тепла: для теплообменников и котлов." },
-        { Mat.Tin, "Легкоплавкий металл: годится как предохранитель, но не для горячих мест." },
         { Mat.Steel, "Железо с углеродом: прочнее, держит намагниченность." },
         { Mat.Aluminium, "Лёгкий, хорошо проводит тепло и ток, но плавится уже при 660 °C: не для печей." },
-        { Mat.Bronze, "Сплав меди и олова: прочный, проводит тепло средне." },
     };
 
     public static string Conductivity(float k) =>
         k < 1f ? "теплоизолятор" : k < 5f ? "низкая" : k < 25f ? "средняя" : k < 60f ? "высокая" : "очень высокая";
 
+    /// What the material means for the thing in the hand: only what makes a difference there. Heat is told of where it matters, in walls and floors.
     public string MaterialInfo(int m, BuildCatalog.Option o)
     {
         var p = sim.MatTable[m];
+        var it = Selected;
         var sb = new StringBuilder();
         sb.Append("<b><size=14>").Append(MaterialDB.Names[m]).Append("</size></b>\n");
-        if (Blurb.TryGetValue(m, out var b)) sb.Append("<color=#bbb>").Append(b).Append("</color>\n");
-        bool solid = (p.flags & MaterialDB.Solid) != 0;
-        if (solid)
+        bool wall = it == null || it.kind == BuildCatalog.Kind.Shape;
+        if (wall)
         {
-            sb.Append("Плавится: ").Append(p.hotT < 1e8f ? $"<b>{p.hotT:0}°C</b> → {MaterialDB.Names[p.hotTo]}" : "<b>не плавится</b>").Append('\n');
+            if (Blurb.TryGetValue(m, out var b)) sb.Append("<color=#bbb>").Append(b).Append("</color>\n");
         }
-        if (MaterialDB.Burns(p)) sb.Append($"<color=#ffb060>Загорается: <b>{p.igniteT:0}°C</b>, горит с жаром до <b>{p.flameT:0}°C</b></color>\n" + (p.ash > 0f ? MaterialDB.AshLine(p) + "\n" : ""));
-        else if (solid) sb.Append("Не горит\n");
-        if (!solid)
-        {
-            sb.Append($"Плотность: <b>{p.mass:0.##}</b> (вода = 1)\n");
-            if (p.hotT < 1e8f) sb.Append($"Кипит/плавится выше: <b>{p.hotT:0}°C</b> → {MaterialDB.Names[p.hotTo]}\n");
-            if (p.coldT > -1e8f) sb.Append($"Застывает ниже: <b>{p.coldT:0}°C</b> → {MaterialDB.Names[p.coldTo]}\n");
-            sb.Append($"Вязкость: <b>{p.viscosity:0.#}</b>\n");
-        }
-        sb.Append($"Теплопроводность: <b>{p.conductivity:0.#}</b> ({Conductivity(p.conductivity)})\n");
-        sb.Append($"Теплоёмкость: <b>{p.heatCap:0.#}</b>\n");
-        if (Mathf.Abs(p.spawnTemp - 20f) > 1f) sb.Append($"Температура при появлении: <b>{p.spawnTemp:0}°C</b>\n");
-        if (solid && p.yield > 1f) sb.Append($"Добыча: природный куб даёт <b>{p.yield:0}</b>\n");
+        else Means(sb, it, o);
+        sb.Append(Withstands(p)).Append('\n');
+        if (MaterialDB.Burns(p) && p.ash > 0f && wall) sb.Append(MaterialDB.AshLine(p) + "\n");
+        if (wall || it.kind == BuildCatalog.Kind.Gate || it.kind == BuildCatalog.Kind.Valve)
+            sb.Append($"Теплопроводность: <b>{p.conductivity:0.#}</b> ({Conductivity(p.conductivity)})\n");
+        if (wall) sb.Append($"Теплоёмкость: <b>{p.heatCap:0.#}</b>\n");
         sb.Append($"Цена: {(o.count > 0 ? o.count + " ×" : $"1 за {BuildCatalog.CubesPerItem} куба,")} <b>{MaterialDB.Names[o.item]}</b>, на складах: <b>{Machines.InStorages(o.item)}</b>");
-        if (o.boost > 1f) sb.Append($"\n<color=#8fd0ff>Работает и без тока, от тока ({o.watts:0} Вт) в {o.boost:0.#} раза быстрее</color>");
         if (o.alsoCount > 0) sb.Append($"\nи {o.alsoCount} × <b>{MaterialDB.Names[o.also]}</b>, на складах: <b>{Machines.InStorages(o.also)}</b>");
         return sb.ToString();
+    }
+
+    static string Withstands(MatProps p) => MaterialDB.Burns(p) ? $"<color=#ffb060>Горит: загорается от <b>{p.igniteT:0}°C</b></color>"
+        : p.hotTo != 0 ? $"Не горит, плавится от <b>{p.hotT:0}°C</b>" : "Не горит и не плавится";
+
+    void Means(StringBuilder sb, BuildCatalog.Item it, BuildCatalog.Option o)
+    {
+        string Percent(float k) => $"{k * 100f:0} %";
+        switch (it.kind)
+        {
+            case BuildCatalog.Kind.Turbine:
+                var make = WheelSystem.MakeOf(o.mat);
+                sb.Append("<color=#bbb>").Append(char.ToUpper(make.say[0]) + make.say.Substring(1)).Append(".</color>\n");
+                sb.Append($"Вес: <b>{Percent(make.weight)}</b> от деревянной\nСила потока на лопастях: <b>{Percent(make.push)}</b>\nТок от того же потока: примерно <b>{Percent(make.current)}</b>\n");
+                break;
+            case BuildCatalog.Kind.Dynamo:
+                sb.Append(o.mat == Mat.Steel ? "<color=#bbb>Сталь держит намагниченность: ротор сам по себе магнит.</color>\n" : "<color=#bbb>Мягкое железо: намагничивается только от тока в обмотке.</color>\n");
+                sb.Append($"Ток от той же турбины: <b>{Percent(o.speed)}</b>\nСильнее даёт — сильнее и тормозит колесо.\n");
+                break;
+            case BuildCatalog.Kind.Wire:
+                var metal = PowerSystem.MetalOf(o.mat);
+                sb.Append($"Держит до <b>{PowerSystem.Amps(metal.amps)}</b>, дальше плавится. Это:\n");
+                foreach (float v in PowerSystem.Volts) sb.Append($"   при {v:0} В — {PowerSystem.Watts(metal.amps * v)}\n");
+                sb.Append($"Теряет на 100 кубах при полном токе: <b>{Percent(metal.amps * metal.ohm * 100f / PowerSystem.Volts[0])}</b> при {PowerSystem.Volts[0]:0} В, {Percent(metal.amps * metal.ohm * 100f / PowerSystem.Volts[1])} при {PowerSystem.Volts[1]:0} В\n");
+                break;
+            case BuildCatalog.Kind.Accumulator:
+                int level = PowerSystem.CellLevel(o.mat);
+                sb.Append($"Напряжение: <b>{PowerSystem.LevelText(level)}</b>, " + (level == 0 ? "как у динамо: включайте прямо в их сеть. В сети с напряжением выше расплавится.\n" : $"только за трансформатором: от {PowerSystem.LevelText(0)} не заряжается.\n"));
+                sb.Append($"Запас: <b>{PowerSystem.Joules(PowerSystem.RoomOf(o.mat))}</b>\nБерёт до <b>{PowerSystem.Watts(PowerSystem.TakesOf(o.mat))}</b>, отдаёт до <b>{PowerSystem.Watts(PowerSystem.GivesOf(o.mat))}</b>\n");
+                sb.Append($"КПД: <b>{Percent(PowerSystem.CellKeeps(o.mat))}</b>. На каждый 1 кДж заряда уходит {1f / PowerSystem.CellKeeps(o.mat):0.0#} кДж\n");
+                sb.Append($"Провод: {Bears(PowerSystem.TakesOf(o.mat), level)}\n");
+                break;
+            case BuildCatalog.Kind.Transformer:
+                int top = PowerSystem.TopOf(o.mat);
+                float watts = PowerSystem.WattsOf(o.mat);
+                sb.Append($"Переводит: <b>{PowerSystem.LevelText(0)} ↔ {PowerSystem.LevelText(1)}</b>" + (top > 1 ? $" и <b>{PowerSystem.LevelText(1)} ↔ {PowerSystem.LevelText(2)}</b>" : "") + $"\nПропускает до <b>{PowerSystem.Watts(watts)}</b>, больше — перегреется\nПровода при полной нагрузке:\n");
+                for (int k = 0; k <= top; k++) sb.Append($"   {PowerSystem.LevelText(k)}: {Bears(watts, k)}\n");
+                break;
+            case BuildCatalog.Kind.Storage:
+                sb.Append($"Вмещает: <b>{MachineSystem.CapacityOf(o.mat)}</b>\n");
+                break;
+            case BuildCatalog.Kind.Conveyor:
+                sb.Append($"Скорость: до <b>{DoserSystem.Full(sim.MatTable, o.mat):0.##}</b> кубов в секунду\n");
+                break;
+            default:
+                string speed = SpeedText(it, o);
+                if (speed != "") sb.Append($"Скорость: <b>{speed}</b>\n");
+                break;
+        }
+        if (o.boost > 1f) sb.Append($"<color=#8fd0ff>Работает и без тока, от тока ({o.watts:0} Вт) в {o.boost:0.#} раза быстрее</color>\n");
+    }
+
+    /// The wires that stand that power at that voltage.
+    static string Bears(float watts, int level)
+    {
+        float amps = watts / PowerSystem.Volts[level];
+        var fit = new System.Collections.Generic.List<string>();
+        foreach (var m in PowerSystem.Metals) if (m.amps >= amps) fit.Add(MaterialDB.Names[m.mat].ToLowerInvariant());
+        return $"{PowerSystem.Amps(amps)}, " + (fit.Count == PowerSystem.Metals.Length ? "держит любой" : fit.Count > 0 ? string.Join(", ", fit) : "один провод не держит, тяните несколько");
     }
 }

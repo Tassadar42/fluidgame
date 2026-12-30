@@ -80,13 +80,14 @@ public partial class MachineSystem
 
     /// What an inlet may ever take, however full its machine is.
     public ulong Accepts(Machine m, Port p) =>
-        m.kind == MachineKind.Storage ? p.mask & ItemsMask : m.kind == MachineKind.Crossing ? LooseMask : m.kind == MachineKind.Launcher ? Market.Open
+        m.kind == MachineKind.Storage ? p.mask & ItemsMask : m.kind == MachineKind.Crossing || m.kind == MachineKind.TubeIn ? LooseMask : m.kind == MachineKind.Launcher ? Market.Open
         : m.kind == MachineKind.Splitter ? (LaneMask(m, 0) | LaneMask(m, 1)) & ItemsMask : m.kind == MachineKind.Planter ? PlanterTakes(m)
-        : m.doser != null ? (m.doser.Set ? MaskOf(m.doser.want) & ~1ul : LooseMask) : m.recipe != null && m.kind != MachineKind.Caster ? MaskOf(m.recipe.inMat) : 0ul;
+        : m.kind == MachineKind.Forester ? 1ul << Mat.Sapling
+        : m.recipe != null && m.kind != MachineKind.Caster ? MaskOf(m.recipe.inMat) : 0ul;
 
     /// What may come out of an outlet (a drill's: m is null).
     public ulong Offers(Machine m, Port p) =>
-        m == null || m.kind == MachineKind.Planter || m.kind == MachineKind.Crossing || m.doser != null || m.crusher != null ? LooseMask
+        m == null || m.kind == MachineKind.Planter || m.kind == MachineKind.Forester || m.kind == MachineKind.Crossing || m.kind == MachineKind.TubeOut || m.crusher != null ? LooseMask
         : m.kind == MachineKind.Caster ? IngotMask : m.recipe != null ? MaskOf(m.recipe.outMat) : p.mask;
 
     static readonly Dictionary<(MachineKind, int), Machine> ghosts = new Dictionary<(MachineKind, int), Machine>();
@@ -117,7 +118,8 @@ public partial class MachineSystem
             case MachineKind.Splitter: return SplitterIntake(m);
             case MachineKind.Crossing: return LaneFree(m, LaneOf(m, p), m.asking) ? LooseMask : 0ul;
             case MachineKind.Planter: return PlanterIntake(m);
-            case MachineKind.Doser: return m.pending == 0 ? DoserIntake(m) : 0ul;
+            case MachineKind.Forester: return ForesterIntake(m);
+            case MachineKind.TubeIn: return MouthIntake(m);
             default: return BenchIntake(m);
         }
     }
@@ -127,6 +129,7 @@ public partial class MachineSystem
         m.byBelt++;
         if (m.kind == MachineKind.Launcher) Load(m, mat, 1);
         else if (m.kind == MachineKind.Splitter) SplitterTake(m, mat);
+        else if (m.forester != null) ForesterTake(m, p, mat);
         else if (m.kind == MachineKind.Crossing) m.splitter.lanes[LaneOf(m, p)].Add(new Splitter.Piece { mat = mat });
         else m.stock[mat]++;
     }
@@ -144,8 +147,8 @@ public partial class MachineSystem
         }
         if (m.kind != MachineKind.Storage)
         {
-            if (m.doser != null && m.doser.ride < 1f) return 0;
             if (m.crusher != null) return CrusherGive(m, p, mask);
+            if (m.forester != null) return p.belt ? ForesterGive(m, p, mask, out piece) : 0;
             if (m.kind == MachineKind.Enricher) mask &= EnricherLets(m, p);
             for (int mat = 1; mat < Mat.Count; mat++) if (m.output[mat] > m.flying[mat] && Has(mask, mat)) { m.flying[mat]++; return mat; }
             return 0;
@@ -167,6 +170,7 @@ public partial class MachineSystem
         if (piece != null)
         {
             piece.away = false;
+            if (m.forester != null) { if (gone) m.forester.belt.Remove(piece); return; }
             if (gone) for (int l = 0; l < 2; l++) if (m.splitter.lanes[l].Remove(piece)) m.splitter.sent[l]++;
             return;
         }
@@ -178,13 +182,18 @@ public partial class MachineSystem
 
     static int OutLane(Machine m, Port p) => m.kind == MachineKind.Crossing ? LaneOf(m, p) : m.ports.IndexOf(p) - 1;
 
-    /// One piece through a dock.
+    /// One piece through a dock; into a fast tube more of them.
     void HandOver(Machine m, Port p)
+    {
+        if (p.dock.kind != MachineKind.TubeIn || m.kind == MachineKind.TubeOut) { HandOne(m, p); return; }
+        for (p.dock.credit = Mathf.Min(p.dock.credit + TubeSystem.SpeedOf(p.dock.mat), 4f); p.dock.credit >= 1f; p.dock.credit -= 1f) HandOne(m, p);
+    }
+
+    void HandOne(Machine m, Port p)
     {
         var to = p.dock;
         p.belt = true;
         if (m.splitter != null) m.splitter.open[OutLane(m, p)] = true;
-        if (m.doser != null) m.doser.open = true;
         ulong held = Intake(to, p.dockPort), mask = held & (p.gate?.mask ?? ulong.MaxValue);
         if (m.kind == MachineKind.Storage && to.kind == MachineKind.Storage)
             foreach (var q in to.ports) if (q.output && q.dock == m) mask &= ~(q.mask & q.dockPort.mask);

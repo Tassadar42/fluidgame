@@ -75,6 +75,8 @@ public class AlertPanel
         {
             var r = Fit(y, RowH, RowH, Wide);
             if (r.width <= 0f) { shown.RemoveRange(0, i + 1); break; }
+            float tall = line == null || r.width < Narrow ? RowH : Mathf.Min(line.CalcHeight(new GUIContent(shown[i].Text), r.width - Icon - 14) + 6f, 64f);
+            if (tall > RowH && Fit(y, tall, Narrow, Wide) is var t && t.width > 0f) r = t;      // a third line, when the window is narrow
             if (r.width < Narrow) r = new Rect(r.xMax - RowH, r.y, RowH, RowH);
             rows.Insert(0, r);
             y = r.y - Gap;
@@ -171,8 +173,8 @@ public class AlertPanel
             bool hover = mine && r.Contains(mouse);
             Hud.Back(r);
             if (hover) Gfx.Frame(r, new Color(1f, 1f, 1f, 0.5f), 1f);
-            Badge(new Rect(r.x + 3, r.y + 3, Icon, Icon), e);
-            if (r.width > RowH + 1f) GUI.Label(new Rect(r.x + Icon + 10, r.y + 1, r.width - Icon - 14, RowH - 2), e.Text, line);
+            Badge(new Rect(r.x + 3, r.center.y - Icon * 0.5f, Icon, Icon), e);
+            if (r.width > RowH + 1f) GUI.Label(new Rect(r.x + Icon + 10, r.y + 1, r.width - Icon - 14, r.height - 2), e.Text, line);
             GUI.color = was;
             if (hover) { popup = e.Text + (e.places.Count > 0 ? "\n<color=#999>Клик — посмотреть" + (e.places.Count > 1 ? $", мест: {e.places.Count}" : "") + "</color>" : ""); over = r; }
             if (mine && GUI.Button(r, GUIContent.none, GUIStyle.none)) Click(e);

@@ -4,7 +4,7 @@ using UnityEngine;
 public partial class BuildUI
 {
     Vector2? wireFrom;                  // the clamp a wire starts at
-    public Vector2? WireFrom => wireFrom;
+    Vector2? wireBack;                  // ...and where the wire before it began: Ctrl+Z goes back there
 
     /// The section or a thing of it is open: wires shine through everything, clamps are shown.
     public bool Electric => WiringItem || (Selected != null && (Selected.kind == BuildCatalog.Kind.Accumulator || Selected.kind == BuildCatalog.Kind.Pump || Selected.kind == BuildCatalog.Kind.Well || Selected.kind == BuildCatalog.Kind.Cooler || Selected.kind == BuildCatalog.Kind.WindTurbine || Selected.kind == BuildCatalog.Kind.Knife || Selected.kind == BuildCatalog.Kind.Electrode || Selected.kind == BuildCatalog.Kind.Transformer || Selected.kind == BuildCatalog.Kind.Enricher))
@@ -28,8 +28,12 @@ public partial class BuildUI
         }
         var at = Current.Pick(world);
         if (at == null) { Flash(wireFrom == null ? "Провод начинается от зажима: динамо, аккумулятора, опоры, выключателя, трансформатора или бура" : "Здесь нет зажима. Далеко тянуть — поставьте опору"); return; }
-        if (wireFrom == null || (wireFrom.Value - at.Value.at).sqrMagnitude < 0.5f) { wireFrom = wireFrom == null ? at.Value.at : (Vector2?)null; return; }
-        if (PlaceWire(wireFrom.Value, at.Value.at, Material)) wireFrom = at.Value.at;        // and on from here
+        if (wireFrom == null || (wireFrom.Value - at.Value.at).sqrMagnitude < 0.5f) { wireFrom = wireFrom == null ? at.Value.at : (Vector2?)null; wireBack = null; return; }
+        if (!PlaceWire(wireFrom.Value, at.Value.at, Material)) return;
+        // on from a pole or a switch; at anything else the wire has arrived
+        bool on = at.Value.owner is PowerSystem.Pole;
+        wireBack = on ? wireFrom : null;
+        wireFrom = on ? at.Value.at : (Vector2?)null;
     }
 
     WheelSystem.Wheel AxleNear(Vector2 p)
@@ -96,6 +100,7 @@ public partial class BuildUI
     /// `sw`: a switch, one that goes off by itself above `limit` A.
     public bool PlacePole(Vector2Int pos, bool sw = false, float limit = 0f)
     {
+        if (OnForeign(new RectInt(pos, new Vector2Int(PoleWide(sw), PowerSystem.PoleH)))) return false;
         string why = PoleBlocked(pos, sw);
         if (why != null) { Flash((sw ? "Выключатель" : "Опору") + " не поставить: " + why); return false; }
         var o = PolePrice(sw);
@@ -132,6 +137,7 @@ public partial class BuildUI
     /// Over a wire of another metal: takes its place, and what was in that comes back.
     public bool PlaceWire(Vector2 a, Vector2 b, int mat = Mat.Copper)
     {
+        if (OnForeign(Between(a, b))) return false;
         string why = WireBlocked(a, b, mat);
         if (why != null) { Flash("Провод: " + why); return false; }
         var o = BuildCatalog.OptionOf(BuildCatalog.Kind.Wire, mat);
@@ -168,7 +174,7 @@ public partial class BuildUI
 
     string WiringStatus()
     {
-        string s = Selected.kind == BuildCatalog.Kind.Wire ? (wireFrom == null ? "кликните по зажиму" : "кликните по второму зажиму, Esc — отпустить")
+        string s = Selected.kind == BuildCatalog.Kind.Wire ? (wireFrom == null ? "кликните по зажиму" : "кликните по второму зажиму: от опоры провод пойдёт дальше, ПКМ — закончить")
             : PoleItem ? "ЛКМ — поставить, Esc — отмена" : "ЛКМ по оси турбины, Esc — отмена";
         string rotor = Selected.kind == BuildCatalog.Kind.Dynamo ? $" · ротор: {MaterialDB.Names[Material]}" : Selected.kind == BuildCatalog.Kind.Wire ? $" · {MaterialDB.Names[Material]}, держит до {PowerSystem.Amps(PowerSystem.MetalOf(Material).amps)}" : "";
         return $"<b>{Selected.name}</b>{rotor}   <color=#aaa>{s}</color>";
@@ -237,7 +243,7 @@ public partial class BuildUI
         PowerSystem.DrawClamp(from, true);
         string no = same ? null : WireBlocked(from, to, Material);
         for (int i = 0; i < 16 && !same; i++) Gfx.WorldLine(PowerSystem.At(from, to, i / 16f), PowerSystem.At(from, to, (i + 1) / 16f), 0.5f, no != null ? BadCol : Color.Lerp(PowerSystem.LookOf(Material).c, new Color(1f, 1f, 0.9f, at == null ? 0.5f : 1f), at == null ? 0.2f : 0.35f));
-        DrawCursorLabel(same ? "<color=#aaa>ведите ко второму зажиму</color>" : no != null ? $"<color=#ff7a6a>{no}</color>"
+        DrawCursorLabel(same ? "<color=#aaa>ведите ко второму зажиму, ПКМ — закончить</color>" : no != null ? $"<color=#ff7a6a>{no}</color>"
             : $"{(Current.WireBetween(from, to) != null ? "заменить, " : "")}{PowerSystem.Length(from, to):0} куб.: {CostText(PowerSystem.WirePrice(from, to))}   {Bears(from, to)}" + (at == null ? "   <color=#aaa>нужен зажим</color>" : ""));
     }
 }

@@ -54,14 +54,15 @@ public partial class Upgrades
     {
         this.market = market;
         Now = this;
-        var planter = Add("planter", "Лесник", null, 0, 0f, 0f, 15, 1, ToolIcons.Planter, "Сам сажает деревья, рубит их и отдаёт брёвна на ленту. Раздел «Механизмы».");
+        var planter = Add("planter", "Лесник", null, 0, 0f, 0f, 15, 1, ToolIcons.Forester, "Сам сажает деревья, рубит их и отдаёт брёвна на ленту. Раздел «Механизмы».");
         Add("growth", "Скорость роста", planter, 1, 0f, -1f, 0, GrowthCosts.Length, ToolIcons.Item(Mat.Sapling),
-            "Деревья лесника вырастают быстрее.", l => $"×{1 + l}").costs = GrowthCosts;
+            "Деревья лесника вырастают быстрее.", l => $"×{1f + GrowthStep * l:0.#}").costs = GrowthCosts;
 
         var mine = Add("mine", "Радиус сбора", planter, 0, -1f, 0f, 10, MineShape.Levels, ToolIcons.Pickaxe,
             "Один удар «Сбора» (Q) бьёт по большему пятну вокруг курсора.", l => $"{MineShape.Cells(l).Length} клеток");
-        var grab = Add("grab", "Захват", mine, 1, -2f, -0.8f, 15, 10, ToolIcons.Hook,
+        var grab = Add("grab", "Захват", mine, 1, -2f, -0.8f, 0, GrabCosts.Length, ToolIcons.Hook,
             "Крюк (G) уносит больше кубов за раз.", l => $"{HandStart + HandStep * l} кубов");
+        grab.costs = GrabCosts;
         var liquids = Add("liquids", "Захват жидкостей", grab, 2, -3f, -0.8f, 50, 1, ToolIcons.Bucket,
             "Крюк (G) берёт и жидкости: воду, нефть, топливо. Объём тот же, что у сыпучего. Горячее 100°C — только с «Захватом горячего».");
         Add("hot", "Захват горячего", liquids, 1, -4f, -0.8f, 100, 1, ToolIcons.HotBucket,
@@ -73,58 +74,56 @@ public partial class Upgrades
         Add("repair", "Ремонт", heat, 1, -4f, -1.6f, 50, 1, ToolIcons.Hammer,
             "Инструмент (B): показывает погоревшие и подтаявшие механизмы и сколько материала нужно каждому, чинит их со складов.");
         Add("radar", "Георадар", heat, 1, -3f, -2.4f, 0, RadarCosts.Length, ToolIcons.Radar,
-            "Инструмент (N): клик отправляет луч вниз до самого дна мира, и он показывает столб земли под собой — руды, жидкости, лаву. С каждым шагом столб шире, а перезарядка короче.",
-            l => l == 0 ? "нет инструмента" : $"столб {PlayerTools.RadarWidth(l)} клеток, перезарядка {PlayerTools.RadarRest(l):0} с").costs = RadarCosts;
+            "Инструмент (N): выберите, что искать, и кликните — линии покажут, в какой стороне ближайшая залежь и ближайшая богатая жила. Каждый уровень учит искать ещё что-то одно.",
+            l => l == 0 ? "нет инструмента" : $"{(l == 1 ? "" : "+ ")}{PlayerTools.Ores[l - 1].name.ToLowerInvariant()}, перезарядка {PlayerTools.RadarRest(l):0} с").costs = RadarCosts;
         Add("prints", "Чертежи", mine, 1, -2f, 0.8f, 20, 5, ToolIcons.Blueprint,
-            "Сохраняйте свои постройки как чертежи и ставьте их целиком: раздел «Чертежи» внизу.", l => l == 0 ? "нельзя сохранять" : $"до {Prints(l)} чертежей");
+            "Копируйте свои постройки вместе с настройками: Ctrl+C, рамка, клик. И сохраняйте их как чертежи: раздел «Чертежи» внизу.", l => l == 0 ? "нельзя сохранять" : $"до {Prints(l)} чертежей");
 
         var drill = Add("drill", "Бур", planter, 0, 1f, -0.6f, 100, 1, ToolIcons.Drill, "Сам бурит шахту под собой и поднимает породу. Раздел «Механизмы».");
-        Add("caster", "Литейная машина", drill, 1, 2f, -1.4f, 150, 1, ToolIcons.Caster, "Разливает расплав в слитки. Раздел «Тепло».");
-        Add("crusher", "Дробилка", byId["caster"], 1, 2f, -2.2f, 150, 1, ToolIcons.Crusher, "Размалывает щебень в песок, а слитки обратно в руду. Раздел «Механизмы».");
-        Add("enricher", "Обогатитель", byId["crusher"], 1, 3f, -2.2f, 2500, 1, ToolIcons.Enricher, "Делает из урановой руды топливо для реактора. Нужен сильный ток, 500 В: без трансформатора не заработает. Раздел «Механизмы».");
+        Add("caster", "Литейная машина", drill, 1, 2f, -1.4f, 100, 1, ToolIcons.Caster, "Разливает расплав в слитки. Раздел «Тепло».");
+        Add("crusher", "Дробилка", byId["caster"], 1, 2f, -2.2f, 400, 1, ToolIcons.Crusher, "Размалывает щебень в песок, а слитки обратно в руду. Раздел «Механизмы».");
+        Add("enricher", "Обогатитель", byId["crusher"], 1, 3f, -2.2f, 5000, 1, ToolIcons.Enricher, "Делает из урановой руды топливо для реактора. Нужен сильный ток, 500 В: без трансформатора не заработает. Раздел «Механизмы».");
         var valve = Add("valve", "Клапан", drill, 1, 2f, -0.6f, 35, 1, ToolIcons.Valve, "Пропускает жидкости, пар и сыпучее только в одну сторону. Раздел «Логистика».");
         Add("valveFilter", "Клапан с фильтром", valve, 1, 3f, -0.6f, 50, 1, ToolIcons.ValveFilter, "Клапан, который пропускает только выбранные материалы. Раздел «Логистика».");
         Add("gate", "Заслонка", valve, 1, 2f, 0.2f, 60, 1, ToolIcons.Gate, "Балка, которая выезжает из корпуса: закрывает печь, держит насыпь, перекрывает воду. Тянется мышью. Раздел «Механизмы».");
         Add("drive", "Привод", byId["gate"], 1, 1f, 0.2f, 200, 1, ToolIcons.Drive, "Поршень: двигает любые блоки, поставленные перед ним, до 8 блоков в любую сторону, и стержень реактора, и электрод дуговой печи. Мышью, рычагом или по датчику. Раздел «Механизмы».");
-        Add("doser", "Дозатор", valve, 1, 3f, -1.4f, 180, 1, ToolIcons.Doser, "Выдаёт сыпучее партиями в нужной пропорции: для бронзы и стали. Раздел «Логистика».");
-        var pipe = Add("pipe", "Трубы", valve, 1, 3f, 0.2f, 160, 1, ToolIcons.Pipe, "Трубы и вентили. Несут жидкость сквозь стены и породу в любую сторону: из бака повыше — без тока. Раздел «Трубы».");
-        var pump = Add("pump", "Насос", pipe, 1, 4f, 0.2f, 450, 1, ToolIcons.Pump, "Гонит жидкость по трубе вверх, например в водонапорную башню. Нужен ток. Раздел «Трубы».");
-        Add("cooler", "Охладитель", pump, 1, 4f, -0.6f, 600, 1, ToolIcons.Cooler, "Забирает тепло с одной стороны и отдаёт на другой: одно остывает, другое греется. Нужен ток. Раздел «Тепло».");
-        Add("lift", "Напор насоса", pump, 1, 5f, -0.6f, 200, 4, ToolIcons.Pump, "Каждый насос поднимает жидкость выше.", l => $"{PipeSystem.PumpLift + LiftStep * l} кубов вверх");
-        var well = Add("well", "Скважина", pump, 1, 5f, 0.2f, 1500, 1, ToolIcons.Well, "Бурит вниз сквозь всё, находит подземную воду и нефть и качает их. Нужен ток. Раздел «Механизмы».");
-        Add("bore", "Скорость проходки", well, 1, 6f, -0.6f, 600, 4, ToolIcons.Well, "Штанга скважины уходит вниз быстрее.", l => $"{1f + BoreStep * l:0.0} куба в секунду");
-        Add("flow", "Подача", well, 1, 6f, 0.2f, 800, 4, ToolIcons.Pipe, "Скважины качают, а трубы пропускают больше.", l => $"{100f * (1f + FlowStep * l):0} %");
-        Add("column", "Колонна и горелка", well, 1, 6f, 1f, 3000, 1, ToolIcons.Column, "Колонна делит нефть на мазут, дизель, бензин и газ, горелка их жжёт. Раздел «Тепло».");
+        Add("doser", "Дозатор", valve, 1, 3f, -1.4f, 180, 1, ToolIcons.Doser, "Надевается на ленту и пропускает не больше стольких кубов в секунду, сколько зададите: так смешивают в нужной доле, например 4 железа на 1 уголь для стали. Раздел «Логистика».");
+        var pipe = Add("pipe", "Трубы", valve, 1, 3f, 0.2f, 320, 1, ToolIcons.Pipe, "Трубы и вентили. Несут жидкость сквозь стены и породу в любую сторону: из бака повыше — без тока. Раздел «Трубы».");
+        var pump = Add("pump", "Насос", pipe, 1, 4f, 0.2f, 900, 1, ToolIcons.Pump, "Гонит жидкость по трубе вверх, например в водонапорную башню. Нужен ток. Раздел «Трубы».");
+        Add("cooler", "Охладитель", pump, 1, 4f, -0.6f, 1200, 1, ToolIcons.Cooler, "Забирает тепло с одной стороны и отдаёт на другой: одно остывает, другое греется. Нужен ток. Раздел «Тепло».");
+        Add("lift", "Напор насоса", pump, 1, 5f, -0.6f, 400, 4, ToolIcons.Pump, "Каждый насос поднимает жидкость выше.", l => $"{PipeSystem.PumpLift + LiftStep * l} кубов вверх");
+        var well = Add("well", "Скважина", pump, 1, 5f, 0.2f, 3000, 1, ToolIcons.Well, "Бурит вниз сквозь всё, находит подземную воду и нефть и качает их. Нужен ток. Раздел «Механизмы».");
+        Add("bore", "Скорость проходки", well, 1, 6f, -0.6f, 1200, 4, ToolIcons.Well, "Штанга скважины уходит вниз быстрее.", l => $"{1f + BoreStep * l:0.0} куба в секунду");
+        Add("flow", "Подача", well, 1, 6f, 0.2f, 1600, 4, ToolIcons.Pipe, "Скважины качают, а трубы пропускают больше.", l => $"{100f * (1f + FlowStep * l):0} %");
+        Add("column", "Колонна и горелка", well, 1, 6f, 1f, 6000, 1, ToolIcons.Column, "Колонна делит нефть на мазут, дизель, бензин и газ, горелка их жжёт. Раздел «Тепло».");
         Add("drillSpeed", "Скорость бура", drill, 1, 1f, -1.4f, 500, 5, ToolIcons.Drill, "Все буры работают быстрее, ток берут тот же.", l => $"{100f * (1f + DrillStep * l):0} %");
         Add("bigDrill", "Большой бур", drill, 1, 1f, -2.2f, 600, 1, ToolIcons.BigDrill, "Шахта втрое шире обычной, а тока нужно лишь вдвое больше. Раздел «Механизмы».");
 
         // better materials, one after another: what each opens is worked out from the options in BuildCatalog, see For
         var copper = Add("copper", "Стройка из меди", planter, 0, 1f, 1f, 100, 1, ToolIcons.Item(Mat.CopperIngot),
             "Бур, который берёт железную руду, сланец и базальт, и лесопилка побыстрее. От тока бур ускоряется втрое, лесопилка — вдвое. Ещё ленты вдвое быстрее деревянных, стены, турбины и клапаны из меди.");
-        var bronze = Add("bronze", "Стройка из бронзы", copper, 1, 2f, 1f, 200, 1, ToolIcons.Item(Mat.BronzeIngot),
-            "Бур и кирка берут гранит. Ещё ленты на четверть быстрее медных, стены, турбины и клапаны.");
-        var iron = Add("iron", "Стройка из железа", bronze, 1, 3f, 1f, 400, 1, ToolIcons.Item(Mat.IronIngot),
-            "Бур и кирка берут кварцит, бур в полтора раза быстрее медного. Быстрые лесник и литейная машина. Ещё трубы, ленты, стены, турбины и клапаны из железа.");
-        Add("steel", "Стройка из стали", iron, 1, 4f, 1f, 800, 1, ToolIcons.Item(Mat.SteelIngot), "Бур и кирка берут обсидиан, бур в полтора раза быстрее железного. Самые быстрые ленты.");
+        var iron = Add("iron", "Стройка из железа", copper, 1, 2f, 1f, 400, 1, ToolIcons.Item(Mat.IronIngot),
+            "Бур и кирка берут гранит, боксит и кварцит, бур в полтора раза быстрее медного. Быстрые лесник и литейная машина. Ещё трубы, ленты, стены, турбины и клапаны из железа.");
+        Add("steel", "Стройка из стали", iron, 1, 3f, 1f, 800, 1, ToolIcons.Item(Mat.SteelIngot), "Бур и кирка берут обсидиан, бур в полтора раза быстрее железного. Быстрые ленты и пневмотрубы.");
 
         var signals = Add("signals", "Автоматика", copper, 1, 2f, 1.8f, 150, 1, ToolIcons.Devices[(int)DeviceKind.Heat],
             "Датчики температуры, вещества и механизмов, рычаг, инвертор, тревога и сигнальные провода: буры, насосы, клапаны, заслонки и горелки включаются сами. Раздел «Автоматика».");
         Add("logic", "Логика", signals, 1, 3f, 1.8f, 500, 1, ToolIcons.Devices[(int)DeviceKind.Logic],
             "Приборы с золотыми контактами: И и ИЛИ, компаратор, вычислитель, память, таймер. Раздел «Автоматика».");
 
-        var dynamo = Add("dynamo", "Турбина и динамо", planter, 0, 1f, 2.8f, 250, 1, BuildCatalog.TurbineIcon,
-            "Колесо с лопастями крутится от потока, динамо на его оси даёт ток, 100 В, медные провода и опоры несут его к механизмам. Раздел «Электрика».");
-        Add("bigTurbine", "Большая турбина", dynamo, 1, 1f, 3.6f, 1500, 1, ToolIcons.BigTurbine, "Четыре ряда лопастей на одном валу: раскрутить труднее, а тока в несколько раз больше. Раздел «Электрика».");
-        var cell = Add("cell", "Аккумулятор", dynamo, 1, 2f, 2.8f, 300, 1, ToolIcons.Accumulator, "Копит лишний ток и отдаёт, когда его не хватает. Вместе с ним — выключатель: размыкает линию рукой, по сигналу или сам, когда ток слишком сильный. Раздел «Электрика».");
-        Add("cellRoom", "Ёмкость аккумулятора", cell, 1, 3f, 2.8f, 200, 5, ToolIcons.Accumulator, "Каждый аккумулятор держит больше.", l => PowerSystem.Joules(PowerSystem.CellRoom * (1f + RoomStep * l)));
-        Add("mirrors", "Массив зеркал", cell, 1, 3f, 4.4f, 500, 1, ToolIcons.Mirrors, "Собирает солнце в одну точку и греет её без топлива, но медленно. Нужно стекло. Раздел «Тепло».");
-        var transformer = Add("transformer", "Трансформатор", cell, 1, 3f, 3.6f, 500, 1, ToolIcons.Transformer, "Поднимает напряжение со 100 до 500 В и опускает обратно, до 300 Вт. Та же мощность идёт впятеро меньшим током: дальняя линия почти ничего не теряет, а обогатитель наконец получает свои 500 В. Раздел «Электрика».");
-        var gold = Add("gold", "Стройка из золота", transformer, 1, 4f, 3.6f, 900, 1, ToolIcons.Item(Mat.GoldIngot), "Золотой провод: вдвое больше тока, чем у медного, и меньше всех теряет. Аккумулятор на 500 В, впятеро больше обычного. Трансформатор из стали и золота: до 2500 В и 2000 Вт — для дуговой печи и реактора. Раздел «Электрика».");
-        var arc = Add("arc", "Дуговая печь", gold, 1, 5f, 3.6f, 1500, 1, ToolIcons.Electrode, "Рубильник подводит ток, 2500 В, к металлу, между электродом и дном печи горит дуга до 3000 °C. Только так из боксита выходит алюминий. Раздел «Электрика».");
-        Add("aluminium", "Стройка из алюминия", arc, 1, 6f, 3.6f, 600, 1, ToolIcons.Item(Mat.AluminiumIngot), "Алюминиевый провод: держит вчетверо больше тока, чем медный, но больше всех теряет — для коротких толстых линий и высокого напряжения. Стены, турбины и клапаны из алюминия: лёгкий металл, который плавится уже при 660 °C.");
-        Add("wind", "Ветряк", arc, 1, 6f, 4.4f, 1200, 1, ToolIcons.Wind, "Даёт ток от ветра: ни топлива, ни воды. Нужны простор и 40 алюминиевых слитков. Раздел «Электрика».");
-        Add("coil", "Обмотка динамо", dynamo, 1, 2f, 3.6f, 200, 5, ToolIcons.Dynamo, "Динамо дают больше тока при том же ходе колеса.", l => $"{100f * (1f + CoilStep * l):0} %");
-        Add("rotor", "Магнитный ротор", dynamo, 1, 2f, 4.4f, 1200, 1, ToolIcons.RotorSteel, "Стальной ротор: в полтора раза больше тока. Ставится в готовое динамо, нужна сталь.");
+        var dynamo = Add("dynamo", "Турбина и динамо", planter, 0, 1f, 2.8f, 500, 1, BuildCatalog.TurbineIcon,
+            "Колесо с лопастями крутится от потока, динамо на его оси даёт ток, 100 В, медные провода и опоры несут его к механизмам. Раздел «Электрика». Вместе с ними — пневмотрубы, раздел «Логистика».");
+        Add("bigTurbine", "Большая турбина", dynamo, 1, 1f, 3.6f, 3000, 1, ToolIcons.BigTurbine, "Четыре ряда лопастей на одном валу: раскрутить труднее, а тока в несколько раз больше. Раздел «Электрика».");
+        var cell = Add("cell", "Аккумулятор", dynamo, 1, 2f, 2.8f, 600, 1, ToolIcons.Accumulator, "Копит лишний ток и отдаёт, когда его не хватает. Вместе с ним — выключатель: размыкает линию рукой, по сигналу или сам, когда ток слишком сильный. Раздел «Электрика».");
+        Add("cellRoom", "Ёмкость аккумулятора", cell, 1, 3f, 2.8f, 400, 5, ToolIcons.Accumulator, "Каждый аккумулятор держит больше.", l => PowerSystem.Joules(PowerSystem.CellRoom * (1f + RoomStep * l)));
+        Add("mirrors", "Массив зеркал", cell, 1, 3f, 4.4f, 1000, 1, ToolIcons.Mirrors, "Собирает солнце в одну точку и греет её без топлива, но медленно. Нужно стекло. Раздел «Тепло».");
+        var transformer = Add("transformer", "Трансформатор", cell, 1, 3f, 3.6f, 1000, 1, ToolIcons.Transformer, "Поднимает напряжение со 100 до 500 В и опускает обратно, до 300 Вт. Та же мощность идёт впятеро меньшим током: дальняя линия почти ничего не теряет, а обогатитель наконец получает свои 500 В. Раздел «Электрика».");
+        var gold = Add("gold", "Стройка из золота", transformer, 1, 4f, 3.6f, 1800, 1, ToolIcons.Item(Mat.GoldIngot), "Золотой провод: вдвое больше тока, чем у медного, и меньше всех теряет. Аккумулятор на 500 В, впятеро больше обычного. Трансформатор из стали и золота: до 2500 В и 2000 Вт — для дуговой печи и реактора. Раздел «Электрика».");
+        var arc = Add("arc", "Дуговая печь", gold, 1, 5f, 3.6f, 3000, 1, ToolIcons.Electrode, "Рубильник подводит ток, 2500 В, к металлу, между электродом и дном печи горит дуга до 3000 °C. Только так из боксита выходит алюминий. Раздел «Электрика».");
+        Add("aluminium", "Стройка из алюминия", arc, 1, 6f, 3.6f, 1200, 1, ToolIcons.Item(Mat.AluminiumIngot), "Алюминиевый провод: держит вчетверо больше тока, чем медный, но больше всех теряет — для коротких толстых линий и высокого напряжения. Самые быстрые ленты и пневмотрубы. Плавится уже при 660 °C.");
+        Add("wind", "Ветряк", arc, 1, 6f, 4.4f, 2400, 1, ToolIcons.Wind, "Даёт ток от ветра: ни топлива, ни воды. Нужны простор и 40 алюминиевых слитков. Раздел «Электрика».");
+        Add("coil", "Обмотка динамо", dynamo, 1, 2f, 3.6f, 400, 5, ToolIcons.Dynamo, "Динамо дают больше тока при том же ходе колеса.", l => $"{100f * (1f + CoilStep * l):0} %");
+        Add("rotor", "Магнитный ротор", dynamo, 1, 2f, 4.4f, 2400, 1, ToolIcons.RotorSteel, "Стальной ротор: в полтора раза больше тока. Ставится в готовое динамо, нужна сталь.");
     }
 
     Upgrade Add(string id, string name, Upgrade parent, int needs, float x, float y, int cost, int max, Texture2D icon, string text, Func<int, string> effect = null)
@@ -162,8 +161,8 @@ public partial class Upgrades
     public bool Liquids => Owned("liquids");
     public bool HotLiquids => Owned("hot");
     /// The hardest rock the pick takes (MaterialDB.Grade): it keeps up with the drills, so that nothing is dug past them by hand.
-    public int PickGrade => Owned("steel") ? 4 : Owned("iron") ? 3 : Owned("bronze") ? 2 : 1;
-    static readonly string[] PickNodes = { "", "", "bronze", "iron", "steel" };
+    public int PickGrade => Owned("steel") ? 4 : Owned("iron") ? 3 : 1;
+    static readonly string[] PickNodes = { "", "", "iron", "iron", "steel" };
     /// What has to be bought before the pick takes that rock.
     public string PickNeeds(int mat) => $"откройте «{Find(PickNodes[Mathf.Clamp(MaterialDB.Grade[mat], 2, 4)]).name}» (U)";
     /// The heat tool by level: the most it heats to, which decides what it can light (MatProps.igniteT: leaves and
@@ -174,10 +173,12 @@ public partial class Upgrades
     static int Prints(int level) => level == 0 ? 0 : PrintsStart << (level - 1);
     public int BlueprintSlots => Prints(Level("prints"));
 
-    static readonly int[] GrowthCosts = { 50, 100, 200 };
-    static readonly int[] RadarCosts = { 100, 200, 400, 800, 1600 };      // Radar.cs
-    /// How many times faster than at first the planters' trees grow.
-    public int Growth => 1 + Level("growth");
+    static readonly int[] GrowthCosts = { 50, 100, 200, 400, 800, 1600 };
+    static readonly int[] GrabCosts = { 15, 30, 60, 120, 240, 480, 960, 1920, 3840, 7680, 9200, 11000, 13000, 16000, 19000, 23000, 27000, 33000, 40000, 48000 };
+    public const float GrowthStep = 0.5f;
+    static readonly int[] RadarCosts = { 100, 200, 400, 700, 1100, 1600, 2400, 3500, 5000 };      // PlayerTools.Ores
+    /// How many times faster than at first the foresters' trees grow.
+    public float Growth => 1f + GrowthStep * Level("growth");
 
     public int PumpLift => PipeSystem.PumpLift + LiftStep * Level("lift");
     public float BoreSpeed => 1f + BoreStep * Level("bore");
@@ -197,7 +198,6 @@ public partial class Upgrades
             switch (mat)
             {
                 case Mat.Copper: return byId["copper"];
-                case Mat.Bronze: return byId["bronze"];
                 case Mat.Metal: return byId["iron"];
                 case Mat.Steel: return byId["steel"];
                 case Mat.Gold: return byId["gold"];
@@ -207,7 +207,7 @@ public partial class Upgrades
         }
         switch (it.kind)
         {
-            case BuildCatalog.Kind.Turbine: case BuildCatalog.Kind.Dynamo: case BuildCatalog.Kind.Wire: case BuildCatalog.Kind.Pole: return byId["dynamo"];
+            case BuildCatalog.Kind.Turbine: case BuildCatalog.Kind.Dynamo: case BuildCatalog.Kind.Wire: case BuildCatalog.Kind.Pole: case BuildCatalog.Kind.Tube: return byId["dynamo"];
             case BuildCatalog.Kind.BigTurbine: return byId["bigTurbine"];
             case BuildCatalog.Kind.Accumulator: case BuildCatalog.Kind.Switch: return byId["cell"];
             case BuildCatalog.Kind.Transformer: return byId["transformer"];
@@ -216,7 +216,7 @@ public partial class Upgrades
             case BuildCatalog.Kind.Pump: return byId["pump"];
             case BuildCatalog.Kind.Well: return byId["well"];
             case BuildCatalog.Kind.Column: case BuildCatalog.Kind.Burner: return byId["column"];
-            case BuildCatalog.Kind.Planter: return byId["planter"];
+            case BuildCatalog.Kind.Planter: case BuildCatalog.Kind.Forester: return byId["planter"];
             case BuildCatalog.Kind.Drill: return byId["drill"];
             case BuildCatalog.Kind.BigDrill: return byId["bigDrill"];
             case BuildCatalog.Kind.Caster: return byId["caster"];

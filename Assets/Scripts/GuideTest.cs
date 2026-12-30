@@ -136,6 +136,20 @@ public partial class SandboxApp
         yield return Step("smelter", Do(() => { Fill(10, 0, 10, 8, Mat.Stone, 1200f); Fill(12, 2, 6, 6, 0); Fill(12, 2, 6, 4, Mat.MoltenCopper, 1300f); }));
         yield return Step("caster", Do(() => { build.Free = true; build.PlaceMachine(At(140), MachineKind.Caster, false, Mat.Stone); build.Free = false; }));
         yield return Step("ingots", Do(() => { var m = machines.List.Find(k => k.kind == MachineKind.Caster); m.recipe = System.Array.Find(Recipes.Caster, r => r.inMat[0] == Mat.MoltenCopper); m.stock[Mat.MoltenCopper] = 100; m.crafted = 8; }), 60f);
+        // iron, then electricity
+        yield return Step("iron", Do(() => Fill(0, 6, 3, 2, Mat.IronOre)));
+        yield return Step("charcoal", Do(() => Fill(-14, 2, 6, 2, Mat.Charcoal)));
+        yield return Step("coalfire", Do(() => Fill(12, 2, 6, 4, Mat.MoltenMetal, 1700f)));
+        yield return Step("ironcast", Do(() => Fill(-14, 6, 6, 2, Mat.IronIngot)));
+        yield return Step("power", Buy("dynamo"));
+        yield return Step("wheel", Do(() => { build.Free = true; build.PlaceTurbine((Vector2)(At(170) + new Vector2Int(0, 24)) * C, 30f, Mat.Copper); build.Free = false; }));
+        yield return Step("rotor", Do(() => power.SetDynamo(sim.Wheels.List[0], Mat.Metal)));
+        IEnumerator Spin()
+        {
+            for (int i = 0; i < 400 && guide.Current?.id != "wire"; i++) { sim.Paint(sim.Wheels.List[0].center + new Vector2(20f, 34f), 2.5f, Mat.Water); yield return Ticks(0.05f); }
+        }
+        yield return Step("steam", Spin());
+        yield return Step("wire", Seq(Do(() => { var c = machines.Add(MachineKind.Accumulator, At(192), 0, Mat.Metal); power.AddWire(PowerSystem.ClampOf(sim.Wheels.List[0]).Value, PowerSystem.ClampOf(c).Value); }), Spin()));
         for (int i = 0; i < 40 && guide.State != "end"; i++) { guide.Skip(); yield return Ticks(0.1f); }
         guideLog += $" skipped={guide.State} done";
         yield return new WaitForSecondsRealtime(1.2f);

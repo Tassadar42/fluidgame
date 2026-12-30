@@ -92,6 +92,8 @@ public partial class DrillSystem
     /// Ore left in the rich cubes the drill is working on.
     public int RichLeft(Drill d) { int s = 0; foreach (int q in d.rich) s += LeftIn(q); return s; }
 
+    /// The material of a drill out of a save: the big one was sold in others before.
+    public static int MakeNow(int w, int mat) => w > N && !System.Array.Exists(BuildCatalog.Find(BuildCatalog.Kind.BigDrill).options, o => o.mat == mat) ? Mat.Metal : mat;
     public static BuildCatalog.Option PriceOf(int w, int mat) => BuildCatalog.OptionOf(w > N ? BuildCatalog.Kind.BigDrill : BuildCatalog.Kind.Drill, mat);
 
     /// The rig's cubes: legs, shaft (w cubes wide) between them and the bowl.
@@ -348,7 +350,7 @@ public partial class DrillSystem
         });
     }
 
-    static readonly string[] Better = { "", "медный бур или лучше", "бронзовый бур или лучше", "железный бур или лучше", "стальной бур" };
+    static readonly string[] Better = { "", "медный бур или лучше", "железный бур или лучше", "железный бур или лучше", "стальной бур" };
     /// Which drill takes a rock that is too hard for a wooden one.
     public static string Needs(int mat) => MaterialDB.Grade[mat] >= MaterialDB.NoDrill ? "не бурится" : "нужен " + Better[Mathf.Clamp(MaterialDB.Grade[mat], 0, Better.Length - 1)];
 

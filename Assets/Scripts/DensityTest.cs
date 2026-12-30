@@ -78,7 +78,7 @@ public partial class SandboxApp
         // ---- loose goods dropped into a pool ten cubes deep, and the same let go at its bottom. Height of their middle over the
         // pool's floor: 0..1 lies on the bottom, about 10 floats
         var goods = new[] { Mat.LooseDirt, Mat.Sand, Mat.Gravel, Mat.CopperOre, Mat.CopperIngot, Mat.GoldIngot, Mat.CoalLump, Mat.Logs, Mat.Ash, Mat.Litter };
-        if (Part("pool")) foreach (var (mat, name) in new[] { (Mat.Water, "water"), (Mat.Oil, "oil"), (Mat.MoltenTin, "Sn") })
+        if (Part("pool")) foreach (var (mat, name) in new[] { (Mat.Water, "water"), (Mat.Oil, "oil"), (Mat.MoltenAluminium, "Al") })
             foreach (bool above in new[] { true, false })
             {
                 Floor();

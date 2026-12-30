@@ -68,11 +68,11 @@ public static class BlockArt
         for (int m=1;m<Mat.Count;m++)
         {
             bool wet = m==Mat.WaterSand, oily = m==Mat.OilRock;      // ground with something in its pores
-            bool seam = oily || m==Mat.Copper || m==Mat.Tin || m==Mat.IronVein || m==Mat.GoldVein || m==Mat.Coal || m==Mat.BauxiteVein || m==Mat.UraniumVein;
+            bool seam = oily || m==Mat.Copper || m==Mat.IronVein || m==Mat.GoldVein || m==Mat.Coal || m==Mat.BauxiteVein || m==Mat.UraniumVein;
             bool green = m==Mat.Leaves || m==Mat.Litter, pellet = m==Mat.Uranium || m==Mat.SpentFuel;
             bool fine = wet || m==Mat.LooseDirt || m==Mat.Sand || m==Mat.Ash;
             if (!seam && !green && !fine && m!=Mat.Gravel && m!=Mat.BasaltGravel && !(m>=Mat.SlateRubble && m<=Mat.ObsidianRubble) &&
-                m!=Mat.CoalLump && m!=Mat.Charcoal && m!=Mat.CopperOre && m!=Mat.TinOre && m!=Mat.IronOre && m!=Mat.GoldOre && m!=Mat.BronzeScrap && m!=Mat.SteelScrap &&
+                m!=Mat.CoalLump && m!=Mat.Charcoal && m!=Mat.CopperOre && m!=Mat.IronOre && m!=Mat.GoldOre && m!=Mat.SteelScrap &&
                 m!=Mat.Coke && m!=Mat.Graphite && m!=Mat.Plastic && m!=Mat.Bauxite && m!=Mat.UraniumOre && !pellet) continue;
             stamped[m] = true;
             Color b = (Color)table[m].color;

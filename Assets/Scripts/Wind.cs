@@ -100,6 +100,7 @@ public partial class MachineSystem
         foreach (var m in List)
         {
             if (m.wind != null) WindToBack(into, view, m);
+            if (m.forester != null) ForesterToBack(into, view, m);
             if (m.knife != null) CablesToBack(into, view, m);
         }
     }

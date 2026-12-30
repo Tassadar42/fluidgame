@@ -97,7 +97,7 @@ public partial class SandboxApp
         yield return Ticks(0.3f);
         // storage -> splitter -> crossing, sawmill, launcher
         var store = machines.Add(MachineKind.Storage, At(0, 0), 0, Mat.Wood);
-        store.stock[Mat.Logs] = 200; store.stock[Mat.Gravel] = 40; store.stock[Mat.CopperIngot] = 30;
+        store.stock[Mat.Logs] = 200; store.stock[Mat.Gravel] = 40; store.stock[Mat.CopperIngot] = 60;
         foreach (var p in store.ports) if (p.output) p.mask = 1ul << Mat.Logs;
         drills.Add(At(24, 0), Mat.Metal, _ => { });
         var saw = machines.Add(MachineKind.Sawmill, At(40, 0), 0, Mat.Wood);
@@ -112,11 +112,17 @@ public partial class SandboxApp
         cast.stock[Mat.MoltenCopper] = 5; cast.melts[Mat.MoltenCopper] = 0.4f; cast.melts[Mat.MoltenGlass] = 0.3f; cast.stock[Mat.MoltenGlass] = 2;
         var nursery = machines.Add(MachineKind.Nursery, At(150, 0), 0, Mat.Wood);
         nursery.stock[Mat.Litter] = 40;
-        var plant = machines.Add(MachineKind.Planter, At(174, 24), 0, Mat.Metal);
-        plant.stock[Mat.Sapling] = 5;
-        var dose = machines.Add(MachineKind.Doser, At(290, 0), 1, Mat.Wood);
-        for (int i = 0; i < Doser.Cells; i++) dose.doser.want[i] = i < 3 ? Mat.IronOre : Mat.CoalLump;
-        dose.stock[Mat.IronOre] = 5; dose.doser.batches = 7;
+        // two foresters side by side: a tree growing, one waiting for a sapling that rides, goods in the hoppers and on the belt
+        var plant = machines.Add(MachineKind.Forester, At(730, 0), 0, Mat.Wood);
+        plant.stock[Mat.Sapling] = 4;
+        var beside = machines.Add(MachineKind.Forester, At(730 + MachineSystem.ForesterW, 0), 0, Mat.Wood).forester;
+        for (int k = 0; k < 9; k++) beside.heap[k % 8].Add(new Splitter.Piece { mat = k < 4 ? Mat.Logs : Mat.Litter });
+        // a tube without current, full of planks
+        var send = machines.Add(MachineKind.Storage, At(780, 0), 0, Mat.Wood);
+        send.stock[Mat.Planks] = 100;
+        build.PlaceTube(new[] { send.ports.Find(p => p.output && p.dir == 3).cube + new Vector2Int(2, 0), At(830, 13), At(830, 30) }, Mat.Steel);
+        LayBelt(LogiAt.x + 290, LogiAt.y, 10);
+        dosers.Add(At(294, 0), 1.5f).credit = 0.5f;
         // two belts short of an outlet: it stands full and must come back so
         var crush = machines.Add(MachineKind.Crusher, At(350, 0), 0, Mat.Metal);
         crush.stock[Mat.Gravel] = 4; crush.output[Mat.Sand] = 7; crush.crusher.crushed = 21;
@@ -141,7 +147,7 @@ public partial class SandboxApp
         SaveBox(61, 14, 14, 3, Mat.Lava);
         SaveBox(20, 24, 12, 6, Mat.Wood);
         sim.Heat(new Vector2(SaveX + 26, SaveY + 24) * 2f, 8f, 900f);
-        sim.Wheels.Add(new Vector2(SaveX + 100, SaveY + 60) * 2f, 24f, 6, Mat.Bronze);
+        sim.Wheels.Add(new Vector2(SaveX + 100, SaveY + 60) * 2f, 24f, 6, Mat.Copper);
         sim.Wheels.List[0].omega = 3f;
         lamps.Add(At(70, 24), Mat.Coal, 5000f);
         // electricity: a dynamo, a pole, a full accumulator that feeds the drill
@@ -196,11 +202,10 @@ public partial class SandboxApp
         machines.Add(MachineKind.Drive, At(600, 22), MachineSystem.DriveTurn(0, 9), Mat.Steel).drive.want = 5;
         sim.Wheels.Add(new Vector2(SaveX + 640, SaveY + 40) * 2f, 40f, WheelSystem.BigBlades, Mat.Steel, WheelSystem.BigRows);
         sim.Wheels.List[1].omega = 2f;
-        // a gate half out, told by a lever; mirrors that look at something, a cooler, ash in the planter
+        // a gate half out, told by a lever; mirrors that look at something, a cooler
         var gate = machines.Add(MachineKind.Gate, At(404, 6), MachineSystem.GateTurn(1, 10), Mat.Metal);
         machines.AimAt(machines.Add(MachineKind.Mirrors, At(412, 0), 0, Mat.Glass), At(406, 8));
         machines.Add(MachineKind.Cooler, At(440, 0), 0, Mat.Steel);
-        plant.stock[Mat.Ash] = 3;
         var lever = signals.Add(At(400, 20), DeviceKind.Lever, null);
         var timer = signals.Add(At(408, 20), DeviceKind.Timer, new SignalSystem.Setup { mode = 1, at = 40f });
         signals.Connect(lever, timer.Center);
@@ -219,19 +224,20 @@ public partial class SandboxApp
         build.Capture(new RectInt(At(38, 0), new Vector2Int(60, 8)));
         // orders nobody can pay for yet: tin and bronze are in no storage
         build.Free = false;
-        build.PlaceDrill(At(308, 0), Mat.Bronze);
-        build.PlaceMachine(At(230, 20), MachineKind.Sawmill, 1, Mat.Bronze);
-        build.PlaceMachine(source.origin, MachineKind.Storage, 0, Mat.Bronze);          // instead of the wooden one
-        build.PlaceShape(At(240, 30), BuildCatalog.Categories[0].items[0], 0, Mat.Tin);
-        build.PlaceRun(new Run { a = At(250, 30), dx = 1, slope = 1, len = 12, flow = 1 }, BuildCatalog.Categories[6].items[1], Mat.Tin);
-        build.PlaceValve(At(270, 30), BuildCatalog.Categories[6].items[3], 1, Mat.Tin, null, 0, 1ul << Mat.Sand);
+        build.PlaceDrill(At(308, 0), Mat.Metal);
+        build.PlaceMachine(At(230, 20), MachineKind.Sawmill, 1, Mat.Copper);
+        build.PlaceMachine(source.origin, MachineKind.Storage, 0, Mat.Metal);          // instead of the wooden one
+        build.PlaceShape(At(240, 30), BuildCatalog.Categories[0].items[0], 0, Mat.Copper);
+        build.PlaceRun(new Run { a = At(250, 30), dx = 1, slope = 1, len = 12, flow = 1 }, BuildCatalog.Categories[6].items[1], Mat.Copper);
+        build.PlaceValve(At(270, 30), BuildCatalog.Categories[6].items[3], 1, Mat.Copper, null, 0, 1ul << Mat.Sand);
         build.PlaceLamp(At(280, 30), Mat.Coal);
-        build.PlaceTurbine(new Vector2(SaveX + 150, SaveY + 60) * 2f, 20f, Mat.Tin);
-        build.PlaceTurbine(new Vector2(SaveX + 700, SaveY + 40) * 2f, 48f, Mat.Bronze, WheelSystem.BigRows);
+        build.PlaceTurbine(new Vector2(SaveX + 150, SaveY + 60) * 2f, 20f, Mat.Aluminium);
+        build.PlaceTurbine(new Vector2(SaveX + 700, SaveY + 40) * 2f, 48f, Mat.Metal, WheelSystem.BigRows);
         build.PlaceDynamo(new Vector2(SaveX + 150, SaveY + 60) * 2f, Mat.Steel, 20f);
         build.PlacePole(At(710, 8), true, 4f); build.PlaceWire(PowerSystem.ClampOf(sw.right).Value, PowerSystem.SwitchClamp(At(710, 8), 0), Mat.Gold);
         build.PlacePole(At(40, 40)); build.PlaceWire(post, PowerSystem.PoleClamp(At(40, 40)));
-        build.PlacePipe(At(340, 10), At(370, 10), Mat.Tin); build.PlacePump(At(138, 34)); build.PlaceTap(At(126, 44));
+        build.PlaceTube(new[] { At(780, 40), At(800, 40), At(800, 50) }, Mat.Aluminium);
+        build.PlacePipe(At(340, 10), At(370, 10), Mat.Copper); build.PlacePump(At(138, 34)); build.PlaceTap(At(126, 44));
         yield return Ticks(1.5f);
         foreach (var s in sites.List.ToArray()) if (s.need > 1) sites.Deliver(s, s.item, 1);
         yield return Ticks(1.2f);
@@ -254,7 +260,7 @@ public partial class SandboxApp
             if (m.Crafts) s += $" {m.kind}={m.crafted}";
             a[$"{m.kind}{i}"] = m.kind == MachineKind.Accumulator ? m.charge : m.Total;
             if (m.electrode != null) a["worn"] = m.electrode.worn * 100f;
-            if (m.planter != null) a["planted"] = m.planter.planted * 50;      // a tree more or less is within reason
+            if (m.forester != null) a[$"planted{i}"] = m.forester.planted * 50;      // a tree more or less is within reason
         }
         foreach (var d in drills.List) a["depth"] = d.Depth;
         for (int i = 0; i < lamps.List.Count; i++) a[$"lamp{i}"] = lamps.List[i].left;
@@ -262,10 +268,12 @@ public partial class SandboxApp
         foreach (var m in machines.List) if (m.column != null && m.column.made > 0) { a["made"] = m.column.made; a["distilled"] = m.fluids.Sum(f => f.tank.Total); }
         foreach (var m in machines.List) if (m.burner != null) a["burner"] = (float)m.burner.used * FluidSim.PartPerCube;     // not its flame: that goes up and down all the time
         foreach (var w in power.Wires) if (w.lost > 0f) { a["wireheat"] = w.heat * 100f; a["wirelost"] = w.lost * 1000f; }
+        for (int i = 0; i < tubes.List.Count; i++) { var t = tubes.List[i]; s += $" tube={MaterialDB.Ids[t.mat]}:{t.points.Count}"; a[$"tube{i}"] = t.items.Count; }
         a["fission"] = sim.Fission * 10f;
         a["piped"] = pipes.InPipes; a["pumped"] = pipes.Taken;
         if (deposits.List.Count > 0) a["spring"] = (float)deposits.List[0].left;
-        for (int m = 1; m < Mat.Count; m++) if (sim.MatCount[m] > 300) a[MaterialDB.Ids[m]] = sim.MatCount[m];
+        // not the steam: it comes in puffs, any number up to 800 is right
+        for (int m = 1; m < Mat.Count; m++) if (m != Mat.Steam && sim.MatCount[m] > 300) a[MaterialDB.Ids[m]] = sim.MatCount[m];
         return (s, a);
     }
 
@@ -326,7 +334,7 @@ public partial class SandboxApp
         build.Forget();
         string anew = PickedNow();
         // an order for a turbine is longer since version 9, for a pole or a wire and any blueprint since 10
-        foreach (var s in sites.List.Where(s => s.name.Contains("урбина") || s.name == "Опора" || s.name == "Выключатель" || s.name == "Провод").ToArray()) sites.Cancel(s);
+        foreach (var s in sites.List.Where(s => s.order == BuildUI.OrderKind.Tube || s.name.Contains("урбина") || s.name == "Опора" || s.name == "Выключатель" || s.name == "Провод").ToArray()) sites.Cancel(s);
         build.Prints.Clear();
         yield return SaveAs(B);
         var older = SaveFile.Read(B, out var about);
@@ -391,7 +399,7 @@ public partial class SandboxApp
         SaveFile.Write(B, info, info.picture, chunks.Values.ToList());
         yield return LoadFrom(B);
         string got = string.Join("+", ups.List.Where(u => u.level > 0).Select(u => u.id));
-        saveLog += $" old={(loadWhy == null && got == "mine+copper+bronze+iron+dynamo" && machines.List.Find(m => m.kind == MachineKind.Sawmill).mat == Mat.Copper ? "fine" : $"BAD {loadWhy} {got}")}";
+        saveLog += $" old={(loadWhy == null && got == "mine+copper+iron+dynamo" && machines.List.Find(m => m.kind == MachineKind.Sawmill).mat == Mat.Copper ? "fine" : $"BAD {loadWhy} {got}")}";
 
         // ---- the quick save keeps the one before it, the automatic ones take turns
         for (int i = 0; i < 2; i++) { saves.Quick(); while (saves.Saving) yield return null; }

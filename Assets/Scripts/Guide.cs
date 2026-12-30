@@ -18,7 +18,7 @@ public class Guide : ISaved
         public string clip;                 // the film of it (Clips)
     }
 
-    public class Chain { public string name; public Step[] steps; }
+    public class Chain { public string name; public int[] after = { 0 }; public Step[] steps; }      // after: the chains that have to be through before it comes up
 
     public readonly Chain[] Chains;
     readonly HashSet<string> made = new HashSet<string>();
@@ -59,6 +59,10 @@ public class Guide : ISaved
         if (Of(k) is Machine m) return new Vector2(m.Center.x, (m.origin.y + MachineSystem.CubesOf(k).y) * FluidSim.Cube);
         return Plan(k) is Site s ? new Vector2(s.cubes.center.x, s.cubes.yMax) * FluidSim.Cube : (Vector2?)null;
     }
+    int Coal() => All(Mat.Charcoal) + All(Mat.CoalLump);
+    bool HasIron() => All(Mat.IronIngot) >= 10;
+    WheelSystem.Wheel Wheel() => sim.Wheels.List.Find(w => w.dynamo != 0) ?? sim.Wheels.List.FirstOrDefault();
+    Vector2? Hub() => Wheel()?.center;
     static string Of(int have, int need) => $"{Mathf.Min(have, need)} / {need}";
 
     Chain[] MakeChains()
@@ -66,7 +70,7 @@ public class Guide : ISaved
         const MachineKind store = MachineKind.Storage, mill = MachineKind.Sawmill, gun = MachineKind.Launcher;
         return new[]
         {
-            new Chain { name = "Первые монеты", steps = new[]
+            new Chain { name = "Первые монеты", after = new int[0], steps = new[]
             {
                 new Step { id = "look", title = "Осмотритесь", text = "WASD или правая кнопка мыши — двигать камеру, колесо — приближать. F — вернуться домой",
                     done = () => panned && zoomed },
@@ -86,13 +90,13 @@ public class Guide : ISaved
                     done = () => Most(mill, m => m.crafted) >= 8, count = () => Of(Most(mill, m => m.crafted), 8) },
                 new Step { id = "gun", title = "Поставьте пушку доставки", text = "«Склады» → «Пушка доставки»: 10 досок и чистое небо. Ставьте у выхода лесопилки: оттуда к ней пойдёт лента", marks = new[] { "cat:Склады", "item:Launcher" }, where = () => At(gun) ?? At(mill), clip = "launcher",
                     done = () => Of(gun) != null, count = () => Plan(gun) is Site s ? $"{s.Have} / {s.Need}" : null },
-                new Step { id = "belts", title = "Подведите к пушке ленту", text = "«Логистика» → «Конвейер»: от выхода лесопилки ко входу пушки. Доски для ленты принесите на план крюком: 1 на 4 куба", marks = new[] { "cat:Логистика", "item:Conveyor" }, where = () => At(gun), clip = "belts",
+                new Step { id = "belts", title = "Подведите к пушке ленту", text = "«Логистика» → «Конвейер»: клик у выхода лесопилки, клик у входа пушки — путь найдётся сам. Доски на план — крюком", marks = new[] { "cat:Логистика", "item:Conveyor" }, where = () => At(gun), clip = "conveyor",
                     done = () => Most(gun, m => m.byBelt) >= 5, count = () => "лентой в пушку: " + Of(Most(gun, m => m.byBelt), 5) },
                 new Step { id = "sell", title = "Продайте доски", text = "Доски едут в пушку сами, можно добавить и крюком. Она стреляет раз в минуту, и после выстрела приходят монеты", marks = new[] { "tool:Grab" }, where = () => At(gun), clip = "launcher",
                     done = () => machines.Market.Coins + machines.Market.Spent > 0, count = () => Of(gun) == null ? null : "выстрел через " + machines.Market.Timer },
                 new Step { id = "buy", title = "Купите улучшение", text = "«Улучшения» (U) → «Радиус сбора», 10 монет. Монеты дают доски: по одной за штуку", marks = new[] { "btn:upgrades", "up:mine" },
                     done = () => ups.Level("mine") >= 1, count = () => Of(machines.Market.Coins, 10) },
-                new Step { id = "auto", title = "Пусть работает само", text = "Лента от выхода склада ко входу лесопилки: склад отдаёт на неё всё. Лишнее закройте фильтром — клик по складу", marks = new[] { "cat:Логистика", "item:Conveyor" }, where = () => At(mill), clip = "belts",
+                new Step { id = "auto", title = "Пусть работает само", text = "Лента от выхода склада ко входу лесопилки, в обход — клики по дороге. Лишнее на ней закройте фильтром: клик по складу", marks = new[] { "cat:Логистика", "item:Conveyor" }, where = () => At(mill), clip = "belts",
                     done = () => Most(mill, m => m.byBelt) >= 10, count = () => "лентой в лесопилку: " + Of(Most(mill, m => m.byBelt), 10) },
             } },
             new Chain { name = "Копаем", steps = new[]
@@ -107,16 +111,16 @@ public class Guide : ISaved
                 new Step { id = "nursery", title = "Питомник", text = $"Ветки от деревьев — в питомник: из {Recipes.Nursery[0].inCount[0]} веток вырастает саженец", marks = new[] { "cat:Механизмы", "item:Nursery" }, where = () => At(MachineKind.Nursery), clip = "nursery",
                     done = () => Most(MachineKind.Nursery, m => m.crafted) >= 1 },
                 new Step { id = "forester", title = "Откройте лесника", text = "«Улучшения» (U) → «Лесник», 15 монет. Там же потом можно ускорить рост деревьев", marks = new[] { "btn:upgrades", "up:planter" },
-                    done = () => ups.Level("planter") >= 1 || Of(MachineKind.Planter) != null, count = () => Of(machines.Market.Coins, 15) },
-                new Step { id = "planter", title = "Лесник", text = "Поставьте лесника над ровной землёй, не ниже 18 кубов: под ним вырастет дерево", marks = new[] { "cat:Механизмы", "item:Planter" }, clip = "planter",
-                    done = () => Of(MachineKind.Planter) != null },
-                new Step { id = "sapling", title = "Дайте ему саженец", text = "Саженцы — в нижний вход лесника: лентой или крюком. Он сам посадит и срубит", marks = new[] { "tool:Grab" }, where = () => At(MachineKind.Planter), clip = "planter",
-                    done = () => Most(MachineKind.Planter, m => m.planter.planted) >= 1 },
-                new Step { id = "woodline", title = "Лента к складу", text = "Проведите ленту от чаши лесника к складу: брёвна поедут сами", marks = new[] { "cat:Логистика", "item:Conveyor" }, where = () => At(MachineKind.Planter),
-                    done = () => Most(MachineKind.Planter, m => m.planter.felled) >= 1 && Most(store, m => m.byBelt) >= 10, count = () => "лентой на склад: " + Of(Most(store, m => m.byBelt), 10) },
+                    done = () => ups.Level("planter") >= 1 || Of(MachineKind.Forester) != null, count = () => Of(machines.Market.Coins, 15) },
+                new Step { id = "planter", title = "Лесник", text = "«Механизмы» → «Лесник»: 10 досок и 40 земли. Дерево растёт у него внутри. Вплотную друг к другу — одно здание", marks = new[] { "cat:Механизмы", "item:Forester" }, clip = "forester",
+                    done = () => Of(MachineKind.Forester) != null, count = () => Plan(MachineKind.Forester) is Site s ? $"{s.Have} / {s.Need}" : null },
+                new Step { id = "sapling", title = "Дайте ему саженец", text = "Саженцы — в нижний вход лесника: лентой или крюком. Он сам посадит, срубит и поднимет дерево наверх", marks = new[] { "tool:Grab" }, where = () => At(MachineKind.Forester), clip = "forester",
+                    done = () => Most(MachineKind.Forester, m => m.forester.planted) >= 1 },
+                new Step { id = "woodline", title = "Лента к складу", text = "Клик у верхнего выхода лесника, клик у входа склада: брёвна и ветки поедут сами", marks = new[] { "cat:Логистика", "item:Conveyor" }, where = () => At(MachineKind.Forester), clip = "conveyor",
+                    done = () => Most(MachineKind.Forester, m => m.forester.felled) >= 1 && Most(store, m => m.byBelt) >= 10, count = () => "лентой на склад: " + Of(Most(store, m => m.byBelt), 10) },
             } },
-            // long and dear next to the rest, so it waits until all of that is done (see Open)
-            new Chain { name = "Металл", steps = new[]
+            // long and dear next to the rest, so it waits until all of that is done
+            new Chain { name = "Металл", after = new[] { 0, 1, 2 }, steps = new[]
             {
                 new Step { id = "copper", title = "Найдите медь", text = "Рыжие жилы медной руды лежат глубже 8 кубов. Копайте вниз, внизу темно — повесьте лампу", marks = new[] { "tool:Mine", "cat:Тепло", "item:Lamp" }, clip = "copper",
                     done = () => All(Mat.CopperOre) >= 1 },
@@ -132,6 +136,33 @@ public class Guide : ISaved
                 new Step { id = "ingots", title = "Отлейте слитки", text = "Все ленты у печи — каменные: деревянные сгорят. Ими же увозите слитки, они выходят раскалёнными", marks = new[] { "cat:Логистика", "item:Conveyor" }, where = () => At(MachineKind.Caster), clip = "caster",
                     done = () => Most(MachineKind.Caster, m => m.crafted) >= 10, count = () => Of(Most(MachineKind.Caster, m => m.crafted), 10) },
             } },
+            new Chain { name = "Железо", after = new[] { 3 }, steps = new[]
+            {
+                new Step { id = "iron", title = "Найдите железо", text = "Красно-бурые жилы железной руды лежат глубже медных. В какой стороне искать, подскажет «Георадар» (N)", marks = new[] { "tool:Mine" },
+                    done = () => All(Mat.IronOre) >= 1 || HasIron() },
+                // whoever has dug up lump coal does without it
+                new Step { id = "charcoal", title = "Выжгите уголь", text = "Железу мало жара дров. Подожгите кучу брёвен (E) и через 5 секунд засыпьте землёй: без воздуха выйдет уголь", marks = new[] { "tool:Ignite" }, clip = "charcoal",
+                    done = () => Coal() >= 10 || HasIron(), count = () => $"{Of(Coal(), 10)}, годится и кусковой из-под земли" },
+                new Step { id = "coalfire", title = "Расплавьте руду на угле", text = "Нужно 1538 °C. Печь та же, что для меди, но в топке уголь: внизу брёвна на растопку, уголь поверх них", marks = new[] { "tool:Ignite" }, clip = "ironSmelter",
+                    done = () => sim.MatCount[Mat.MoltenMetal] > 0 || HasIron() },
+                new Step { id = "ironcast", title = "Отлейте железо", text = "Клапан из печи — с фильтром «Железо (расплав)», дальше короткий скат и литейная машина. Лента от неё — каменная", marks = new[] { "cat:Тепло", "item:Caster" }, where = () => At(MachineKind.Caster), clip = "ironSmelter",
+                    done = HasIron, count = () => Of(All(Mat.IronIngot), 10) },
+            } },
+            new Chain { name = "Электричество", after = new[] { 4 }, steps = new[]
+            {
+                new Step { id = "power", title = "Откройте турбину", text = "«Улучшения» (U) → «Турбина и динамо». С током буры и лесопилки работают втрое быстрее", marks = new[] { "btn:upgrades", "up:dynamo" },
+                    done = () => ups.Level("dynamo") > 0 || Wheel() != null, count = () => Of(machines.Market.Coins, ups.Find("dynamo").PathCost) },
+                new Step { id = "wheel", title = "Поставьте турбину", text = "«Электрика» → «Турбина». Крутить её будет пар снизу, так что под ней нужно место для котла. Медная легче деревянной", marks = new[] { "cat:Электрика", "item:Turbine" }, clip = "boiler",
+                    done = () => Wheel() != null },
+                new Step { id = "rotor", title = "Наденьте динамо", text = "«Электрика» → «Динамо», клик по оси турбины. Ротор крутится в медных катушках и даёт ток", marks = new[] { "cat:Электрика", "item:Dynamo" }, where = Hub, clip = "dynamo",
+                    done = () => sim.Wheels.List.Exists(w => w.dynamo != 0) },
+                new Step { id = "steam", title = "Пустите на неё пар", text = "Котёл: топка, над ней плита, на плите вода, сверху крышка со щелью. Щель — под краем турбины, а не под осью", marks = new[] { "cat:Платформы" }, where = Hub, clip = "boiler",
+                    done = () => sim.Wheels.List.Exists(w => w.dynamo != 0 && Mathf.Abs(w.Rpm) >= 1f), count = () => Wheel() is WheelSystem.Wheel w ? $"{Mathf.Abs(w.Rpm):0.0} об/мин" : null },
+                new Step { id = "wire", title = "Подключите механизм", text = "«Электрика» → «Провод»: клик по зажиму динамо, клик по буру или лесопилке. Куда идёт ток, видно в «Ток» (V)", marks = new[] { "cat:Электрика", "item:Wire" }, where = Hub, clip = "wire",
+                    done = () => sim.Wheels.List.Exists(w => w.watts >= 1f) },
+                new Step { id = "cell", title = "Запасите лишнее", text = "«Аккумулятор» берёт ток, который не нужен механизмам, и отдаёт, когда его не хватает. Но вернёт только 60 %", marks = new[] { "cat:Электрика", "item:Accumulator" }, where = () => At(MachineKind.Accumulator), clip = "accumulator",
+                    done = () => machines.List.Exists(m => m.kind == MachineKind.Accumulator && m.charge > 1f) },
+            } },
         };
     }
 
@@ -146,8 +177,7 @@ public class Guide : ISaved
     }
     Step Next(Chain c) => Array.Find(c.steps, s => !made.Contains(s.id));
     int Made(Chain c) => c.steps.Count(s => made.Contains(s.id));
-    /// The first chain comes before all others, the last one after them.
-    bool Open(int i) => Next(Chains[i]) != null && (i == 0 || Next(Chains[0]) == null) && (i < Chains.Length - 1 || Array.TrueForAll(Chains, c => c == Chains[i] || Next(c) == null));
+    bool Open(int i) => Next(Chains[i]) != null && Array.TrueForAll(Chains[i].after, k => Next(Chains[k]) == null);
     public string State => Current == null ? "end" : $"{Chains[shown].name}:{Array.IndexOf(Chains[shown].steps, Current) + 1}{(cheer != null ? "+" : "")}";
 
     bool panned, zoomed;
