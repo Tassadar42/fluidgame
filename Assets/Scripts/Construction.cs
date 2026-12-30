@@ -8,7 +8,8 @@ public class Site
 {
     public string name;
     public int item, need, have;          // price: `need` pieces of the loose material `item`...
-    public int also, alsoNeed, alsoHave;  // ...and of a second one
+    public int also, alsoNeed, alsoHave;  // ...and of a second one, which may be a liquid (cubes)
+    public int drops;                     // of a liquid: particles that have come
     public RectInt cubes;                 // footprint
     public Func<int, int, bool> cell;     // what of the footprint it fills (local cubes), for the drawing
     public Vector2 wheelCenter;           // turbine: a disc instead of tiles
@@ -49,6 +50,42 @@ public class Site
     public int Lacks(int mat) => mat == item ? need - have : alsoNeed > 0 && mat == also ? alsoNeed - alsoHave : 0;
     public bool Takes(int mat) => mat == item || (alsoNeed > 0 && mat == also);
     public void Put(int mat, int n) { if (mat == item) have += n; else alsoHave += n; }
+
+    // ---- a liquid is not kept in storages: it comes by the hook or through a pipe that ends at the site (PipeSystem.Rebuild)
+    /// Its price has a liquid in it.
+    public bool Wet => alsoNeed > 0 && MaterialDB.IsLiquid(also);
+    FluidPort tap;
+    public FluidPort Tap
+    {
+        get
+        {
+            tap ??= new FluidPort { at = cubes.position, name = name };
+            tap.mask = 1ul << also;
+            tap.cap = Room;
+            return tap;
+        }
+    }
+    /// Particles it still waits for.
+    public int Room => Wet ? Mathf.Max(0, Mathf.CeilToInt(alsoNeed * FluidSim.PartPerCube) - drops) : 0;
+    /// Returns how many of the particles it took.
+    public int Pour(int parts)
+    {
+        int take = Mathf.Min(parts, Room);
+        drops += take;
+        alsoHave = Room == 0 ? alsoNeed : Mathf.FloorToInt(drops / FluidSim.PartPerCube);
+        return take;
+    }
+    /// What the pipe has brought since the last time.
+    public void Drain()
+    {
+        if (!Wet) return;
+        Pour(Tap.tank.Total);
+        tap.tank.Clear();
+        tap.cap = Room;
+    }
+    /// A pipe that ends here, its edges included, feeds the site.
+    public bool Drinks(Vector2Int at) => Wet && Touches(cubes, at);
+    public static bool Touches(RectInt r, Vector2Int at) => at.x >= r.xMin && at.x <= r.xMax && at.y >= r.yMin && at.y <= r.yMax;
 }
 
 /// Building sites. What a building costs comes from the storages by itself, as far as they have it; the rest is
@@ -79,8 +116,17 @@ public class ConstructionSystem
     void Pull(Site s)
     {
         s.have += machines.TakeFromStorages(s.item, s.need - s.have);
-        if (s.alsoNeed > 0) s.alsoHave += machines.TakeFromStorages(s.also, s.alsoNeed - s.alsoHave);
+        if (s.Wet) s.Drain();
+        else if (s.alsoNeed > 0) s.alsoHave += machines.TakeFromStorages(s.also, s.alsoNeed - s.alsoHave);
         if (s.Paid && (s.ready == null || s.ready())) Finish(s);
+    }
+
+    /// The hook pours a liquid over a site: how many of the particles it took.
+    public int Pour(Site s, int parts)
+    {
+        int used = s.Pour(parts);
+        Pull(s);
+        return used;
     }
 
     void Finish(Site s)
@@ -102,7 +148,12 @@ public class ConstructionSystem
     public void Return(Site s)
     {
         machines.Refund(s.Above, s.item, s.have);
-        machines.Refund(s.Above, s.also, s.alsoHave);
+        if (!s.Wet) { machines.Refund(s.Above, s.also, s.alsoHave); return; }
+        s.Drain();
+        var back = new Fluid();             // it has not set yet
+        back.Put(s.also, s.drops, 20f);
+        s.drops = s.alsoHave = 0;
+        machines.Pour(s.Above, back);
     }
 
     /// The hook brings `count` pieces of `mat` to a site. What it does not need goes on to sites of the same

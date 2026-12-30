@@ -45,7 +45,7 @@ public partial class Upgrades
     public Action<Upgrade> Bought = _ => { };
 
     public const int HandStart = 10, HandStep = 5, PrintsStart = 5, LiftStep = 20;
-    public const float BoreStep = 0.5f, FlowStep = 0.25f, DrillStep = 0.2f, RoomStep = 0.5f, CoilStep = 0.1f;
+    public const float BoreStep = 0.5f, FlowStep = 0.25f, DrillStep = 0.2f, RoomStep = 0.5f, CoilStep = 0.1f, FuelStep = 0.5f;
 
     /// Those of the world that is being played, for the systems whose figures they change.
     public static Upgrades Now { get; private set; }
@@ -74,21 +74,24 @@ public partial class Upgrades
         Add("repair", "Ремонт", heat, 1, -4f, -1.6f, 50, 1, ToolIcons.Hammer,
             "Инструмент (B): показывает погоревшие и подтаявшие механизмы и сколько материала нужно каждому, чинит их со складов.");
         Add("radar", "Георадар", heat, 1, -3f, -2.4f, 0, RadarCosts.Length, ToolIcons.Radar,
-            "Инструмент (N): выберите, что искать, и кликните — линии покажут, в какой стороне ближайшая залежь и ближайшая богатая жила. Каждый уровень учит искать ещё что-то одно.",
+            "Инструмент (N): выберите, что искать, и кликните — стрелки покажут, в какой стороне ближайшая залежь и ближайшая богатая жила. Каждый уровень учит искать ещё что-то одно.",
             l => l == 0 ? "нет инструмента" : $"{(l == 1 ? "" : "+ ")}{PlayerTools.Ores[l - 1].name.ToLowerInvariant()}, перезарядка {PlayerTools.RadarRest(l):0} с").costs = RadarCosts;
         Add("prints", "Чертежи", mine, 1, -2f, 0.8f, 20, 5, ToolIcons.Blueprint,
             "Копируйте свои постройки вместе с настройками: Ctrl+C, рамка, клик. И сохраняйте их как чертежи: раздел «Чертежи» внизу.", l => l == 0 ? "нельзя сохранять" : $"до {Prints(l)} чертежей");
 
         var drill = Add("drill", "Бур", planter, 0, 1f, -0.6f, 100, 1, ToolIcons.Drill, "Сам бурит шахту под собой и поднимает породу. Раздел «Механизмы».");
         Add("caster", "Литейная машина", drill, 1, 2f, -1.4f, 100, 1, ToolIcons.Caster, "Разливает расплав в слитки. Раздел «Тепло».");
-        Add("crusher", "Дробилка", byId["caster"], 1, 2f, -2.2f, 400, 1, ToolIcons.Crusher, "Размалывает щебень в песок, а слитки обратно в руду. Раздел «Механизмы».");
+        Add("crusher", "Дробилка", byId["caster"], 1, 2f, -2.2f, 400, 1, ToolIcons.Crusher, "Размалывает щебень в песок, сланец — в спрессованную глину, а слитки — обратно в руду. Раздел «Механизмы».");
         Add("enricher", "Обогатитель", byId["crusher"], 1, 3f, -2.2f, 5000, 1, ToolIcons.Enricher, "Делает из урановой руды топливо для реактора. Нужен сильный ток, 500 В: без трансформатора не заработает. Раздел «Механизмы».");
+        Add("fuelLife", "Долгое топливо", byId["enricher"], 1, 4f, -2.2f, 0, FuelCosts.Length, ToolIcons.Item(Mat.Uranium),
+            "Очищенный уран в реакторе выгорает медленнее, а греет так же.", l => l == 0 ? "обычный срок" : $"+{100f * FuelStep * l:0} % к сроку").costs = FuelCosts;
         var valve = Add("valve", "Клапан", drill, 1, 2f, -0.6f, 35, 1, ToolIcons.Valve, "Пропускает жидкости, пар и сыпучее только в одну сторону. Раздел «Логистика».");
         Add("valveFilter", "Клапан с фильтром", valve, 1, 3f, -0.6f, 50, 1, ToolIcons.ValveFilter, "Клапан, который пропускает только выбранные материалы. Раздел «Логистика».");
         Add("gate", "Заслонка", valve, 1, 2f, 0.2f, 60, 1, ToolIcons.Gate, "Балка, которая выезжает из корпуса: закрывает печь, держит насыпь, перекрывает воду. Тянется мышью. Раздел «Механизмы».");
         Add("drive", "Привод", byId["gate"], 1, 1f, 0.2f, 200, 1, ToolIcons.Drive, "Поршень: двигает любые блоки, поставленные перед ним, до 8 блоков в любую сторону, и стержень реактора, и электрод дуговой печи. Мышью, рычагом или по датчику. Раздел «Механизмы».");
         Add("doser", "Дозатор", valve, 1, 3f, -1.4f, 180, 1, ToolIcons.Doser, "Надевается на ленту и пропускает не больше стольких кубов в секунду, сколько зададите: так смешивают в нужной доле, например 4 железа на 1 уголь для стали. Раздел «Логистика».");
         var pipe = Add("pipe", "Трубы", valve, 1, 3f, 0.2f, 320, 1, ToolIcons.Pipe, "Трубы и вентили. Несут жидкость сквозь стены и породу в любую сторону: из бака повыше — без тока. Раздел «Трубы».");
+        Add("mixer", "Смеситель", pipe, 1, 4f, 1f, 300, 1, ToolIcons.Mixer, "Моет песок и руду, делает стекольную смесь, глину для кирпича и бетон. Нужна вода: трубой или захватом. Раздел «Механизмы».");
         var pump = Add("pump", "Насос", pipe, 1, 4f, 0.2f, 900, 1, ToolIcons.Pump, "Гонит жидкость по трубе вверх, например в водонапорную башню. Нужен ток. Раздел «Трубы».");
         Add("cooler", "Охладитель", pump, 1, 4f, -0.6f, 1200, 1, ToolIcons.Cooler, "Забирает тепло с одной стороны и отдаёт на другой: одно остывает, другое греется. Нужен ток. Раздел «Тепло».");
         Add("lift", "Напор насоса", pump, 1, 5f, -0.6f, 400, 4, ToolIcons.Pump, "Каждый насос поднимает жидкость выше.", l => $"{PipeSystem.PumpLift + LiftStep * l} кубов вверх");
@@ -103,7 +106,7 @@ public partial class Upgrades
         var copper = Add("copper", "Стройка из меди", planter, 0, 1f, 1f, 100, 1, ToolIcons.Item(Mat.CopperIngot),
             "Бур, который берёт железную руду, сланец и базальт, и лесопилка побыстрее. От тока бур ускоряется втрое, лесопилка — вдвое. Ещё ленты вдвое быстрее деревянных, стены, турбины и клапаны из меди.");
         var iron = Add("iron", "Стройка из железа", copper, 1, 2f, 1f, 400, 1, ToolIcons.Item(Mat.IronIngot),
-            "Бур и кирка берут гранит, боксит и кварцит, бур в полтора раза быстрее медного. Быстрые лесник и литейная машина. Ещё трубы, ленты, стены, турбины и клапаны из железа.");
+            "Бур и кирка берут боксит и кварцит, бур в полтора раза быстрее медного. Быстрые лесник, смеситель и литейная машина. Ещё трубы, ленты, стены, турбины и клапаны из железа.");
         Add("steel", "Стройка из стали", iron, 1, 3f, 1f, 800, 1, ToolIcons.Item(Mat.SteelIngot), "Бур и кирка берут обсидиан, бур в полтора раза быстрее железного. Быстрые ленты и пневмотрубы.");
 
         var signals = Add("signals", "Автоматика", copper, 1, 2f, 1.8f, 150, 1, ToolIcons.Devices[(int)DeviceKind.Heat],
@@ -113,7 +116,8 @@ public partial class Upgrades
 
         var dynamo = Add("dynamo", "Турбина и динамо", planter, 0, 1f, 2.8f, 500, 1, BuildCatalog.TurbineIcon,
             "Колесо с лопастями крутится от потока, динамо на его оси даёт ток, 100 В, медные провода и опоры несут его к механизмам. Раздел «Электрика». Вместе с ними — пневмотрубы, раздел «Логистика».");
-        Add("bigTurbine", "Большая турбина", dynamo, 1, 1f, 3.6f, 3000, 1, ToolIcons.BigTurbine, "Четыре ряда лопастей на одном валу: раскрутить труднее, а тока в несколько раз больше. Раздел «Электрика».");
+        // Out of the game for now, to be brought back maybe: with this line, the one in For and without `hidden` in BuildCatalog it is there again.
+        // Add("bigTurbine", "Большая турбина", dynamo, 1, 1f, 3.6f, 3000, 1, ToolIcons.BigTurbine, "Четыре ряда лопастей на одном валу: раскрутить труднее, а тока в несколько раз больше. Раздел «Электрика».");
         var cell = Add("cell", "Аккумулятор", dynamo, 1, 2f, 2.8f, 600, 1, ToolIcons.Accumulator, "Копит лишний ток и отдаёт, когда его не хватает. Вместе с ним — выключатель: размыкает линию рукой, по сигналу или сам, когда ток слишком сильный. Раздел «Электрика».");
         Add("cellRoom", "Ёмкость аккумулятора", cell, 1, 3f, 2.8f, 400, 5, ToolIcons.Accumulator, "Каждый аккумулятор держит больше.", l => PowerSystem.Joules(PowerSystem.CellRoom * (1f + RoomStep * l)));
         Add("mirrors", "Массив зеркал", cell, 1, 3f, 4.4f, 1000, 1, ToolIcons.Mirrors, "Собирает солнце в одну точку и греет её без топлива, но медленно. Нужно стекло. Раздел «Тепло».");
@@ -122,6 +126,7 @@ public partial class Upgrades
         var arc = Add("arc", "Дуговая печь", gold, 1, 5f, 3.6f, 3000, 1, ToolIcons.Electrode, "Рубильник подводит ток, 2500 В, к металлу, между электродом и дном печи горит дуга до 3000 °C. Только так из боксита выходит алюминий. Раздел «Электрика».");
         Add("aluminium", "Стройка из алюминия", arc, 1, 6f, 3.6f, 1200, 1, ToolIcons.Item(Mat.AluminiumIngot), "Алюминиевый провод: держит вчетверо больше тока, чем медный, но больше всех теряет — для коротких толстых линий и высокого напряжения. Самые быстрые ленты и пневмотрубы. Плавится уже при 660 °C.");
         Add("wind", "Ветряк", arc, 1, 6f, 4.4f, 2400, 1, ToolIcons.Wind, "Даёт ток от ветра: ни топлива, ни воды. Нужны простор и 40 алюминиевых слитков. Раздел «Электрика».");
+        Add("photo", "Термофотоэлемент", dynamo, 1, 0f, 2.8f, 800, 1, ToolIcons.Photo, "Ток прямо из жара, без воды и колёс: огонь раскаляет излучатель, фотоэлемент ловит его свет. На дровах — крохи, на угле — немного, на уране — много. Нужны стекло и медь. Раздел «Электрика».");
         Add("coil", "Обмотка динамо", dynamo, 1, 2f, 3.6f, 400, 5, ToolIcons.Dynamo, "Динамо дают больше тока при том же ходе колеса.", l => $"{100f * (1f + CoilStep * l):0} %");
         Add("rotor", "Магнитный ротор", dynamo, 1, 2f, 4.4f, 2400, 1, ToolIcons.RotorSteel, "Стальной ротор: в полтора раза больше тока. Ставится в готовое динамо, нужна сталь.");
     }
@@ -174,9 +179,10 @@ public partial class Upgrades
     public int BlueprintSlots => Prints(Level("prints"));
 
     static readonly int[] GrowthCosts = { 50, 100, 200, 400, 800, 1600 };
+    static readonly int[] FuelCosts = { 1500, 2500, 4000, 6000 };
     static readonly int[] GrabCosts = { 15, 30, 60, 120, 240, 480, 960, 1920, 3840, 7680, 9200, 11000, 13000, 16000, 19000, 23000, 27000, 33000, 40000, 48000 };
     public const float GrowthStep = 0.5f;
-    static readonly int[] RadarCosts = { 100, 200, 400, 700, 1100, 1600, 2400, 3500, 5000 };      // PlayerTools.Ores
+    static readonly int[] RadarCosts = { 100, 200, 400, 1100, 1600, 2400, 3500, 5000 };      // PlayerTools.Ores
     /// How many times faster than at first the foresters' trees grow.
     public float Growth => 1f + GrowthStep * Level("growth");
 
@@ -186,6 +192,8 @@ public partial class Upgrades
     public float DrillSpeed => 1f + DrillStep * Level("drillSpeed");
     public float CellRoom => PowerSystem.CellRoom * (1f + RoomStep * Level("cellRoom"));
     public float Coil => 1f + CoilStep * Level("coil");
+    /// How many times longer a cube of reactor fuel lasts; the heat it gives a second stays.
+    public float FuelLife => 1f + FuelStep * Level("fuelLife");
 
     /// The upgrade that opens a building; with `mat`, the one that opens this make of it: the first make comes with the
     /// building itself, the others with their material. Null if it is there from the start.
@@ -208,7 +216,7 @@ public partial class Upgrades
         switch (it.kind)
         {
             case BuildCatalog.Kind.Turbine: case BuildCatalog.Kind.Dynamo: case BuildCatalog.Kind.Wire: case BuildCatalog.Kind.Pole: case BuildCatalog.Kind.Tube: return byId["dynamo"];
-            case BuildCatalog.Kind.BigTurbine: return byId["bigTurbine"];
+            // case BuildCatalog.Kind.BigTurbine: return byId["bigTurbine"];
             case BuildCatalog.Kind.Accumulator: case BuildCatalog.Kind.Switch: return byId["cell"];
             case BuildCatalog.Kind.Transformer: return byId["transformer"];
             case BuildCatalog.Kind.Doser: return byId["doser"];
@@ -222,12 +230,14 @@ public partial class Upgrades
             case BuildCatalog.Kind.Caster: return byId["caster"];
             case BuildCatalog.Kind.Crusher: return byId["crusher"];
             case BuildCatalog.Kind.Enricher: return byId["enricher"];
+            case BuildCatalog.Kind.Mixer: return byId["mixer"];
             case BuildCatalog.Kind.Mirrors: return byId["mirrors"];
             case BuildCatalog.Kind.Cooler: return byId["cooler"];
             case BuildCatalog.Kind.Gate: return byId["gate"];
             case BuildCatalog.Kind.Drive: return byId["drive"];
             case BuildCatalog.Kind.Knife: case BuildCatalog.Kind.Electrode: return byId["arc"];
             case BuildCatalog.Kind.WindTurbine: return byId["wind"];
+            case BuildCatalog.Kind.Emitter: case BuildCatalog.Kind.Photo: return byId["photo"];
             case BuildCatalog.Kind.Signal: return byId["signals"];
             case BuildCatalog.Kind.Device: return byId[SignalSystem.Golden(it.device) ? "logic" : "signals"];
             case BuildCatalog.Kind.Valve: return byId[it.filter ? "valveFilter" : "valve"];

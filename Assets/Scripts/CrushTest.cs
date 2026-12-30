@@ -31,7 +31,7 @@ public partial class SandboxApp
         LayBelt(x - 16, y + 12, 12, -1, Mat.Copper); LayBelt(x + 4, y + 12, 12, 1, Mat.Copper);
         for (int side = -1; side <= 1; side += 2) { Fill(x + side * 32, y, 1, 10, Mat.Stone); Fill(x + side * 6, y, 1, 10, Mat.Stone); }
         See(x, y + 14, 14f);
-        int[] rubble = { Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.GraniteRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Gravel };     // 7: every one of them comes up between the others
+        int[] rubble = { Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.LimestoneRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Gravel };     // 7: every one of them comes up between the others
         for (int k = 0; k < 40; k++)
         {
             Fill(x - 23, y + 21, 1, 1, k % 8 == 3 ? Mat.CopperIngot : k % 8 == 7 ? Mat.LooseDirt : rubble[k % rubble.Length]);
@@ -39,7 +39,7 @@ public partial class SandboxApp
             if (k == 26) Shot("run");
         }
         yield return Ticks(9f);
-        int[] kinds = { Mat.Sand, Mat.CopperOre, Mat.LooseDirt, Mat.Gravel, Mat.CopperIngot };
+        int[] kinds = { Mat.Sand, Mat.CopperOre, Mat.LooseDirt, Mat.Gravel, Mat.CopperIngot, Mat.PressedClay };
         for (int side = -1; side <= 1; side += 2)
         {
             crushLog += side < 0 ? "left=" : " right=";

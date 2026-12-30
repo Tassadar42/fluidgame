@@ -19,7 +19,7 @@ public partial class PowerSystem
     public const int WireReach = 80, CubesPerIngot = 16;        // cubes: the longest wire, how far one ingot goes
     public const int PoleW = 2, PoleH = 6, SwitchW = 4;
     public const float CellRoom = 6000f;                         // joules in an accumulator
-    /// Watts a unit of braking work gives: the steam engine of the test scene makes 100 W with an iron rotor.
+    /// Watts a unit of braking work gives: the steam engine of the test scene makes 60 W with an iron rotor (100 before steam got dearer).
     public static float Gain = 0.055f;
     public static float Room => Upgrades.Now.CellRoom;           // with what has been bought
     public const float SteelGain = 1.5f;
@@ -78,7 +78,7 @@ public partial class PowerSystem
         public readonly List<Edge> edges = new List<Edge>();
         public readonly List<Switch> switches = new List<Switch>();
         public readonly List<WheelSystem.Wheel> dynamos = new List<WheelSystem.Wheel>();
-        public readonly List<Machine> winds = new List<Machine>();
+        public readonly List<Machine> makers = new List<Machine>();       // wind turbines, photocells
         public readonly List<Machine> cells = new List<Machine>();
         public readonly List<IPowered> users = new List<IPowered>();
         public readonly List<Wire> wires = new List<Wire>();
@@ -117,7 +117,7 @@ public partial class PowerSystem
     public static Vector2 MachineClamp(MachineKind kind, Vector2Int origin) { var s = MachineSystem.CubesOf(kind); return new Vector2(origin.x + s.x * 0.5f, origin.y + s.y) * C; }
     public static Vector2 PoleClamp(Vector2Int pos) => new Vector2(pos.x + PoleW * 0.5f, pos.y + PoleH - 0.2f) * C;
     public static Vector2 SwitchClamp(Vector2Int pos, int side) => new Vector2(pos.x + (side == 0 ? 0.4f : SwitchW - 0.4f), pos.y + PoleH - 0.2f) * C;
-    public static bool Wired(MachineKind kind, int mat) => kind == MachineKind.Accumulator || kind == MachineKind.WindTurbine || MachineSystem.PriceOf(kind, mat).watts > 0f;
+    public static bool Wired(MachineKind kind, int mat) => kind == MachineKind.Accumulator || kind == MachineKind.WindTurbine || MachineSystem.IsPhoto(kind) || MachineSystem.PriceOf(kind, mat).watts > 0f;
 
     /// Where a thing takes wires; null: it has nothing to do with current.
     public static Vector2? ClampOf(object o) => o switch
@@ -302,7 +302,7 @@ public partial class PowerSystem
                 }
                 else if (o is Terminal { owner: Machine f }) { if (!trafos.Contains(f.trafo)) trafos.Add(f.trafo); }
                 else if (o is WheelSystem.Wheel w) net.dynamos.Add(w);
-                else if (o is Machine t && t.wind != null) net.winds.Add(t);
+                else if (o is Machine t && t.Makes != null) net.makers.Add(t);
                 else if (o is Machine m && m.kind == MachineKind.Accumulator) net.cells.Add(m);
                 else if (o is IPowered u) net.users.Add(u);
                 foreach (var l in links[o])
@@ -335,7 +335,7 @@ public partial class PowerSystem
         if (dirty) Rebuild();
         float alone = Free() ? 1f : 0f;
         foreach (var d in drills.List) d.Power = alone;
-        foreach (var m in machines.List) { m.Power = alone; m.flow = 0f; if (m.wind != null) m.wind.watts = 0f; if (m.trafo != null) m.trafo.watts = m.trafo.loss = 0f; }
+        foreach (var m in machines.List) { m.Power = alone; m.flow = 0f; if (m.Makes != null) m.Makes.watts = 0f; if (m.trafo != null) m.trafo.watts = m.trafo.loss = 0f; }
         foreach (var u in Pipes.Pumps) u.Power = alone;
         foreach (var t in Tubes.List) t.Power = alone;
         foreach (var w in sim.Wheels.List) { w.watts = w.could = 0f; w.drag = w.held ? HoldDrag : 0f; }
@@ -587,7 +587,7 @@ public partial class PowerSystem
         {
             if (m.kind == MachineKind.Accumulator) Tag(m.Center, Joules(m.charge) + (Mathf.Abs(m.flow) >= 0.5f ? $" {(m.flow > 0f ? "+" : "−")}{Watts(Mathf.Abs(m.flow))}" : "") + At0(m), Of(m), 0f);
             else if (m.trafo != null) Tag(m.Center, m.trafo.why != Transformer.Why.None ? Transformer.Say(m.trafo.why) : $"{Watts(Mathf.Abs(m.trafo.watts))} из {WattsOf(m.mat):0}", m.trafo.why != Transformer.Why.None ? none : LoadColor(Mathf.Abs(m.trafo.watts) / WattsOf(m.mat)), 0f);
-            else if (m.wind != null) Tag(m.Center, NetOf(m) == null ? "не подключено" : $"+{Watts(m.wind.watts)} из {m.wind.could:0}" + At0(m), Of(m), 0f);
+            else if (m.Makes != null) Tag(m.Center, NetOf(m) == null ? "не подключено" : $"+{Watts(m.Makes.watts)} из {m.Makes.could:0.#}" + At0(m), Of(m), 0f);
             else if (m.Price.watts > 0f) Tag(m.Center, Takes(m, m.Price), NetOf(m) == null && m.Price.boost > 1f ? idle : Of(m), 0f);
         }
         foreach (var u in Pipes.Pumps) Tag(PipeSystem.Clamp(u.at), Takes(u, null), Of(u), 14f);

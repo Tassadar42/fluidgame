@@ -83,6 +83,7 @@ public partial class MachineSystem
         m.kind == MachineKind.Storage ? p.mask & ItemsMask : m.kind == MachineKind.Crossing || m.kind == MachineKind.TubeIn ? LooseMask : m.kind == MachineKind.Launcher ? Market.Open
         : m.kind == MachineKind.Splitter ? (LaneMask(m, 0) | LaneMask(m, 1)) & ItemsMask : m.kind == MachineKind.Planter ? PlanterTakes(m)
         : m.kind == MachineKind.Forester ? 1ul << Mat.Sapling
+        : m.kind == MachineKind.Enricher ? MaskOf(Recipes.Enricher[0].inMat) | MaskOf(Recipes.Enricher[1].inMat)
         : m.recipe != null && m.kind != MachineKind.Caster ? MaskOf(m.recipe.inMat) : 0ul;
 
     /// What may come out of an outlet (a drill's: m is null).
@@ -149,7 +150,7 @@ public partial class MachineSystem
         {
             if (m.crusher != null) return CrusherGive(m, p, mask);
             if (m.forester != null) return p.belt ? ForesterGive(m, p, mask, out piece) : 0;
-            if (m.kind == MachineKind.Enricher) mask &= EnricherLets(m, p);
+            if (Sorts(m)) mask &= SortedLets(m, p);
             for (int mat = 1; mat < Mat.Count; mat++) if (m.output[mat] > m.flying[mat] && Has(mask, mat)) { m.flying[mat]++; return mat; }
             return 0;
         }

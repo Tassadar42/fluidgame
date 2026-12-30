@@ -10,7 +10,7 @@ using UnityEngine;
 /// left and one for the goods on the right, by forester; `stuck`: pieces in the hoppers of one without a belt; `hook`: what
 /// the grab hook took from there; `hand`: a tree chopped by hand is gathered; `snap`: a new one goes right against it;
 /// `split`: the middle one of a row taken down; `spill`: loose pieces in the world before / after one is taken down, and
-/// what was inside. What it has to be is in README.md.
+/// what was inside; `pace`: how fast a tree grows in a wooden / a glass one, without the upgrade, then with two levels of it. What it has to be is in README.md.
 public partial class SandboxApp
 {
     bool forestTest;
@@ -121,8 +121,27 @@ public partial class SandboxApp
         yield return Ticks(0.3f);
         Say($"split={row[0].forester.first.forester.count}+{row[3].forester.first.forester.count} spill={before}/{after}:{inside}");
         yield return Shot("split");
-        // saved and loaded: the same trees go on
+        // of glass: twice as fast, and the upgrade multiplies that
         var u = ups.Find("growth");
+        TreeGrowth.StageSeconds = 60f;
+        var pair = new[] { New(-60, 0), machines.Add(MachineKind.Forester, V(-36, 0), 0, Mat.Glass) };
+        foreach (var m in pair) m.stock[Mat.Sapling] = 1;
+        until = GameClock.Now + 30f;
+        while (GameClock.Now < until && pair.Any(m => m.forester.stage < 0)) yield return Ticks(0.2f);
+        string pace = "";
+        foreach (int level in new[] { 0, 2 })
+        {
+            u.level = level;
+            float from = GameClock.Now;
+            var ages = pair.Select(m => m.forester.age).ToArray();
+            yield return Ticks(5f);
+            pace += (pace == "" ? "" : ",") + string.Join("/", pair.Select((m, i) => $"{(m.forester.age - ages[i]) / (GameClock.Now - from):0.0}"));
+        }
+        Look(-34, 18, 9f);
+        machines.Selected = pair[1];
+        yield return Shot("glass");
+        machines.Selected = null;
+        Say($"pace={pace}");
         Say("growth=" + string.Join("/", Enumerable.Range(0, u.max + 1).Select(l => { u.level = l; return $"{ups.Growth:0.#}"; })) + ":" + string.Join("/", Enumerable.Range(0, u.max).Select(l => { u.level = l; return u.Price; })));
         u.level = 0;
         var o = MachineSystem.PriceOf(MachineKind.Forester, Mat.Wood);

@@ -38,7 +38,7 @@
 | строить по точкам, «на ПКМ закончить» | ленты — `BeltRoute.cs`, трубы — `Piping.cs`, пневмотрубы — `Tubing.cs`, провода — `Wiring.cs`, сигнальные — `Signaling.cs`; общее — `BuildUI.Routing`, `ConfirmRoute`, `UnpointRoute`, `DropRoute`; новая постройка линией обязана отвечать на них |
 | нагрев, поджечь | `Tool.Ignite` (E); что зажигает уровень — `Upgrades.HeatCaps`, `HeatClicks`; цены — узел `heat` (`costs`) |
 | ремонт, починить, молоток | `Tool.Repair` (B), `Repair.cs`: `FindDamaged` (что и почём), `DrawDamaged` (рамки); кубы возвращает `Mend` в `MS`, `DrillSystem`, `ValveSystem`; узел `repair` |
-| георадар, разведка, линии к залежам | `Tool.Radar` (N), `OreRadar.cs`: что ищет и в каком порядке открывается — `Ores`, перезарядка — `RadarRest`, сколько видны линии — `Keeps`, вид линий — `RayLong`, `RayFaint`; цены — `RadarCosts` (`Upgrades.cs`); `-radartest` |
+| георадар, разведка, стрелки к залежам | `Tool.Radar` (N), `OreRadar.cs`: что ищет и в каком порядке открывается — `Ores`, перезарядка — `RadarRest`, сколько видны линии — `Keeps`, длина стрелки, её яркая часть и прозрачность на конце — `RayFull`, `RaySolid`, `RayEnd`, где останавливается — `Search`; цены — `RadarCosts` (`Upgrades.cs`); `-radartest` |
 | прежний георадар, «просветить столб земли» | `Radar.cs`, `RadarTest.cs` под `#if OLD_RADAR`: код цел, но не собирается; столбы открывает `Scans` в `SightK` |
 | захват горячего | узел `hot`, `Upgrades.HotLiquids`, порог 100 °C — `PlayerTools.HotFrom`, на видеокарте — `GrabHot`; `-lavatest` |
 | зажать кнопку, скорость ударов, перезарядка | `PlayerTools.HitInterval`, `IgniteInterval` — игровые секунды; `Strike`, `Cool`, часы `clock` |
@@ -53,11 +53,16 @@
 | бойлер, котёл, паровой двигатель | стартовая сцена `ScenePresets.SteamEngine` |
 | плавильня | **не здание**: постройка игрока из камня, клапанов, лент и желобов, плавит физикой. Пример — `App.SmeltTest` |
 | литейная машина, выплавка/формовка слитков | `MachineKind.Caster`; что лить — `ChooseMelt`, что берёт чаша — `CastMask`, `CupRoom`, `AddMelt`; рисунок — `DrawCaster`, панель — `CasterPanel` (`MachineSystem.cs`) |
-| стекло, плавить песок, стеклянные слитки | `Mat.MoltenGlass`, `GlassIngot`, `Glass` (`Materials.cs`), плавится при `GlassMelts`, застывает при `GlassSets`; отливка — `Recipes.Caster`; вид — `MAT_GLASS` в `BlockPaint` (`ren`) |
+| стекло, стекольная смесь, чистый песок, стеклянные слитки | песок → `CleanSand` → с золой `GlassMix` (`Recipes.Mixer`) → `Mat.MoltenGlass`, `GlassIngot`, `Glass` (`Materials.cs`); плавится при `GlassMelts`, застывает при `GlassSets`; отливка — `Recipes.Caster`; вид — `MAT_GLASS` в `BlockPaint` (`ren`) |
 | дробилка, шредер, измельчитель | `MachineKind.Crusher` (`Crusher.cs`) |
+| смеситель, промывка, очищающая машина, мойка, разбавить глину | `MachineKind.Mixer`, `Mixer.cs`; что во что — `Recipes.Mixer` (`MachineSystem.cs`); вода и жидкий продукт — `wetIn`, `wetOut`; с током — `MixerBoost`; `-mixtest mix` |
+| кирпич, глина, сырец, сушка, обжиг | сушка — `dryTo…`, `crackTo` в `Materials.cs` (`ClayFrom`, `ClayUpTo`, `ClaySeconds`, `ClayCold`) и `DryOut` (`sim`); обжиг — `charT…` (`FireFrom`, `FireSeconds`) и `Smoulder` (`sim`); `-mixtest dry`, `fire` |
+| бетон, застывает, под водой | `Mat.WetConcrete` → `Mat.Concrete`, `ConcreteSeconds`, `DryOut` (`sim`); `-mixtest concrete` |
+| теплоизоляция кирпича, стена держит тепло | строка `BrickWall` в `Materials.cs`: `conductivity`, `heatCap`; `-mixtest walls` |
+| клапан выпускает горячий воздух, утечка | `PowderK` (`sim`), ветка `valve`; `-mixtest leak` |
 | лесник, машина для деревьев, крюк лесника, ряд лесников | `MachineKind.Forester` (`Forester.cs`), дерево — `TreeGrowth` (`Trees.cs`), ряд — `FindRows` |
 | старый лесник, вышка | `MachineKind.Planter` (`Planter.cs`): скрыт (`hidden` в `BC`), в старых сохранениях работает; вернуть — убрать `hidden` |
-| скорость роста деревьев | `Upgrades.Growth` (узел `growth`), ступень — `GrowthStep`, цены — `GrowthCosts`; применяется в `Forester.cs` |
+| скорость роста деревьев | `Upgrades.Growth` (узел `growth`), ступень — `GrowthStep`, цены — `GrowthCosts`; умножается на скорость самого лесника (стеклянный — 200 %, `Price2(…, 2f)` в `BC`): `TreePace` в `Forester.cs` |
 | питомник, саженцы | `MachineKind.Nursery`, `Mat.Sapling`, корпус 4×2 и порты `SawPorts`, отрисовка `DrawNursery` |
 | электричество, ток, провод, опора, аккумулятор, генератор, динамо, магнит, ватты | `PowerSystem.cs`: сколько даёт динамо — `CouldMake`, предел оборотов — `Rated`; расчёт тока, напряжения и потерь — `PowerGrid.cs`, `Run` и `Solve`; длина провода — `WireReach`; постройка — `Wiring.cs`; задний слой — `BackLineK` (`ren`) |
 | дозатор, накладка на ленту, «штук в секунду» | `DoserSystem` (`Doser.cs`): `rate`, полная скорость ленты — `Full`, наименьшее — `Least`; считает ядро `DoseK`, куб снимает с нормы `ConveyorK` (`DoseLeft`); цена — `BuildCatalog`; `-dosetest` |
@@ -96,7 +101,7 @@
 | песок на дне, пляж | `lakes.sand` в `world.json`, `WorldGen.SandAt`/`Bed` |
 | озеро, пруд | `WorldGen.Dig` (чаша в низине), вода — `ScenePresets.FillLakes` |
 | родник, источник на дне озера | `Mat.Spring`, `Springs.cs`; числа — `springs` в `world.json`; медленное испарение вокруг — `SpringAura` в `Drying` (`sim`); вид — `MAT_SPRING` в `ren`; `-springtest` |
-| сланец, гранит, кварцит, обсидиан, твёрдая порода | строки `Rock(...)` в `MaterialDB.Build`; глубины — `strata` в `world.json`; вид — `DeepRock` (`ren`) |
+| известняк, сланец, кварцит, обсидиан, твёрдая порода | строки `Rock(...)` в `MaterialDB.Build`; глубины — `strata` в `world.json`; вид — `DeepRock` (`ren`) |
 | конфиг мира | `Assets/StreamingAssets/world.json`, перечитывается по «Новый мир» |
 | туман войны, обзор, глубина, темно в пещере | запас хода света, `SightK` (`sim`): цены куба, `DAY_REACH`, `SeenBy` — `SimCommon.hlsl`; что держит свет — `Ground`: только порода на своём месте, сверяется с `OriginMatR` |
 | пар проходит сквозь стену | частицы — `PushTo` (`sim`), картинка — `GasOpen`, `Reaches` (`ren`); `-leaktest`, для сохранения `-load <файл> -steammap` |
@@ -119,16 +124,17 @@
 | привод, поршень, «как в Майнкрафте», стержень вверх-вниз | `MachineKind.Drive`, `Drive.cs`; ход — `RunDrives` → ядро `DriveK`, мышью — `StartDrag` и `Slides` в `Gate.cs`; `-drivetest` |
 | реактор, цепная реакция, нейтроны, «нейтрино» | `NeutronK` и `FissionK` (`sim`); числа — `FissionSlow`, `FissionHot`, `FissionHeat`, `FissionLife` (`FluidSim.cs`) и поля урана и графита в `Materials.cs`; карточка — `BlockTip.Reaction`; `-reactortest` |
 | карта нейтронов, карта реакции (J) | `ViewMode == 3` в `ren`, шкала — `Hud.DrawNeutronLegend` |
-| обогатитель, очистка урана | `MachineKind.Enricher`, `Enricher.cs`; рецепт — `Recipes.Enricher`; куда что выходит — `EnricherLets` |
+| обогатитель, очистка урана | `MachineKind.Enricher`, `Enricher.cs`; рецепты (руда и промытая `CleanOre`) — `Recipes.Enricher`, какой — `ChooseOre`; куда что выходит — `SortedLets` (`Mixer.cs`) |
 | отработанное топливо, другой уран | `Mat.SpentFuel`, `spentTo` у урана; как скоро — `FissionLife` |
 | материалы турбины, чем медная лучше деревянной | `WheelSystem.Makes`: вес, сила потока, измеренный ток, слова для карточки; `-bigtest makes` |
 | карточка материала при стройке, что в ней написано | `BuildUI.MaterialInfo`, `Means` — свои строки у каждого вида построек |
-| большая турбина, много лопастей, изометрия | `Wheel.rows`, `BuildCatalog.Kind.BigTurbine`; вид задних рядов — `RearRows` (`ren`) |
+| большая турбина, много лопастей, изометрия | `Wheel.rows`, `BuildCatalog.Kind.BigTurbine`; вид задних рядов — `RearRows` (`ren`). **Убрана из игры на время**, в старых сохранениях работает; вернуть — снять `//` с двух строк `bigTurbine` в `Upgrades.cs` и убрать `hidden` у неё в `BC` |
 | датчик, сигнал, логика, автоматика, редстоун, «как в Factorio» | `SignalSystem` (`Signals.cs`), панели — `SignalArt.cs`, постройка — `Signaling.cs` |
 | гистерезис, «чтобы не щёлкал» | `Setup.gap`, «Запас до выключения» |
 | тревога, сирена, свой алерт | прибор `DeviceKind.Siren` → `Alerts.Trouble` |
 | зеркала, солнце, солнечные панели | `MachineKind.Mirrors`, `Mirrors.cs` → ядро `SunK`; мощность — `MirrorHeat`; почему под крышей вода успевает закипеть — `sky` в `Drying` (`sim`); `-suntest`, `-suntest boil` |
 | охладитель, кондиционер, холодильник, тепловой насос | `MachineKind.Cooler` / `CoolerSide`, `Cooler.cs` → ядро `CoolK` |
+| излучатель, фотоэлемент, термофотоэлемент, ток из света, инфракрасное излучение | `MachineKind.Emitter…`, `Photo…`, `Photo.cs` → ядро `ShineK`; материал раннего — `Mat.Carbide`; `-phototest`, `-boiltest light` |
 | древесный уголь, угли, углевыжигательная печь, обугливание | `MatProps.charT…`, `Char(…)` в `Materials.cs`, `Smoulder` в `BurnK` |
 | большой бур | `Kind.BigDrill`, `DrillSystem.BigW`; это тот же `Drill`, только шире |
 
@@ -142,7 +148,7 @@
 | Новый сыпучий ресурс | id в `Mat`, строка таблицы, затем `MachineSystem.StorageItems` (склад), `ValveSystem.Loose` (фильтр), `App.Palette` (кисть) |
 | Руда → расплав → застывший металл → слиток | `hotT/hotTo`, `coldT/coldTo/coldLatent`; когда расплав ложится твёрдым — `SetSpeed`, `SetCold` (`HeatApply`); слитки — в конце `Build` |
 | Реакции жидкостей (сплавы, лава + вода) | `MaterialDB.BuildReactions` |
-| На какой глубине какая руда, размер жил, доля богатых | `Assets/StreamingAssets/world.json` — без сборки, «Новый мир» |
+| На какой глубине какая руда, размер жил, доля богатых и во сколько раз они меньше (`rich.size`), у каких руд богатых нет (`rich.except`, сейчас уголь) | `Assets/StreamingAssets/world.json` — без сборки, «Новый мир» |
 | Новый ресурс в земле | материал в `Materials.cs`, строка в `ores` файла `world.json` (`material` — имя из `Mat`) |
 | Пещеры, холмы, слои породы | `WorldGen`: `Column` (порода и пещеры), `StratumTop` (границы пластов), `Sealed` (верх пласта почти без пещер: `caves` в `world.json`), `Hills` (рельеф) |
 | Испарение, лужи высыхают, озёра статичны | числа — `evaporation` в `world.json` → `FluidSim.SetEvaporation`; формула — `Drying` (`sim`, зовёт `HeatApply`), `evaporate` в `MatProps` |
@@ -159,6 +165,7 @@
 | Чем платят за куб и что возвращается (дерево — брёвна, деревянная лента — доски) | `BC.PaidWith(mat, flags)` |
 | Новая форма платформы | `Shape(...)` там же, одна строка |
 | Оплата со складов, стройплощадка «3/5», доставка крюком | `ConstructionSystem` (`Construction.cs`): `Start`, `Pull`, `Deliver` |
+| Жидкость в цене постройки: бетон крюком или трубой | второй материал `Price2` — жидкость; `Site.Wet`, `Tap`, `Pour`, конец трубы у стройки и заглушка у готовой машины — `PipeSystem.Rebuild`; щебень вместо застывшего — `MS.SetOf` |
 | Цена по кубам, остаток от деления на 4 | `MS.BookCubes`, `UnbookCubes`, `RefundCubes`, `spare` |
 | Какой материал выбран в меню стройки (по умолчанию брёвна) | `BuildUI`: `Select`, `PickMaterial`, `picked`, `lastMaterial`; новый мир — `Forget`, сохранение — кусок `build` в `SaveParts.cs` |
 | Замена постройки из другого материала | `BuildUI`: `ReplaceTarget`, `GetQuote`, `Replaceable*`; сохранение состояния — `Rebuild` в системе механизма |
@@ -206,7 +213,8 @@
 | Большая турбина: насколько тяжелее и сильнее | `BigHeavy`, `BigPush`, `BigStiff`, `BigRows` (`WheelSystem.cs`), без сборки — `-bigk <тяжесть> <толчок> <трение>`; `-bigtest`, `-dynamo 2 -bigwheel` |
 | Реактор: температура, до которой он доходит | `FissionHot` (`FluidSim.cs`), без сборки — `-set FissionHot 12000`; `-reactortest limit` |
 | Реактор: с какого размера куча разгорается | `fission` и `neutronLoss` урана, `AIR_LOSS`, `WATER_LOSS`; `-reactortest heaps` |
-| Сколько держится загрузка топлива | `FissionLife`; `-reactortest spent` |
+| Сколько держится загрузка топлива | `FluidSim.FissionLife`, улучшение «Долгое топливо» — `FuelStep`, `FuelCosts` (`Upgrades.cs`); `-reactortest spent` |
+| Урановые жилы: размер, глубина, сколько | строка `UraniumVein` в `world.json`; `-worldtest`, `-seedtest 40` |
 | При скольких градусах горит графит | `Burn(ref t[id], 3100f, …)` в `Materials.cs`; выше дуги (`ArcT` 3000 в `Arcs.cs`), иначе её электроды сгорят |
 | Привод: скорость, ход, сколько везёт | `DriveStep`, `DriveMin`/`DriveMax`, `DriveLoad` (`Drive.cs`; `LOAD_MAX` в `sim`) |
 | Заслонка: скорость, длина, что толкает | `GateStep`, `GateMin`/`GateMax` (`Gate.cs`), толчок — `GateK` (`sim`) |
@@ -240,6 +248,7 @@
 | Вид «Ток»: напряжение, загрузка, потери, подписи | `PowerSystem.DrawNets`, `ShownColor`, `DrawLegend`; провода поверх всего — `FluidRenderer.BackOver` |
 
 | Ветряк, сила ветра, ветер в дождь, простор | `Wind.cs`: `WindWatts`, `WindAt` (сам ветер), `RainWind`, `WindMost`, `HeightShare`, `LookAround` (лучи); рисунок — там же; `-windtest` |
+| Фотоэлемент: сколько Вт, от какой температуры, сколько греется, при какой перестаёт | `Photo.cs`: `ShineHeat` (тепло света), `ShineGrow`, `ShineFrom`, `ShineBest` (доля в ток), `GainOf` (медь против золота), `CellTakes` (доля остатка, что греет), `CellFull` 60 и `CellDead` 250 °C, `ShineReach` 40 кубов; любое число пробуется без сборки: `-set CellTakes 0.2` |
 | Рубильник, кабели, «проводимость», короткое замыкание | `Arcs.cs`: обход проводящих кубов по копии мира раз в `LookEvery`; что проводит — флаг `Conducts` (`Materials.cs`) |
 | Дуга: длина, жар, ток | `ArcReach` (6 кубов), `ArcHeat`, `ArcT`, `ArcWatts` (`Arcs.cs`); тепло — ядро `ArcK` (`sim`), ванна с бокситом — `ARC_BATH` |
 | Электроды, аноды: сколько служат, откуда берут новый кусок | `RodLasts`, `Feed` (`Arcs.cs`) |
@@ -305,7 +314,7 @@
 | Режимы T (тепло) и Y (воздух) | `ViewMode` в `FinalPass` |
 | Карта воздуха: рябь, стрелки, штрихи | `ren`: `AirField` (сглаживание, срок — `AirBlend` в `FluidRenderer`), `AirLines`, `AirArrow` |
 | Вид пара: рябь, клубы, пена при кипении | `ren`: `GasSmooth` (срок — `GasBlend`), `fog` и `foam` в `FinalPass` |
-| Сколько пара из воды, сколько тепла на пар | `MaterialDB.GasExpansion` (частиц пара из частицы воды и обратно), `SteamHeat` (тепло на частицу пара); проверка — `-dynamo 2` несколько раз |
+| Сколько пара из воды, сколько тепла на пар | `MaterialDB.GasExpansion` (частиц пара из частицы воды и обратно), `SteamHeat` (тепло на частицу пара), `WaterCap` (теплоёмкость воды); вместе с ними — `MirrorHeat`, иначе зеркала не вскипятят; проверка — `-boiltest` (тока с загрузки дров и урана) и `-dynamo 2` несколько раз |
 | Камера, клавиши | `App.HandleInput` |
 | Частота кадров | `App.PaceFrames` |
 

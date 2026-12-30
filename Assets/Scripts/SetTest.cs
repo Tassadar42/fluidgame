@@ -77,7 +77,7 @@ public partial class SandboxApp
             {
                 Floor();
                 Fill(-2, 0, 2, 16, Mat.Stone); Fill(16, 0, 2, 16, Mat.Stone);
-                Fill(0, 0, 16, 8, Mat.Sand, true);
+                Fill(0, 0, 16, 8, Mat.GlassMix, true);
                 LookAt(At(8, 6), 11f);
                 yield return Ticks(1f);
                 int glassMost = 0, hangMost = 0, shots = 0;
@@ -95,7 +95,7 @@ public partial class SandboxApp
                             if (mats[i] == Mat.Glass) { glass++; if (i >= 16 && mats[i - 16] == 0) hang++; }
                         glassMost = Mathf.Max(glassMost, glass); hangMost = Mathf.Max(hangMost, hang);
                         int s = (int)(GameClock.Exact - from);
-                        if (s % 10 == 0) line += $" {s}s:{mats.Count(m => m == Mat.Sand)}/{F(sim.MatCount[Mat.MoltenGlass] / FluidSim.PartPerCube, "0")}/{glass}/{hang}";
+                        if (s % 10 == 0) line += $" {s}s:{mats.Count(m => m == Mat.GlassMix)}/{F(sim.MatCount[Mat.MoltenGlass] / FluidSim.PartPerCube, "0")}/{glass}/{hang}";
                         if (s >= 10 * (shots + 1) && shots < 5) { shots++; Shot($"sand_{name}{shots}"); }
                     }
                     yield return null;

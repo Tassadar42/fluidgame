@@ -47,13 +47,23 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_EMPTY 0
 #define MAT_STONE 1
 #define MAT_METAL 2
-#define MAT_BASALT 3
+#define MAT_BASALT 85
 #define MAT_COPPER 4
 #define MAT_DIRT 70
 #define MAT_WOOD 16
 #define MAT_LEAVES 17
 #define MAT_SAND 18
 #define MAT_WATER 7
+#define MAT_CLEAN_SAND 6
+#define MAT_GLASS_MIX 13
+#define MAT_CLEAN_ORE 14
+#define MAT_PRESSED_CLAY 3
+#define MAT_CLAY 26
+#define MAT_RAW_BRICK 32
+#define MAT_BRICK 33
+#define MAT_WET_CONCRETE 38
+#define MAT_BRICK_WALL 86
+#define MAT_CONCRETE 87
 #define MAT_SLAG 10
 #define MAT_LOOSE_DIRT 20
 #define MAT_GRAVEL 21
@@ -95,7 +105,8 @@ int2 ValveDir(uint f) { return VALVE_DIR[(f >> VALVE_DIR_SHIFT) & 3u]; }
 #define MAT_CHARCOAL 57
 #define MAT_SLATE_RUBBLE 59   // rubble of the deep rocks, in their order: 59..62
 #define MAT_OBSIDIAN_RUBBLE 62
-#define MAT_SLATE 64          // deep rocks: 64 slate, 65 granite, 66 quartzite, 67 obsidian
+#define MAT_SLATE 64          // rocks: 64 slate, 65 limestone, 66 quartzite, 67 obsidian
+#define MAT_LIMESTONE 65
 #define MAT_OBSIDIAN 67
 #define MAT_SPRING 68
 #define MAT_GLASS 69
@@ -137,6 +148,7 @@ struct MatProps
     float reactT; float reactKeep;         // particles: from this temperature on they react, this share of them becomes the product
     float fireT; float fireHeat;           // particles: burn by themselves when so hot (0 = do not), heat of each
     int setTo; float setFrom; float setUpTo; float setSeconds; float setHeat;   // gas: sets into cubes of setTo, see HeatApply
+    int dryTo; float dryFrom; float dryUpTo; float drySeconds; float dryCold; int crackTo;      // liquid: dries or sets with time, see DryOut
     int arcTo;                             // melt: what an arc from a coal electrode makes of it, see ArcK
     float neutronPass; float neutronLoss; float moderates; float fission; int spentTo;     // see NeutronK, FissionK
 };

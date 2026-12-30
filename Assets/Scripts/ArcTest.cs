@@ -177,8 +177,9 @@ public partial class SandboxApp
         DevSee(x - 75, y + 14, 5f);
         var said = new string[names.Length];
         yield return null; yield return null; Shot("start"); yield return null;
+        const int Steps = 24;           // of ten seconds: the water of the chain takes a minute and a half to boil well
         string chain = "";
-        for (int s = 0; s <= 12; s++)
+        for (int s = 0; s <= Steps; s++)
         {
             yield return Parts(p => now = p);
             if (s <= 8)
@@ -195,7 +196,7 @@ public partial class SandboxApp
             chain += $"/{In(vx, vy, 12, 14, Mat.OilGas)}g+{In(vx, vy, 12, 14, Mat.Steam)}s+{In(vx, vy, 12, 14, Mat.Water)}w>{In(vx, vy, 12, 14, Mat.Ethylene)}e+{stuck}p@{HotIn(vx, vy, 12, 14):0} {In(sx, vy, 12, 12, Mat.Ethylene)}e>{got}p@{HotIn(sx, vy, 12, 12):0}";
             if (s == 1) Shot("boxes");
             if (s == 4) { DevSee(vx + 14, y + 16, 9f); yield return null; yield return null; Shot("chain"); yield return null; }
-            if (s == 12) { Shot("end"); yield return null; }
+            if (s == Steps) { Shot("end"); yield return null; }
             for (int t = 0; t < 20; t++) { tower.fluids[4].tank.Put(Mat.OilGas, Mathf.Max(0, 30 - tower.fluids[4].tank.Total), 60f); fire.fluids[0].tank.Put(Mat.Diesel, Mathf.Max(0, 30 - fire.fluids[0].tank.Total), 20f); yield return Ticks(0.5f); }
         }
         for (int k = 0; k < names.Length; k++) Say($"{names[k]}={said[k].Substring(1)}");

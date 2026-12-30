@@ -21,6 +21,7 @@ public partial class BuildUI
         foreach (var m in Machines.List) foreach (var f in m.fluids) yield return f.at;
         foreach (var p in Pipes.Pipes) { yield return p.a; yield return p.b; }
         foreach (var s in Sites.List) if (s.order == OrderKind.Pipe && s.behind && s.ends is (Vector2Int a, Vector2Int b)) { yield return a; yield return b; }
+        foreach (var s in Sites.List) if (s.Wet) { yield return s.cubes.min + new Vector2Int(0, N / 2); yield return s.cubes.min + new Vector2Int(s.cubes.width, N / 2); }       // drinks at any point of it
     }
 
     Vector2Int PipeStart(Vector2 world)
@@ -125,7 +126,7 @@ public partial class BuildUI
     {
         if (PipeOrOrder(at)) return true;
         foreach (var j in Joints()) if (j == at) return true;
-        return false;
+        return Sites.List.Exists(s => s.Drinks(at));
     }
 
     /// Why a piece cannot follow those that are planned already.
@@ -168,7 +169,7 @@ public partial class BuildUI
     FluidPort PortAt(Vector2Int at)
     {
         foreach (var m in Machines.List) foreach (var f in m.fluids) if (f.at == at) return f;
-        return null;
+        return Sites.List.Find(s => s.Drinks(at))?.Tap;
     }
 
     string PipeBlocked(Vector2Int a, Vector2Int b)

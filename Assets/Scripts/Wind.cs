@@ -3,12 +3,11 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// State of a wind turbine.
-public class WindTurbine
+public class WindTurbine : Generator
 {
     public float open = -1f;             // how free the air around its rotor is, 0..1; under 0: not looked at yet
     public bool roofed;                  // something solid over it, however high
     public float force;                  // share of WindWatts it could give now, 0..WindMost
-    public float could, watts, load;     // W
     public float angle, turn;            // of the rotor, rad and rad/s
     public float nextLook;
 }

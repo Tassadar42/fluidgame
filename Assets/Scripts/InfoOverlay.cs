@@ -88,8 +88,10 @@ public class InfoOverlay
             var r = m.recipe;
             if (m.kind == MachineKind.Caster && m.crafted == 0 && !m.crafting && m.stock[r.inMat[0]] == 0) { Put(c.Text("<color=#aaa>ждёт расплав</color>"), whole, 0, 0); return; }
             for (int i = 0; i < r.inMat.Length; i++) c.Icon(r.inMat[i], $"{m.stock[r.inMat[i]]}/{m.InCap(r.inMat[i])}");
+            if (r.wetIn != 0) c.Icon(r.wetIn, Fluid.Cubes(m.fluids[0].tank.Total));
             c.Text("→");
             for (int i = 0; i < r.outMat.Length; i++) c.Icon(r.outMat[i], $"{m.output[r.outMat[i]]}/{m.OutCap(r.outMat[i])}", 1.6f);
+            if (r.wetOut != 0) c.Icon(r.wetOut, Fluid.Cubes(m.fluids[1].tank.Total), 1.6f);
             Put(c, whole, 0, 0);
         }
         else if (m.kind == MachineKind.Storage)
@@ -116,6 +118,8 @@ public class InfoOverlay
         else if (m.mirrors != null) { if (m.mirrors.mat != 0 && m.mirrors.Lit > 0) Put(new Card().Icon(m.mirrors.mat, $"{m.mirrors.temp:0} °C"), whole, 0, 1); }
         else if (m.cooler != null) Put(new Card().Text($"<color=#8cc8ff>{m.cooler.cold:0}</color> → <color=#ff9a70>{m.cooler.hot:0} °C</color>"), whole, 0, 0);
         else if (m.wind != null) Put(new Card().Text($"<color=#ffd070>{PowerSystem.Watts(m.wind.watts)}</color> из {m.wind.could:0}"), whole, 0, 0);
+        else if (m.photo != null) Put(new Card().Text($"<color=#ffd070>{PowerSystem.Watts(m.photo.watts)}</color> из {m.photo.could:0.#}, {(m.photo.temp >= MachineSystem.CellDead ? "<color=#ff8060>" : m.photo.temp > MachineSystem.CellFull ? "<color=#ffc060>" : "<color=#8cc8ff>")}{m.photo.temp:0} °C</color>"), whole, 0, 0);
+        else if (m.emitter != null) Put(new Card().Text($"<color=#ff9a70>{m.emitter.temp:0} °C</color>"), whole, 0, 0);
         else if (m.knife != null) Put(new Card().Text(m.knife.fault != Knife.Fault.None ? "<color=#ffc060>нет дуги</color>" : m.knife.on ? $"<color=#ffd070>{m.knife.temp:0} °C</color>" : "<color=#aaa>выкл.</color>"), whole, 0, 0);
         else if (m.electrode != null) Put(m.electrode.empty ? new Card().Icon(MaterialDB.ItemOf[m.mat], "<color=#ffc060>нет</color>") : new Card().Icon(MaterialDB.ItemOf[m.mat], $"{Mathf.Max(0f, 1f - m.electrode.worn) * 100f:0} %"), whole, 0, 0);
         else if (m.well != null) Put(m.fluids[0].tank.First != 0 ? new Card().Icon(m.fluids[0].tank.First, $"{Fluid.Cubes(m.well.flow)}/с") : new Card().Text($"{m.well.depth:0} куб."), whole, 0, 0);

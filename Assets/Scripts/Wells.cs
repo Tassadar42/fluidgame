@@ -61,6 +61,7 @@ public partial class MachineSystem
     static void LayoutFluids(Machine m)
     {
         LayoutRefinery(m);
+        LayoutMixer(m);
         if (m.kind == MachineKind.Well)
             m.fluids.Add(new FluidPort { at = new Vector2Int(m.origin.x + (m.mirrored ? 0 : WellW), m.origin.y + 2), dir = m.mirrored ? 1 : 3, output = true, spills = true, cap = WellTank, head = WellHead, name = "Выход" });
     }

@@ -84,7 +84,7 @@ public partial class PowerSystem
     {
         foreach (var n in Nets)
         {
-            n.level = n.dynamos.Count + n.winds.Count > 0 ? 0 : -1;
+            n.level = n.dynamos.Count + n.makers.Count > 0 ? 0 : -1;
             foreach (var c in n.cells) { int l = CellLevel(c.mat); if (l == 0 || c.charge > 1f) n.level = Mathf.Max(n.level, l); }
         }
         queue.Clear();
@@ -223,7 +223,7 @@ public partial class PowerSystem
         {
             n.could = n.made = n.asked = n.used = n.lost = n.stored = n.room = 0f;
             foreach (var w in n.dynamos) { w.could = w.held ? 0f : CouldMake(w); if (n.level == 0) n.could += w.could; }
-            foreach (var t in n.winds) if (n.level == 0) n.could += t.wind.could;
+            foreach (var t in n.makers) if (n.level == 0) n.could += t.Makes.could;
             foreach (var u in n.users) if (LevelOf(u) <= n.level) { float want = LevelOf(u) < n.level ? Cooks : u.Wants; nodeOf[u].g = want; n.asked += want; }
             foreach (var c in n.cells)
             {
@@ -244,7 +244,7 @@ public partial class PowerSystem
             if (n.level == 0)
             {
                 foreach (var w in n.dynamos) push += nodeOf[w].push = w.could;
-                foreach (var t in n.winds) push += nodeOf[t].push = t.wind.could;
+                foreach (var t in n.makers) push += nodeOf[t].push = t.Makes.could;
             }
             foreach (var c in n.cells)
             {
@@ -287,7 +287,7 @@ public partial class PowerSystem
                     if (!w.held) w.drag = sim.Wheels.Friction * Brake * part * part * load / WheelSystem.MakeOf(w.mat).weight;
                     w.dynamoLoad = load;
                 }
-                foreach (var t in n.winds) n.made += t.wind.watts = (float)Out(nodeOf[t]);
+                foreach (var t in n.makers) n.made += t.Makes.watts = (float)Out(nodeOf[t]);
             }
             foreach (var u in n.users)
             {

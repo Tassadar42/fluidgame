@@ -817,12 +817,17 @@ float DeepRock(uint m, float2 w)
         float2 uv = frac(p);
         return uv.y < 0.17 || uv.x < 0.025 ? 0.80 : uv.y > 0.83 ? 1.13 : 0.92 + 0.13 * Rand01(HashI(int2(floor(p))));
     }
-    if (m == MAT_SLATE + 1u)
+    if (m == MAT_LIMESTONE)     // thick level beds with a dark joint, shells here and there
     {
-        float2 p = w * 1.55;
-        p.x += floor(p.y) * 0.37;
-        float r = Rand01(HashI(int2(floor(p))));
-        return Strata(w * 0.8,false) * (r < 0.17 ? 0.68 : r > 0.80 ? 1.30 : 0.95 + 0.1 * r);
+        float2 p = float2(w.x * 0.055, w.y * 0.17 + 0.25 * VNoise(w * float2(0.05,0.4)));
+        float row = Rand01(HashI(int2(floor(p.y),57)));
+        p.x = p.x * (0.7 + 0.6 * row) + row * 5.0;
+        float2 uv = frac(p);
+        float2 g = w * 0.42;
+        uint h = HashI(int2(floor(g)));
+        float r = length((frac(g) - 0.3 - 0.4 * float2(Rand01(h + 3u),Rand01(h + 7u))) * float2(1.0,1.7));
+        if ((h & 7u) == 0u && r < 0.24) return r > 0.12 ? 1.20 : 0.84;
+        return uv.y < 0.10 || uv.x < 0.014 ? 0.78 : uv.y > 0.88 ? 1.10 : 0.93 + 0.12 * Rand01(HashI(int2(floor(p))));
     }
     if (m == MAT_SLATE + 2u)
     {
@@ -870,7 +875,7 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
         return baseColor * lerp(1.0,k,detail);
     }
     if ((!built && (m == MAT_COPPER || m == MAT_IRON_VEIN || m == MAT_GOLD_VEIN || m == MAT_COAL || m == MAT_BAUXITE_VEIN || m == MAT_URANIUM_VEIN)) ||
-        m == MAT_LEAVES || m == MAT_LITTER || m == MAT_SAND || m == MAT_ASH ||
+        m == MAT_LEAVES || m == MAT_LITTER || m == MAT_SAND || m == MAT_ASH || m == MAT_CLEAN_SAND || m == MAT_GLASS_MIX || m == MAT_PRESSED_CLAY || m == MAT_CLEAN_ORE ||
         IsRubble(m) || m == MAT_LOOSE_DIRT ||
         m == MAT_COPPER_ORE || m == MAT_IRON_ORE || m == MAT_GOLD_ORE || m == MAT_STEEL_SCRAP || m == MAT_COAL_LUMP || m == MAT_CHARCOAL ||
         m == MAT_COKE || m == MAT_GRAPHITE || m == MAT_PLASTIC || m == MAT_BAUXITE || m == MAT_URANIUM_ORE || m == MAT_URANIUM || m == MAT_SPENT_FUEL)
@@ -888,6 +893,20 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
         if ((h & 7u) == 0u && length(frac(w * 0.7) - 0.3 - 0.4 * float2(Rand01(h + 3u), Rand01(h + 7u))) < 0.15) k = 1.42;
         return baseColor * lerp(1.0, k, detail);
     }
+    if (m == MAT_BRICK_WALL)    // courses of bricks, each of a shade of its own
+    {
+        float2 p = w * float2(0.25, 0.75);
+        p.x += floor(p.y) * 0.5;
+        float2 uv = frac(p);
+        float tone = Rand01(HashI(int2(floor(p))));
+        float3 c = uv.y < 0.16 || uv.x < 0.045 ? float3(0.52,0.46,0.41) : baseColor * (0.88 + 0.26 * tone) * (uv.y > 0.84 ? 1.13 : 1.0);
+        return lerp(baseColor, c, detail);
+    }
+    if (m == MAT_CONCRETE)      // one mass with pebbles in it, however many cubes
+    {
+        float r = Rand01(HashI(int2(floor(w * float2(2.0,2.6)))));
+        return baseColor * lerp(1.0, r < 0.09 ? 0.80 : r > 0.93 ? 1.13 : 0.97 + 0.05 * r, detail);
+    }
     float2 tile = frac(w / 8.0);
     float3 paint = baseColor;
     if (m == MAT_LOGS)
@@ -898,7 +917,7 @@ float3 BlockPaint(uint m, float2 w, uint flags, float3 baseColor, float detail)
         if (r < 0.425) paint = float3(0.688,0.452,0.25) * (r < 0.14 || (r > 0.23 && r < 0.31) ? 0.81 : 1.0);
         else if (uv.y < 0.08 || uv.y > 0.92 || uv.x > 0.91) paint *= 0.64;
     }
-    else if (m == MAT_PLANKS || IsIngot(m))
+    else if (m == MAT_PLANKS || IsIngot(m) || m == MAT_BRICK || m == MAT_RAW_BRICK)
     {
         bool board = m == MAT_PLANKS;
         float y = frac(uv.y * (board ? 3 : 2));
@@ -1002,7 +1021,7 @@ float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, floa
         else alb = ToLin(float3(0.10, 0.16, 0.08));
     }
     float3 col = alb * (Ambient * 0.96 + L * (0.33 + 0.63 * diff));
-    if ((m == MAT_DIRT || m == MAT_STONE || m == MAT_BASALT || IsDeepRock(m)) && !(cf & CELL_BUILT))
+    if ((m == MAT_DIRT || m == MAT_STONE || m == MAT_BASALT || m == MAT_CONCRETE || IsDeepRock(m)) && !(cf & CELL_BUILT))
         col = alb * (Ambient + L * (0.59 + 0.24 * diff));
     else if (edge < 0.13 && m != MAT_DIRT) col *= lerp(0.84,0.235,detail);
     else if (bottomEdge < 0.4 || rightEdge < 0.3) col *= 0.73;
@@ -1098,7 +1117,7 @@ float3 ShadeSolid(uint m, int2 c, float2 w, float t, float3 L, float2 ldir, floa
         col += L * pow(saturate(dot(n, hv)), 24.0) * 0.18 * (0.5 + alb);
         col += Ambient * pow(saturate(dot(n, normalize(sky + float3(0, 0, 1)))), 16.0) * 0.14;
     }
-    if (mp.charT > 0.0) col *= lerp(1.0, 0.3, ((cf >> CHAR_SHIFT) & 255u) / 255.0);      // charring
+    if (mp.charT > 0.0 && !(cf & CELL_BUILT)) col *= lerp(1.0, mp.igniteT > 0.0 ? 0.3 : Mats[mp.charTo].color.rgb / mp.color.rgb, ((cf >> CHAR_SHIFT) & 255u) / 255.0);      // charring, or clay on its way to a brick
     col += HeatEmission(t) * mp.emissive;
     if (cf & CELL_BURNING)
     {

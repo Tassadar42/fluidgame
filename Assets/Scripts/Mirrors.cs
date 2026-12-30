@@ -23,7 +23,7 @@ public class Mirrors
 public partial class MachineSystem
 {
     public const int MirrorsW = 24, MirrorsH = 6, MirrorGroups = 4;
-    public static float MirrorHeat = 120f;           // heat a second of a whole array in the sun (-mirrorheat)
+    public static float MirrorHeat = 250f;           // heat a second of a whole array in the sun (-mirrorheat)
     public const float MirrorStep = 25f;            // °C each one adds to the most a spot gets to
     const int MirrorEvery = 4, SpotSize = 2;                     // ticks between looks; cubes: hits this near to one another are one spot
     const float CopyReach = 80f;                                 // a new array looks where the nearest one within this many cubes does

@@ -128,7 +128,7 @@ public partial class PipeSystem
     public long Taken, Given;                   // particles through the free ends since the start (tests)
 
     /// Cold liquids: what a filter can choose from.
-    public static readonly int[] Liquids = { Mat.Water, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.LubeOil, Mat.Mazut, Mat.OilGas, Mat.Ethylene };     // to choose from
+    public static readonly int[] Liquids = { Mat.Water, Mat.Clay, Mat.WetConcrete, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.LubeOil, Mat.Mazut, Mat.OilGas, Mat.Ethylene };     // to choose from
     /// Steam is not for pipes: it would have to turn into water in them.
     public const ulong Gases = 1ul << Mat.OilGas | 1ul << Mat.Ethylene;
     public static ulong AllFluids => AllLiquids | Gases;
@@ -137,6 +137,7 @@ public partial class PipeSystem
 
     readonly FluidSim sim;
     readonly MachineSystem machines;
+    public ConstructionSystem Sites;
     readonly Intakes intakes;
     readonly FluidSim.SpoutGpu[] spouts = new FluidSim.SpoutGpu[FluidSim.MaxSpouts];
     readonly List<Action<int>> spoutDone = new List<Action<int>>();
@@ -309,9 +310,17 @@ public partial class PipeSystem
         foreach (var p in Pipes) { p.from = Of(p.a); p.to = Of(p.b); p.from.arms.Add((p, 0)); p.to.arms.Add((p, 1)); }
         foreach (var kv in old) if (kv.Value.hold.Total > 0) Pour((Vector2)kv.Key * C, kv.Value.hold);
         foreach (var t in Taps) if (Nodes.TryGetValue(t.at, out var n)) n.tap = t;
-        portCount = 0;
+        portCount = CountPorts();
         foreach (var m in machines.List)
-            foreach (var f in m.fluids) { portCount++; f.blocked = null; if (Nodes.TryGetValue(f.at, out var n)) n.port = f; }
+            foreach (var f in m.fluids) { f.blocked = null; if (Nodes.TryGetValue(f.at, out var n)) n.port = f; }
+        // a free end at a site that needs a liquid feeds it; at the machine that came of it the end is shut, else what still
+        // comes would run out there
+        foreach (var n in Nodes.Values)
+        {
+            if (!n.Mouth) continue;
+            n.port = Sites.List.Find(s => !s.behind && s.Drinks(n.at))?.Tap;
+            if (n.port == null && machines.List.Exists(m => MachineSystem.TakesLiquid(m.kind) && Site.Touches(m.Rect, n.at))) n.port = Plug;
+        }
         // along the pipes, so that a change runs through the list in one go
         order.Clear();
         var seen = new HashSet<Node>();
@@ -359,8 +368,7 @@ public partial class PipeSystem
     // ------------------------------------------------------------ every tick
     public void Update(float dt)
     {
-        int ports = 0;
-        foreach (var m in machines.List) ports += m.fluids.Count;
+        int ports = CountPorts();
         tick = (tick + 1) % 1000000;
         if (dirty || ports != portCount) Rebuild();
         else if (tick % 6 == 0) Solve();
@@ -369,6 +377,17 @@ public partial class PipeSystem
         foreach (var n in order) Trade(n, dt);
         if (tick % SpoutEvery == 0 && !spouting) Spout();
         Melt(dt);
+    }
+
+    static readonly FluidPort Plug = new FluidPort { name = "Заглушка" };       // takes nothing
+
+    /// Changes when a machine or a site that pipes may join comes or goes.
+    int CountPorts()
+    {
+        int n = 0;
+        foreach (var m in machines.List) { n += m.fluids.Count; if (MachineSystem.TakesLiquid(m.kind)) n += 1000 + 31 * m.origin.x + 7919 * m.origin.y; }
+        foreach (var s in Sites.List) if (s.Wet) n += 500000 + 31 * s.cubes.x + 7919 * s.cubes.y;
+        return n;
     }
 
     static RectInt End(Vector2Int at) => new RectInt(at.x - 1, at.y - 1, 2, 2);

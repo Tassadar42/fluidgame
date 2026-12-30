@@ -30,7 +30,7 @@ public partial class SandboxApp
         var settle = new WaitForSeconds(1f);        // the counts come a few frames late
 
         // ---- a block of everything a metal or glass is found as, held just below its melting point, then just above
-        int[] blocks = { Mat.Copper, Mat.CopperOre, Mat.CopperIngot, Mat.Metal, Mat.IronVein, Mat.IronOre, Mat.IronIngot, Mat.Sand, Mat.Glass, Mat.GlassIngot };
+        int[] blocks = { Mat.Copper, Mat.CopperOre, Mat.CopperIngot, Mat.Metal, Mat.IronVein, Mat.IronOre, Mat.IronIngot, Mat.GlassMix, Mat.Glass, Mat.GlassIngot };
         Floor();
         LookAt(At(62, 10), 5f);
         for (int i = 0; i < blocks.Length; i++) { Box(i * 10, 4, 6); Fill(i * 10, 0, 4, 4, blocks[i], true); }

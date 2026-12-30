@@ -201,7 +201,7 @@ public class BlockTip
         else if (t.Is(FluidSim.ProbeBuilt) && !MaterialDB.IsPowder(t.mat)) sb.Append($" <color={Grey}>· постройка</color>");
         if (!t.goods) sb.Append($"\nТемпература: <b>{t.temp:0}°C</b>");
         if (t.Is(FluidSim.ProbeBurning)) sb.Append(" <color=#ff8040><b>горит</b></color>");
-        if (t.charred > 0f) sb.Append($"\n<color=#ffd070>Обугливается: <b>{t.charred * 100f:0} %</b></color>");
+        if (t.charred > 0f) sb.Append($"\n<color=#ffd070>{(MaterialDB.Burns(p) ? "Обугливается" : "Обжигается")}: <b>{t.charred * 100f:0} %</b></color>");
         if (!t.goods && p.fission > 0f) sb.Append(Reaction(t));
         sb.Append('\n').Append(Action(t));
 
@@ -223,6 +223,8 @@ public class BlockTip
         else if (t.owner is Machine dm && dm.drive != null) sb.Append($"\n<color=#ccc>{MachineSystem.DriveStatus(dm)}\n{MachineSystem.DriveLoadText(dm)}</color>\n<color={Good}>Можно тянуть мышью</color>");
         else if (t.owner is Machine gm && gm.gate != null) sb.Append($"\n<color=#ccc>{MachineSystem.GateStatus(gm)}</color>\n<color={Good}>Можно тянуть мышью</color>");
         else if (t.owner is Machine wt && wt.wind != null) sb.Append($"\n<color=#ccc>{tools.Machines.WindStatus(wt)}</color>\n<color=#ffd070>Отдаёт: {PowerSystem.Watts(wt.wind.watts)}</color>");
+        else if (t.owner is Machine pm && pm.photo != null) sb.Append($"\n<color=#ccc>{tools.Machines.PhotoStatus(pm)}</color>\n<color=#ffd070>Отдаёт: {PowerSystem.Watts(pm.photo.watts)} из {pm.photo.could:0.0}</color>");
+        else if (t.owner is Machine em && em.emitter != null) sb.Append($"\n<color=#ccc>{tools.Machines.EmitterStatus(em)}</color>");
         else if (t.owner is Machine kn && kn.knife != null) sb.Append($"\n<color=#ccc>{tools.Machines.KnifeStatus(kn)}</color>\n<color={Good}>Клик по ручке — {(kn.knife.on ? "выключить" : "включить")}</color>");
         else if (t.owner is Machine er && er.electrode != null) sb.Append($"\n<color=#ccc>{tools.Machines.ElectrodeStatus(er)}</color>");
         else if (t.owner is Machine bo && bo.Price.boost > 1f) sb.Append($"\n<color=#ffd070>{Boost(bo, bo.Price)}</color>");
@@ -244,6 +246,8 @@ public class BlockTip
                 if (p.charT > 0f) Line(MaterialDB.CharLine(p));
                 if (solid && t.temp >= p.igniteT && !t.Is(FluidSim.ProbeBurning)) sb.Append($"\n<color={Bad}>Не горит: нет воздуха</color>");
             }
+            else if (p.charT > 0f) Line(MaterialDB.FireLine(p));
+            if (p.dryTo != 0) Line(MaterialDB.DryLine(p));
         }
         if (solid && !MaterialDB.IsPowder(t.mat)) Line($"Теплопроводность: {p.conductivity:0.##} ({BuildUI.Conductivity(p.conductivity)})");
         if (t.mat == Mat.Spring && Springs?.At(seenWorld) is Springs.Spring sp) Line(sp.About);

@@ -17,7 +17,7 @@ public static class BlockArt
         return atlas;
     }
 
-    /// One pixel of a loose cube; x and y in pixels, 16 to a cube. Logs, planks, ingots and saplings follow the formulas of
+    /// One pixel of a loose cube; x and y in pixels, 16 to a cube. Logs, planks, ingots, bricks and saplings follow the formulas of
     /// BlockPaint and ShadeSolid, all else comes from the atlas.
     public static Color Texel(MatProps p, int m, int x, int y)
     {
@@ -70,10 +70,10 @@ public static class BlockArt
             bool wet = m==Mat.WaterSand, oily = m==Mat.OilRock;      // ground with something in its pores
             bool seam = oily || m==Mat.Copper || m==Mat.IronVein || m==Mat.GoldVein || m==Mat.Coal || m==Mat.BauxiteVein || m==Mat.UraniumVein;
             bool green = m==Mat.Leaves || m==Mat.Litter, pellet = m==Mat.Uranium || m==Mat.SpentFuel;
-            bool fine = wet || m==Mat.LooseDirt || m==Mat.Sand || m==Mat.Ash;
+            bool fine = wet || m==Mat.LooseDirt || m==Mat.Sand || m==Mat.CleanSand || m==Mat.GlassMix || m==Mat.Ash;
             if (!seam && !green && !fine && m!=Mat.Gravel && m!=Mat.BasaltGravel && !(m>=Mat.SlateRubble && m<=Mat.ObsidianRubble) &&
                 m!=Mat.CoalLump && m!=Mat.Charcoal && m!=Mat.CopperOre && m!=Mat.IronOre && m!=Mat.GoldOre && m!=Mat.SteelScrap &&
-                m!=Mat.Coke && m!=Mat.Graphite && m!=Mat.Plastic && m!=Mat.Bauxite && m!=Mat.UraniumOre && !pellet) continue;
+                m!=Mat.Coke && m!=Mat.Graphite && m!=Mat.Plastic && m!=Mat.Bauxite && m!=Mat.UraniumOre && m!=Mat.CleanOre && m!=Mat.PressedClay && !pellet) continue;
             stamped[m] = true;
             Color b = (Color)table[m].color;
             if (m==Mat.Leaves) b = new Color(.21f,.365f,.263f);

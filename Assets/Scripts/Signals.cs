@@ -441,6 +441,8 @@ public partial class SignalSystem
         Machine m when m.gate != null => new[] { "выдвинута, куб." },
         Machine m when m.drive != null => new[] { "выдвинут, куб.", "упёрся (1 — да)" },
         Machine m when m.wind != null => new[] { "ток, Вт", "ветер, %" },
+        Machine m when m.photo != null => new[] { "ток, Вт", "температура, °C" },
+        Machine m when m.emitter != null => new[] { "температура, °C" },
         Machine m when m.knife != null => new[] { "дуг", "под дугой, °C", "ток, %" },
         Machine m when m.electrode != null => new[] { "осталось куска, %" },
         Machine m when m.burner != null => new[] { "топливо, %", "пламя, %", "над ней, °C" },
@@ -470,6 +472,8 @@ public partial class SignalSystem
             case Machine m when m.gate != null: v = m.gate.ext; return true;
             case Machine m when m.drive != null: v = k == 0 ? m.drive.ext : One(m.drive.why != Drive.Why.None); return true;
             case Machine m when m.wind != null: v = k == 0 ? m.wind.watts : 100f * m.wind.force; return true;
+            case Machine m when m.photo != null: v = k == 0 ? m.photo.watts : m.photo.temp; return true;
+            case Machine m when m.emitter != null: v = m.emitter.temp; return true;
             case Machine m when m.knife != null: v = k == 0 ? (m.knife.temp > 21f ? m.knife.arcs.Count : 0) : k == 1 ? m.knife.temp : 100f * m.Power; return true;
             case Machine m when m.electrode != null: v = m.electrode.empty ? 0f : 100f * Mathf.Max(0f, 1f - m.electrode.worn); return true;
             case Machine m when m.burner != null && k > 0: v = k == 1 ? 100f * m.burner.level : m.burner.temp; return true;

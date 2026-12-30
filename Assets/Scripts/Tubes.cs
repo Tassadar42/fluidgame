@@ -69,7 +69,7 @@ public class TubeSystem : ISaved
     public const int CubesPerIngot = 4, MouthPrice = 4;
     const float C = FluidSim.Cube;
     const float CubesPerSecond = 60f / FluidSim.ConveyorEvery;
-    public static float ItemWatts = 0.25f;              // for a piece on the move: the test scene's steam engine keeps 400 of them going
+    public static float ItemWatts = 0.25f;              // for a piece on the move: the test scene's steam engine keeps 240 of them going
     public const int MouthRoom = 6;                     // pieces that wait in a mouth
     const float LackFor = 2f;                           // s before the log hears of it
 

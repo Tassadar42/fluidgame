@@ -259,10 +259,13 @@ public partial class MachineSystem
     }
 
     // ------------------------------------------------------------ the winch
+    /// How many times faster than at first the tree in it grows: what it is built of times the upgrade.
+    public static float TreePace(Machine m) => m.Price.speed * Upgrades.Now.Growth;
+
     void StepForester(Machine m, float dt)
     {
         var p = m.forester;
-        float pace = Upgrades.Now.Growth;
+        float pace = TreePace(m);
         if (p.stage >= 0) p.age += dt * pace;
         p.timer -= dt;
         if (p.waiting) return;
@@ -557,13 +560,13 @@ public partial class MachineSystem
     public bool JoinsRow(Vector2Int origin) => List.Exists(m => m.forester != null && m.origin.y == origin.y && Mathf.Abs(m.origin.x - origin.x) == ForesterW);
 
     // ------------------------------------------------------------ drawing
-    static readonly Color FrameWood = new Color(0.36f, 0.22f, 0.13f, 1f), BeltPit = new Color(0.10f, 0.09f, 0.10f), BeltTop = new Color(0.30f, 0.31f, 0.36f), BeltRib = new Color(0.45f, 0.46f, 0.52f);
+    static readonly Color FrameWood = new Color(0.36f, 0.22f, 0.13f, 1f), FrameSteel = new Color(0.33f, 0.40f, 0.42f, 1f), BeltPit = new Color(0.10f, 0.09f, 0.10f), BeltTop = new Color(0.30f, 0.31f, 0.36f), BeltRib = new Color(0.45f, 0.46f, 0.52f);
 
-    /// The timber behind the tree.
+    /// The frame behind the tree: timber, thin steel in a glass one.
     static void ForesterToBack(List<BackLine> into, Rect view, Machine m)
     {
         if (!view.Overlaps(m.WorldRect)) return;
-        var c = FrameWood;
+        var c = m.mat == Mat.Wood ? FrameWood : FrameSteel;
         const int Low = ForesterSoil, High = ForesterTop;
         for (int k = 1; k <= 2; k++) into.Add(new BackLine(In(m, ForesterW * k / 3f, Low), In(m, ForesterW * k / 3f, High), 1.2f, c, 4));
         into.Add(new BackLine(In(m, 1, (Low + High) * 0.5f), In(m, ForesterW - 1, (Low + High) * 0.5f), 1.2f, c, 4));
@@ -658,7 +661,7 @@ public partial class MachineSystem
         var first = p.first ?? m;
         int n = first.forester.count;
         var r = PanelRect(m, W, 226);
-        GUI.Label(new Rect(r.x + 10, r.y + 6, r.width - 20, 22), "<b>Лесник</b>" + (n > 1 ? $" · в ряду {n}, вход и выход общие" : ""), title);
+        GUI.Label(new Rect(r.x + 10, r.y + 6, r.width - 20, 22), $"<b>Лесник</b> · {MaterialDB.Names[m.mat]}, скорость {m.Price.speed * 100f:0}%" + (n > 1 ? $" · в ряду {n}" : ""), title);
         float y = r.y + 32;
         GUI.Label(new Rect(r.x + 10, y, r.width - 20, 36), $"<b>{p.status}</b>", small);
         y += 36;
@@ -666,7 +669,7 @@ public partial class MachineSystem
         for (var k = first; k != null; k = k.forester.right) { all += k.stock[Mat.Sapling] + k.forester.saplings.Count; buffer += k.forester.HeapTotal + k.forester.belt.Count; }
         GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), $"Саженцы: <b>{m.stock[Mat.Sapling]}</b> / {ForesterRoom}" + (n > 1 ? $", во всём ряду {all} / {ForesterRoom * n}" : "") + $"   ·   посажено {p.planted}, срублено {p.felled}", small);
         y += 22;
-        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), $"В буфере: <b>{p.HeapTotal}</b> / {2 * HeapColumns * HeapRows}" + (n > 1 ? $", во всём ряду {buffer}" : "") + $"   ·   рост ×{Upgrades.Now.Growth:0.#}", small);
+        GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), $"В буфере: <b>{p.HeapTotal}</b> / {2 * HeapColumns * HeapRows}" + (n > 1 ? $", во всём ряду {buffer}" : "") + $"   ·   рост ×{TreePace(m):0.#}", small);
         y += 26;
         GUI.Label(new Rect(r.x + 10, y, r.width - 20, 64), "Саженцы — в нижний вход слева или справа, лентой или крюком. Брёвна и ветки уходят из верхних выходов на ленту, из буфера их берёт и крюк (G). Лесники вплотную друг к другу — одно здание.", small);
         if (GUI.Button(new Rect(r.xMax - 110, r.yMax - 34, 100, 26), "Закрыть")) Selected = null;

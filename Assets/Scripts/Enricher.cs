@@ -1,30 +1,12 @@
 using UnityEngine;
 
-/// The enricher: 4 x 2 tiles, a row of centrifuges behind glass. It works like a bench (Craft), but sorts what comes out: the
+/// The enricher: 4 x 2 tiles, a row of centrifuges behind glass. It works like a bench (Craft), but sorts what comes out (Sorts): the
 /// purified uranium goes to the lower outlet, the rubble to the upper one, each only onto a belt. Real ones spin a gas for
 /// months; here a recipe and a good deal of current stand for all of that.
 public partial class MachineSystem
 {
     public const float EnricherWatts = 150f;
     static readonly (int x, int y, int dir, bool output)[] EnricherPorts = { (0, 1, 1, false), (SawW * N - 1, 1, 3, true), (SawW * N - 1, N + 1, 3, true) };
-
-    /// What an outlet lets out: the first one the product, the other everything else.
-    static ulong EnricherLets(Machine m, Port p)
-    {
-        ulong product = 1ul << m.recipe.outMat[0];
-        return m.ports.IndexOf(p) == 1 ? product : ~product;
-    }
-
-    static string EnricherStuck(Machine m)
-    {
-        for (int k = 0; k < 2; k++)
-        {
-            int mat = m.recipe.outMat[k];
-            if (m.output[mat] + m.recipe.outCount[k] <= m.OutCap(mat)) continue;
-            return $"{MaterialDB.Names[mat]}: {(m.ports[1 + k].belt ? "лента не успевает увозить" : $"нет ленты у {(k == 0 ? "нижнего" : "верхнего")} выхода")}";
-        }
-        return "Ждёт";
-    }
 
     void DrawEnricher(Machine m)
     {

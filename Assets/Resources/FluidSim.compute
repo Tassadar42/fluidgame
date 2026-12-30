@@ -66,6 +66,7 @@
 #pragma kernel FlameK
 #pragma kernel SunK
 #pragma kernel CoolK
+#pragma kernel ShineK
 #pragma kernel GateK
 #pragma kernel DoseK
 #pragma kernel SenseK
@@ -185,6 +186,9 @@ RWStructuredBuffer<float> ArcResult;    // per arc: the hottest it touches
 int ArcCount;
 StructuredBuffer<Cooler> CoolList;
 RWStructuredBuffer<float4> CoolResult;  // per cooler: the two plates' temperatures, heat moved
+struct Shine { int2 at, way; int reach, cell; float gain, time; };      // see ShineK
+StructuredBuffer<Shine> ShineList;
+RWStructuredBuffer<float4> ShineResult; // per row: watts, heat a second that leaves it, its temperature + how far the light gets * 8192, what it ends on (material, + 128: the cell) * 8192 + the temperature there; -1: nothing
 struct Bolt { int2 at, dir; int mode; uint mat, flags; };      // see GateK
 StructuredBuffer<Bolt> BoltList;
 RWStructuredBuffer<uint> BoltResult;    // per bolt: 1 if it has moved
@@ -1341,6 +1345,44 @@ float Drying(float2 p, float t)
     return lerp(min(warm, 1.0), min(warm, 10.0), sky * sky) * touch * 0.25 / (1.0 + d * d * d);
 }
 #define ARC_COOLS 150.0
+
+// Whether there is something under a cube for what sets in it to lie on.
+bool HasBed(int2 q) { int2 b = q - int2(0, 1); return !InCubes(b) || CellMat[CubeIndex(b)] != 0; }
+
+// A particle sets: one of PartPerCube makes the cube, the others are gone. False: something stands there by now.
+bool SetInto(uint id, uint i, Particle p, uint to)
+{
+    if (Rand01(id * 461u + FrameSeed + 7u) < 1.0 / PartPerCube)
+    {
+        uint had;
+        InterlockedCompareExchange(CellMat[i], 0u, to, had);
+        if (had != 0u) return false;
+        CellTemp[i] = p.temp;
+    }
+    Latent[id] = 0;
+    Kill(id, p);
+    return true;
+}
+
+// Clay dries, concrete sets: a matter of time and not of heat given away. Every particle counts its own share of drySeconds in
+// Latent (a fresh one starts at 0, so does what comes out of a pipe or the hook). Only on something solid, from the bottom up,
+// or it would hang in the water it was poured into. Clay that gets too hot cracks instead.
+#define CRACK_SECONDS 8.0
+#define CRACK_OVER 60.0         // over dryUpTo by so much it goes at full speed
+bool DryOut(uint id, uint i, int2 pc, Particle p, MatProps m)
+{
+    float r = Rand01(id * 2221u + FrameSeed + 83u);
+    if (m.crackTo != 0 && p.temp > m.dryUpTo)
+    {
+        if (r * CRACK_SECONDS >= saturate((p.temp - m.dryUpTo) / CRACK_OVER) * FrameTime || !HasBed(pc >> 1)) return false;
+        return SetInto(id, i, p, (uint)m.crackTo);
+    }
+    float warm = p.temp >= m.dryFrom ? 1.0 : saturate((p.temp - AMBIENT_T) / max(m.dryFrom - AMBIENT_T, 1.0));
+    float age = Latent[id] + lerp(m.dryCold, 1.0, warm * warm) * FrameTime / m.drySeconds;
+    Latent[id] = age;
+    if (age < 1.0 || r >= 0.15 || !HasBed(pc >> 1)) return false;
+    return SetInto(id, i, p, (uint)m.dryTo);
+}
 #define EVAP_TURNS 64.0      // a particle is looked at once in so many frames, with the chance of all of them at once
 
 [numthreads(THREADS, 1, 1)]
@@ -1448,6 +1490,8 @@ void HeatApply(uint3 tid : SV_DispatchThreadID)
             return;
         }
     }
+
+    [branch] if (m.dryTo != 0) { if (DryOut(id, i, pc, p, m)) return; }       // not with &&: HLSL runs both sides of it
 
     // the arc of a coal electrode takes the oxygen out of what melted ore is around it
     [branch] if (m.arcTo != 0)
@@ -1726,9 +1770,11 @@ void PowderK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     }
     else CellMat[j] = m;
     CellMat[i] = 0;
-    float t = CellTemp[j]; CellTemp[j] = CellTemp[i]; CellTemp[i] = t;
+    // it changes places with the air, but not through a valve: that lets nothing back, or every log that falls into a furnace
+    // would bring a cube of its hot air out over the roof
+    float t = CellTemp[j]; CellTemp[j] = CellTemp[i]; CellTemp[i] = valve ? RestT(q) : t;
     uint f = CellFlags[j]; CellFlags[j] = CellFlags[i]; CellFlags[i] = f;
-    float r = AirRho[j]; AirRho[j] = AirRho[i]; AirRho[i] = r;
+    float r = AirRho[j]; AirRho[j] = AirRho[i]; AirRho[i] = valve ? 1.0 : r;
     if (valve) { AirPart[i] = 0; AirPart[j] = 0; } else PushLiquid(i, j, q - target);
     TileKeep[TileOfCube(target)] = 1;
 }
@@ -2739,14 +2785,15 @@ bool AirThroughBurnt(int2 q)
 }
 
 // Loose fuel that is hot and gets no air chars: all of it stays a cube, charcoal or ash, so no gap lets air in. It gives off
-// a little heat of its own meanwhile, or a heap would go cold from the outside before it is done.
+// a little heat of its own meanwhile, or a heap would go cold from the outside before it is done. Dry clay is fired into
+// bricks the same way, only that it has no heat of its own and does not mind the air.
 #define CHAR_WARM 30.0      // heat a second, a few percent of what is in a log ...
 #define CHAR_OVER 250.0     // ... up to so many degrees over the least it needs
 void Smoulder(int2 q, uint i, uint f, MatProps mp, float T)
 {
     float steps = FrameTime / mp.charSeconds * 255.0;
     uint done = ((f >> CHAR_SHIFT) & 255u) + (uint)steps + (Rand01(i * 2246822519u + FrameSeed * 7u + 11u) < frac(steps) ? 1u : 0u);
-    if (T < mp.charT + CHAR_OVER) T = min(T + CHAR_WARM * FrameTime / mp.heatCap, mp.charT + CHAR_OVER);
+    if (mp.igniteT > 0.0 && T < mp.charT + CHAR_OVER) T = min(T + CHAR_WARM * FrameTime / mp.heatCap, mp.charT + CHAR_OVER);
     CellTemp[i] = T;
     TileKeep[TileOfCube(q)] = 1;
     if (done < 255u) { CellFlags[i] = (f & ~((255u << CHAR_SHIFT) | CELL_BURNING)) | (done << CHAR_SHIFT); return; }
@@ -2878,6 +2925,7 @@ void BurnK(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     if (mp.igniteT <= 0 || (f & CELL_RICH) != 0u)
     {
         if ((f & CELL_BURNING) != 0u) CellFlags[i] = f & ~CELL_BURNING;
+        else if (mp.charT > 0.0 && CellTemp[i] >= mp.charT && (f & (CELL_BUILT | CELL_RICH)) == 0u) Smoulder(q, i, f, mp, CellTemp[i]);
         return;
     }
     float T = CellTemp[i];
@@ -3005,6 +3053,52 @@ void SunK(uint3 gid : SV_GroupID)
         }
     }
     RayResult[gid.x] = uint2(hit, lit | (hit > 0u ? CellMatR[hit - 1u] : 0u) << 8 | (uint)clamp(T, 0.0, 4000.0) << 16);
+}
+
+// Emitters (MachineSystem.RunShine), one group for each cube of a face, `at`: its glow, by the fourth power of its temperature, goes
+// straight along `way` through clear cubes to the first other one and warms that. If this is the glass of a photocell, `cell`
+// cubes off, a share of the glow becomes current, the bigger the hotter the face: ShineGrow * exp(-ShineFrom / T), T in kelvin,
+// never over ShineBest. A part of the rest stays in the cell as heat, and a hot cell gives less, at CellDead nothing.
+// WattHeat: the heat of a watt second, what an arc makes of it. ShineBest under 1 keeps an arc and a cell from feeding each other.
+float ShineHeat, ShineGrow, ShineFrom, ShineBest, WattHeat, CellTakes, CellFull, CellDead;
+
+[numthreads(1, 1, 1)]
+void ShineK(uint3 gid : SV_GroupID)
+{
+    Shine s = ShineList[gid.x];
+    ShineResult[gid.x] = float4(0, 0, 0, -1);
+    if (!InCubes(s.at)) return;
+    uint i = (uint)CubeIndex(s.at);
+    if (CellMatR[i] == 0u) return;      // burnt or melted off
+    int hit = -1, r = 1;
+    [loop] for (; r <= s.reach && hit < 0; r++)
+    {
+        int2 q = s.at + s.way * r;
+        if (!InCubes(q)) break;
+        if (Dark(q)) hit = CubeIndex(q);
+    }
+    bool cell = hit >= 0 && r - 1 == s.cell;
+    float T = CellTemp[i], Th = hit >= 0 ? CellTemp[hit] : AMBIENT_T, cap = Mats[CellMatR[i]].heatCap;
+    float K = (T + 273.0) * 0.001, Kh = (Th + 273.0) * 0.001, watts = 0.0;
+    float q = clamp(ShineHeat * (K * K * K * K - Kh * Kh * Kh * Kh) * s.time, 0.0, 0.2 * max(T - Th, 0.0) * cap);
+    if (q > 0.0)
+    {
+        CellTemp[i] = T - q / cap;
+        TileKeep[TileOfCube(s.at)] = 1;
+        if (hit >= 0)
+        {
+            float heat = q;
+            if (cell)
+            {
+                watts = q / WattHeat * min(ShineGrow * exp(-ShineFrom / (K * 1000.0)), ShineBest) * s.gain * saturate((CellDead - Th) / (CellDead - CellFull));
+                heat = CellTakes * (q - watts * WattHeat);
+            }
+            InterlockedAdd(HeatAccum[hit * 8 + 7], (int)(heat * FP_C + 0.5));      // rows of several emitters may end on one cube
+            TileKeep[TileOfCube(int2((uint)hit % (uint)CubesW, (uint)hit / (uint)CubesW))] = 1;
+        }
+    }
+    // its temperature + 8192 * how far the light gets
+    ShineResult[gid.x] = float4(watts / s.time, q / s.time, clamp(T, 0.0, 8191.0) + (hit < 0 ? 0.0 : r - 1.0) * 8192.0, hit < 0 ? -1.0 : (CellMatR[hit] + (cell ? 128u : 0u)) * 8192.0 + clamp(Th, 0.0, 8191.0));
 }
 
 // Electric arcs (MachineSystem.RunArcs), from the end of a rod or any conductor, a, to the other piece, b: `heat` this tick to

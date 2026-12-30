@@ -15,7 +15,7 @@ public partial class SandboxApp
         const int C = FluidSim.Cube, X0 = 400, Y0 = 700;
         yield return Ticks(0.5f);
         ForgetWorld(); sim.Clear(); weather.Reset();
-        int[] rocks = { Mat.Stone, Mat.Slate, Mat.Basalt, Mat.Granite, Mat.Quartzite, Mat.Obsidian };
+        int[] rocks = { Mat.Stone, Mat.Slate, Mat.Basalt, Mat.Limestone, Mat.Quartzite, Mat.Obsidian };
         int[] metals = { Mat.Wood, Mat.Copper, Mat.Metal, Mat.Steel };
         void Fill(int x, int y, int w, int h, int mat, bool natural = false) => sim.FillRect(new RectInt((X0 + x) * C, (Y0 + y) * C, w * C, h * C), mat, natural);
         Vector2 At(float x, float y) => new Vector2(X0 + x, Y0 + y) * C;

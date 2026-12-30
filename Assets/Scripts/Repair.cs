@@ -29,7 +29,7 @@ public partial class PlayerTools
         void Add(string name, Body b, Rect rect, BuildCatalog.Option price, int count, Action mend)
         {
             int Part(int n) => Mathf.CeilToInt(n * b.Loss - 1e-4f);
-            damaged.Add(new Damaged { name = name, body = b, rect = rect, item = price.item, need = Part(count), also = price.also, alsoNeed = Part(price.alsoCount), mend = mend });
+            damaged.Add(new Damaged { name = name, body = b, rect = rect, item = price.item, need = Part(count), also = Machines.SetOf(price.also) /* storages keep no liquids: patched with rubble */, alsoNeed = Part(price.alsoCount), mend = mend });
         }
         foreach (var m in Machines.List) if (m.body.lost > 0 && m.site == null) Add(MachineSystem.NameOf(m.kind), m.body, m.WorldRect, m.Price, m.Price.count, () => Machines.Mend(m));
         foreach (var d in drills.List) if (d.body.lost > 0 && d.site == null) Add(d.Name, d.body, DrillSystem.BodyRect(d), d.Price, d.Price.count, () => drills.Mend(d, counts => Machines.Spill(d.Apex, counts)));

@@ -129,6 +129,13 @@ public partial class SandboxApp
         // no current: it stands with a craft begun
         var rich = machines.Add(MachineKind.Enricher, At(350, 20), 1, Mat.Steel);
         rich.stock[Mat.UraniumOre] = 14; rich.output[Mat.Uranium] = 3; rich.output[Mat.Gravel] = 9; rich.crafted = 3;
+        // clay half made, water and clay in the tanks; wet concrete that sets and raw bricks half fired go with the ground
+        var mix = machines.Add(MachineKind.Mixer, At(860, 0), 0, Mat.Metal);
+        machines.SetRecipe(mix, Recipes.Mixer[2]);
+        mix.stock[Mat.LooseDirt] = 9; mix.output[Mat.Sand] = 5; mix.crafted = 4;
+        mix.fluids[0].tank.Put(Mat.Water, 70, 20f); mix.fluids[1].tank.Put(Mat.Clay, 150, 20f);
+        SaveBox(860, 14, 1, 6, Mat.Stone); SaveBox(869, 14, 1, 6, Mat.Stone); SaveBox(860, 13, 10, 1, Mat.Stone);
+        SaveBox(861, 14, 8, 2, Mat.WetConcrete); SaveBox(872, 14, 4, 4, Mat.RawBrick);
         // a belt of logs through a splitter and a crossing
         var source = machines.Add(MachineKind.Storage, At(190, 10), 0, Mat.Wood);
         source.stock[Mat.Logs] = 300; source.stock[Mat.Planks] = 300;
@@ -206,6 +213,9 @@ public partial class SandboxApp
         var gate = machines.Add(MachineKind.Gate, At(404, 6), MachineSystem.GateTurn(1, 10), Mat.Metal);
         machines.AimAt(machines.Add(MachineKind.Mirrors, At(412, 0), 0, Mat.Glass), At(406, 8));
         machines.Add(MachineKind.Cooler, At(440, 0), 0, Mat.Steel);
+        // an emitter and a photocell that look at each other, upright and lying
+        machines.Add(MachineKind.EmitterSide, At(900, 0), 1, Mat.GraphiteRod); machines.Add(MachineKind.PhotoSide, At(884, 0), 1, Mat.Gold);
+        machines.Add(MachineKind.Emitter, At(910, 0), 0, Mat.Carbide); machines.Add(MachineKind.Photo, At(910, 10), 0, Mat.Copper);
         var lever = signals.Add(At(400, 20), DeviceKind.Lever, null);
         var timer = signals.Add(At(408, 20), DeviceKind.Timer, new SignalSystem.Setup { mode = 1, at = 40f });
         signals.Connect(lever, timer.Center);
@@ -313,7 +323,7 @@ public partial class SandboxApp
         yield return SaveScene();
         LookAt(new Vector2(SaveX + 150, SaveY + 20) * 2f, 2.4f);
         string fresh = PickedNow();
-        build.Select(BuildCatalog.Categories[0].Shown[0]); build.PickMaterial(Mat.Granite);
+        build.Select(BuildCatalog.Categories[0].Shown[0]); build.PickMaterial(Mat.Limestone);
         build.Select(BuildCatalog.Find(BuildCatalog.Kind.Conveyor)); build.PickMaterial(Mat.Stone);
         string chosen = PickedNow();
 

@@ -434,9 +434,10 @@ public partial class PlayerTools
         var m = Machines?.At(world);
         int mat = Machines?.GoodsAt(m, world) ?? 0;
         if (mat == 0) return;
-        if (m.site != null) { Flash($"Склад перестраивается: {m.site.Progress}"); return; }
+        if (m.site != null) { Flash($"{MachineSystem.NameOf(m.kind)} перестраивается: {m.site.Progress}"); return; }
+        if (MaterialDB.IsLiquid(mat) && !Ups.Liquids) { Flash("Жидкости крюк пока не держит: откройте «Захват жидкостей» в улучшениях (U)"); return; }
         HeldMat = mat;
-        Held = Machines.TakeOut(m, mat, HandCapacity);
+        Held = Machines.TakeOut(m, mat, HandRoom);
         heldTemp = 20f;
         audio.Play(GameAudio.Sfx.Pickup, 0.6f);
         Gfx.Debris(world, sim.MatTable[mat].color, 3, 10f);
@@ -593,9 +594,19 @@ public partial class PlayerTools
         }, () => dropping = false);
     }
 
-    /// A liquid goes into the cup of a casting machine set to it, else where the hook lets go of it.
+    /// A liquid goes into the cup of a casting machine, the tank of a mixer or a site that needs it, else where the hook lets go of it.
     void ReleaseLiquid(Vector2 world, Machine machine, bool quiet)
     {
+        var site = Sites?.At(world);
+        if (site != null && site.Takes(HeldMat))
+        {
+            int used = Sites.Pour(site, Held);
+            if (used > 0) { audio.Play(GameAudio.Sfx.DropPile, 0.5f); LastDelivered += used; }
+            Held -= used;
+            if (Held == 0) HeldMat = 0;
+            else if (!quiet) Flash($"«{site.name}»: {MaterialDB.Names[HeldMat].ToLowerInvariant()} больше не нужен — остальное в захвате");
+            return;
+        }
         if (machine != null)
         {
             int taken = Machines.PourIn(machine, HeldMat, Held, out string why);
@@ -846,14 +857,15 @@ public partial class PlayerTools
         else if (hs != null && !Quiet && (Current == Tool.None || Current == Tool.Grab))
         {
             bool fits = Held > 0 && hs.Takes(HeldMat);
-            Hint($"<b>{(hs.replaces ? "Замена" : "Стройка")}: {hs.name}</b>\n{hs.Progress}\n" + (fits ? "Отпустите — отдать на стройку" : "Возьмётся со складов само, когда появится, или принесите захватом (G)"), false);
+            Hint($"<b>{(hs.replaces ? "Замена" : "Стройка")}: {hs.name}</b>\n{hs.Progress}\n" + (fits ? "Отпустите — отдать на стройку" : "Возьмётся со складов само, когда появится, или принесите захватом (G)"
+                + (hs.Room > 0 ? $"\n{MaterialDB.Names[hs.also]}: только захватом или трубой — доведите её конец до стройки" : "")), false);
         }
         else if (hm != null && Current == Tool.Grab && Held > 0 && !IntoBowl(hm, mouseWorld))
         {
             foreach (var p in MachineSystem.Parts(hm.kind, hm.origin)) Gfx.Frame(MachineSystem.GuiRect(p), new Color(0.4f, 1f, 0.5f, 0.9f), 2f);
-            Hint(Liquid ? (hm.kind == MachineKind.Caster ? "Отпустите — вылить в чашу" : "Жидкость сюда не нальёшь")
+            Hint(Liquid ? (hm.kind == MachineKind.Caster ? "Отпустите — вылить в чашу" : hm.kind == MachineKind.Mixer ? MachineSystem.Pours(hm, HeldMat) ? "Отпустите — налить в смеситель" : "В смеситель наливают только воду" : "Жидкость сюда не нальёшь")
                 : hm.kind == MachineKind.Storage ? "Отпустите — положить на склад" : hm.kind == MachineKind.Launcher ? "Отпустите — погрузить: улетит со следующим выстрелом" : hm.kind == MachineKind.Caster ? "Литейная машина принимает только расплав"
-                : hm.kind == MachineKind.Accumulator ? "Аккумулятор хранит только заряд" : hm.well != null ? "Скважина берёт слитки со складов сама" : hm.electrode != null ? "Электрод берёт куски со складов сам" : hm.mirrors != null || hm.cooler != null || hm.gate != null || hm.wind != null || hm.knife != null || hm.trafo != null ? "Сюда класть нечего" : hm.column != null || hm.burner != null ? "Сюда — только трубой" : hm.kind == MachineKind.Splitter || hm.kind == MachineKind.Crossing ? $"{MachineSystem.NameOf(hm.kind)} берёт груз только с ленты" : $"Отпустите — положить: {MachineSystem.NameOf(hm.kind).ToLowerInvariant()}", false);
+                : hm.kind == MachineKind.Accumulator ? "Аккумулятор хранит только заряд" : hm.well != null ? "Скважина берёт слитки со складов сама" : hm.electrode != null ? "Электрод берёт куски со складов сам" : hm.mirrors != null || hm.cooler != null || hm.gate != null || hm.wind != null || hm.knife != null || hm.trafo != null || hm.emitter != null || hm.photo != null ? "Сюда класть нечего" : hm.column != null || hm.burner != null ? "Сюда — только трубой" : hm.kind == MachineKind.Splitter || hm.kind == MachineKind.Crossing ? $"{MachineSystem.NameOf(hm.kind)} берёт груз только с ленты" : $"Отпустите — положить: {MachineSystem.NameOf(hm.kind).ToLowerInvariant()}", false);
         }
         if (hs == null && !overUI && Current == Tool.Deconstruct)
         {

@@ -7,7 +7,7 @@ public partial class BuildUI
     Vector2? wireBack;                  // ...and where the wire before it began: Ctrl+Z goes back there
 
     /// The section or a thing of it is open: wires shine through everything, clamps are shown.
-    public bool Electric => WiringItem || (Selected != null && (Selected.kind == BuildCatalog.Kind.Accumulator || Selected.kind == BuildCatalog.Kind.Pump || Selected.kind == BuildCatalog.Kind.Well || Selected.kind == BuildCatalog.Kind.Cooler || Selected.kind == BuildCatalog.Kind.WindTurbine || Selected.kind == BuildCatalog.Kind.Knife || Selected.kind == BuildCatalog.Kind.Electrode || Selected.kind == BuildCatalog.Kind.Transformer || Selected.kind == BuildCatalog.Kind.Enricher))
+    public bool Electric => WiringItem || (Selected != null && (Selected.kind == BuildCatalog.Kind.Accumulator || Selected.kind == BuildCatalog.Kind.Pump || Selected.kind == BuildCatalog.Kind.Well || Selected.kind == BuildCatalog.Kind.Cooler || Selected.kind == BuildCatalog.Kind.WindTurbine || Selected.kind == BuildCatalog.Kind.Photo || Selected.kind == BuildCatalog.Kind.Knife || Selected.kind == BuildCatalog.Kind.Electrode || Selected.kind == BuildCatalog.Kind.Transformer || Selected.kind == BuildCatalog.Kind.Enricher))
         || (OpenCategory >= 0 && OpenCategory != PrintsCategory && BuildCatalog.Categories[OpenCategory].items.Exists(i => i.kind == BuildCatalog.Kind.Wire));
 
     bool SwitchItem => Selected != null && Selected.kind == BuildCatalog.Kind.Switch;

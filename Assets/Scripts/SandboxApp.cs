@@ -21,11 +21,12 @@ public partial class SandboxApp : MonoBehaviour
     static readonly string[] ToolNames = { "Кисть", "Сбор", "Нагрев", "Охлажд." };
     static readonly int[] Palette =
     {
-        Mat.Water, Mat.Lava, Mat.Steam, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.LubeOil, Mat.Mazut, Mat.OilGas, Mat.Ethylene, Mat.Slag,
+        Mat.Water, Mat.Lava, Mat.Steam, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.LubeOil, Mat.Mazut, Mat.OilGas, Mat.Ethylene, Mat.Slag, Mat.Clay, Mat.WetConcrete,
         Mat.MoltenCopper, Mat.MoltenMetal, Mat.MoltenGlass, Mat.MoltenBauxite, Mat.MoltenAluminium,
         Mat.Stone, Mat.Metal, Mat.Basalt, Mat.Copper, Mat.Aluminium,
-        Mat.Slate, Mat.Granite, Mat.Quartzite, Mat.Obsidian, Mat.Dirt, Mat.Wood, Mat.Leaves, Mat.Sand,
-        Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.GraniteRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Logs, Mat.Litter, Mat.CopperOre, Mat.IronVein, Mat.IronOre, Mat.BauxiteVein, Mat.Bauxite, Mat.UraniumVein, Mat.UraniumOre, Mat.Uranium, Mat.SpentFuel, Mat.GraphiteRod,
+        Mat.Limestone, Mat.Slate, Mat.Quartzite, Mat.Obsidian, Mat.BrickWall, Mat.Concrete, Mat.Dirt, Mat.Wood, Mat.Leaves, Mat.Sand,
+        Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.LimestoneRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Logs, Mat.Litter, Mat.CopperOre, Mat.IronVein, Mat.IronOre, Mat.BauxiteVein, Mat.Bauxite, Mat.UraniumVein, Mat.UraniumOre, Mat.CleanOre, Mat.Uranium, Mat.SpentFuel, Mat.GraphiteRod,
+        Mat.CleanSand, Mat.GlassMix, Mat.PressedClay, Mat.RawBrick, Mat.Brick,
         Mat.Coal, Mat.CoalLump, Mat.Coke, Mat.Graphite, Mat.Plastic, Mat.Planks,
         Mat.IronIngot, Mat.CopperIngot, Mat.AluminiumIngot, Mat.Glass, Mat.GlassIngot, Mat.Ash, Mat.Sapling,
     };
@@ -1833,7 +1834,7 @@ public partial class SandboxApp : MonoBehaviour
         machines.Intakes = intakes = new Intakes(sim);
         machines.Deposits = drills.Deposits = deposits = new Deposits();
         springs = new Springs(sim);
-        pipes = new PipeSystem(sim, machines, intakes);
+        pipes = new PipeSystem(sim, machines, intakes) { Sites = sites };
         tubes = new TubeSystem(sim, machines) { Free = () => build != null && build.Free, Awaited = q => build.TubeAwaited(q), Replaced = (old, now) => power.Rewire(old, now) };
         machines.Tubes = power.Tubes = tubes;
         power.Pipes = pipes;
@@ -1889,9 +1890,12 @@ public partial class SandboxApp : MonoBehaviour
         guideTest = Given("-guidetest");
         doseTest = Given("-dosetest");
         crushTest = Given("-crushtest");
+        if (Given("-mixtest")) { int at = Array.IndexOf(given, "-mixtest"); mixTest = at + 1 < given.Length && !given[at + 1].StartsWith("-") ? given[at + 1] : "mix"; }
         sunTest = Given("-suntest"); coolTest = Given("-cooltest"); gateTest = Given("-gatetest"); driveTest = Given("-drivetest");
         gridTest = Given("-gridtest"); bigTest = Given("-bigtest"); bigWheel = Given("-bigwheel");
         if (Given("-bigk")) { int k = Array.IndexOf(given, "-bigk"); float K(int i) => float.Parse(given[k + i], System.Globalization.CultureInfo.InvariantCulture); WheelSystem.BigHeavy = K(1); WheelSystem.BigPush = K(2); WheelSystem.BigStiff = K(3); }
+        if (Given("-phototest")) photoTest = Given("hand") ? "hand" : Given("fins") ? "fins" : Given("bank") ? "bank" : Given("pot") ? "pot" : "table";
+        if (Given("-boiltest")) boilTest = Given("light") ? "light" : Given("pots") ? "pots" : Given("big") ? "big" : "small";
         if (Given("-reactortest")) { int at = Array.IndexOf(given, "-reactortest"); reactorTest = at + 1 < given.Length && !given[at + 1].StartsWith("-") ? given[at + 1] : "heaps"; } signalTest = Given("-signaltest");
         charTest = Given("-chartest");
         windTest = Given("-windtest"); arcTest = Given("-arctest"); mazutTest = Given("-mazuttest"); plasticTest = Given("-plastictest"); aluTest = Given("-alutest");
@@ -2114,6 +2118,7 @@ public partial class SandboxApp : MonoBehaviour
         if (guideTest) StartCoroutine(GuideTestRun());
         if (doseTest) StartCoroutine(DoserRun());
         if (crushTest) StartCoroutine(CrushRun());
+        if (mixTest != "") StartCoroutine(MixRun());
         if (sunTest)
         {
             var g = Environment.GetCommandLineArgs();
@@ -2125,6 +2130,8 @@ public partial class SandboxApp : MonoBehaviour
         if (gateTest) StartCoroutine(GateRun());
         if (driveTest) StartCoroutine(DriveRun());
         if (reactorTest != null) StartCoroutine(ReactorRun());
+        if (boilTest != null) StartCoroutine(BoilRun());
+        if (photoTest != null) StartCoroutine(PhotoRun());
         if (bigTest) StartCoroutine(System.Environment.GetCommandLineArgs().Contains("makes") ? MakesRun() : BigRun());
         if (gridTest) StartCoroutine(GridRun());
         if (signalTest) StartCoroutine(SignalRun());
@@ -2476,7 +2483,7 @@ public partial class SandboxApp : MonoBehaviour
         }
         else if (build.Active)
         {
-            if (!lineTest && !logiTest && !routeTest && !pointTest && !tubeTest && !forestTest && !landTest && !filming && (!overUI || Input.GetMouseButton(0) || build.Stroking)) build.HandleWorld(world, down && !overUI, Input.GetMouseButton(0) && !strokeOnUI);
+            if (!lineTest && !logiTest && !routeTest && !pointTest && !tubeTest && !forestTest && !landTest && photoTest == null && !filming && (!overUI || Input.GetMouseButton(0) || build.Stroking)) build.HandleWorld(world, down && !overUI, Input.GetMouseButton(0) && !strokeOnUI);
         }
         else if (tools.Current != PlayerTools.Tool.None)
         {
@@ -2731,7 +2738,7 @@ public partial class SandboxApp : MonoBehaviour
             + $"Обводит погоревшие и подтаявшие механизмы и показывает, сколько материала нужно каждому. Клик — починить со складов. Без {Body.Spare * 100f:0} % корпуса механизм ещё работает, дальше сгорает или плавится целиком.");
         hud.Tools[3].locked = () => !tools.CanRepair;
         Tool(PlayerTools.Tool.Radar, ToolIcons.Radar, "Георадар", "N", () => (tools.RadarLevel > 0 ? "" : $"<color=#ffc060>Откройте в улучшениях (U), до него {ups.Find("radar").PathCost} мон.</color>\n")
-            + "Выберите в списке справа, что искать, и кликните в любом месте: линии покажут, в какой стороне ближайшая залежь под землёй и ближайшая богатая жила. Как далеко — видно, если кликнуть ещё раз из другого места."
+            + "Выберите в списке справа, что искать, и кликните в любом месте: стрелки покажут, в какой стороне ближайшая залежь под землёй и ближайшая богатая жила. Если залежь совсем рядом, стрелка останавливается на ней."
             + (tools.RadarLevel > 0 ? $"\nПерезарядка {PlayerTools.RadarRest(tools.RadarLevel):0} с. Больше руд и меньше ждать — в улучшениях." : ""));
         hud.Tools[4].locked = () => tools.RadarLevel == 0;
         Tool(PlayerTools.Tool.Deconstruct, ToolIcons.Wrench, "Разбор", "X", () => "Убирает построенное: механизм под курсором целиком, иначе постройки в квадрате вокруг курсора (можно вести). Размер квадрата — Ctrl + колесо, от 1×1 до 8×8. Материалы уходят на склад, где такие уже лежат, иначе падают на землю. Стройку отменяет.");
@@ -2976,6 +2983,7 @@ public partial class SandboxApp : MonoBehaviour
             if (stormTest) line = line.TrimEnd('\n') + $" | storm=[{stormLog}]\n";
             if (doseTest) line = line.TrimEnd('\n') + $" | dose=[{doseLog}]\n";
             if (crushTest) line = line.TrimEnd('\n') + $" | crush=[{crushLog}]\n";
+            if (mixTest != "") line = line.TrimEnd('\n') + $" | mix=[{mixLog}]\n";
             if (sunTest) line = line.TrimEnd('\n') + $" | sun=[{sunLog}]\n";
             if (coolTest) line = line.TrimEnd('\n') + $" | cool=[{coolLog}]\n";
             if (gateTest) line = line.TrimEnd('\n') + $" | gate=[{gateLog}]\n";
@@ -2983,6 +2991,8 @@ public partial class SandboxApp : MonoBehaviour
             if (gridTest) line = line.TrimEnd('\n') + $" | grid=[{gridLog}]\n";
             if (bigTest) line = line.TrimEnd('\n') + $" | big=[{bigLog}]\n";
             if (reactorTest != null) line = line.TrimEnd('\n') + $" | reactor=[{reactorLog}]\n";
+            if (photoTest != null) line = line.TrimEnd('\n') + $" | photo=[{photoLog}]\n";
+            if (boilTest != null) line = line.TrimEnd('\n') + $" | boil=[{boilLog}]\n";
             if (signalTest) line = line.TrimEnd('\n') + $" | signal=[{signalLog}]\n";
             if (charTest) line = line.TrimEnd('\n') + $" | char=[{charLog}]\n";
             if (windTest || arcTest || mazutTest || plasticTest || aluTest) line = line.TrimEnd('\n') + $" | new=[{windLog}{arcLog}{mazutLog}{plasticLog}{aluLog}]\n";

@@ -4,7 +4,7 @@ using System.Linq;
 using UnityEngine;
 
 /// -radartest (-autotest 120 -untildone -fast -showui -hidedebug): the ground radar. Without the upgrade it is not given; the
-/// first level looks for copper only; the lines point at the nearest vein and the nearest rich one that are still there; a vein
+/// first level looks for copper only; the arrows point at the nearest vein and the nearest rich one that are still there; a vein
 /// that was dug out or ore that lies about is not taken for one; it rests, never less than 10 s. Numbers: README.md.
 public partial class SandboxApp
 {
@@ -64,6 +64,28 @@ public partial class SandboxApp
         yield return Ticks(3f);
         Say($"shown={still}/{tools.Readings.Count}");
 
+        // from close by the arrow ends at the first cube of the vein: cubes to it by the radar and by the map of the world
+        foreach (bool rich in new[] { false, true })
+        {
+            var v = world.Veins.Where(cube => cube.mat == Mat.Copper && cube.rich == rich && cube.depth > 20).OrderBy(cube => Mathf.Abs(cube.at.x - x)).First();
+            var near = ((Vector2)v.at + new Vector2(14.5f, 24.5f)) * C;
+            Vector2 way = (((Vector2)v.at + Vector2.one * 0.5f) * C - near).normalized;
+            float map = 0f;
+            for (; map < 60f; map += 0.1f)
+            {
+                var cube = Vector2Int.FloorToInt(near / C + way * map);
+                int i = cube.y * FluidSim.CubesW + cube.x;
+                if (world.mats[i] == Mat.Copper && (world.flags[i] & FluidSim.FlagRich) != 0 == rich) break;
+            }
+            LookAt(near - new Vector2(0f, 16f) * C, 5f);
+            yield return Ask(near, 0);
+            var r = tools.Readings[0];
+            Say($"{(rich ? "richStop" : "stop")}={(rich ? r.richStop : r.nearStop) / C:0}/{map:0}");
+            yield return Ticks(1f);
+            yield return Shot(rich ? "rich" : "close");
+        }
+        LookAt(new Vector2(x, top - 40) * C, 3.2f);
+
         // the nearest vein is dug out; ore and a wall of copper right beside the click are not veins
         var v0 = world.Veins.Where(v => v.mat == Mat.Copper && !v.rich).OrderBy(v => (((Vector2)v.at + Vector2.one * 0.5f) * C - from).sqrMagnitude).First();
         sim.FillRect(new RectInt((v0.at.x - 40) * C, (v0.at.y - 40) * C, 80 * C, 80 * C), Mat.Stone);
@@ -81,13 +103,13 @@ public partial class SandboxApp
             up.level = l;
             yield return Ask(from, l - 1);
             var r = tools.Readings[0];
-            all += $"{(all == "" ? "" : ",")}{(tools.PickedOre == l - 1 ? "" : "!")}{(r.near != null ? "1" : "0")}{(r.HasRich ? r.rich != null ? "1" : "0" : "")}";
+            all += $"{(all == "" ? "" : ",")}{(tools.PickedOre == l - 1 ? "" : "!")}{(r.near != null ? "1" : "0")}{(r.hasRich ? r.rich != null ? "1" : "0" : "")}";
         }
         Say($"levels={PlayerTools.RadarLevels} found={all} rest={PlayerTools.RadarRest(1):0}..{PlayerTools.RadarRest(PlayerTools.RadarLevels):0}");
         yield return Ticks(1f);
         yield return Shot("last");
         // lava: the line has to end in a pool that is there
-        yield return Ask(from, 5);
+        yield return Ask(from, 4);
         var pool = world.LavaList.OrderBy(l => (new Vector2((l.x0 + l.x1 + 1) * 0.5f, (l.bed + l.level) * 0.5f) * C - from).sqrMagnitude).First();
         Say($"lava={(tools.Readings[0].near is Vector2 q ? Vector2.Angle(q - from, new Vector2((pool.x0 + pool.x1 + 1) * 0.5f, (pool.bed + pool.level) * 0.5f) * C - from) : 999f):0}");
         tools.Free = free;

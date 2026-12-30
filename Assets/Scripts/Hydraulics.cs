@@ -420,6 +420,7 @@ public partial class PipeSystem
         if (p.from.Shut || p.to.Shut) return "Перекрыта вентилем";
         foreach (var n in new[] { p.from, p.to })
         {
+            if (n.port == Plug) return "Конец упирается в готовую постройку: ей больше ничего не нужно";
             if (n.Mouth && n.shutIn) return "Конец замурован: вокруг него нет свободного места";
             if (n.hold.Total >= HoldMost && n.outflow > 0.5f) return "Дальше нет места: конец занят";
             if (n.tap != null && p.slugs.Count > 0)

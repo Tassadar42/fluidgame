@@ -90,7 +90,7 @@ public partial class Market : ISaved
 public partial class Upgrades : ISaved
 {
     public string Id => "upgrades";
-    public int Version => 2;       // 2: turbine and dynamo are one, the electric drill became the materials
+    public int Version => 3;       // 2: turbine and dynamo are one, the electric drill became the materials, 3: the radar does not look for water
 
     public void Write(SaveWriter w)
     {
@@ -109,6 +109,7 @@ public partial class Upgrades : ISaved
                 if (id == "turbine") id = "dynamo";
                 if (id == "electroDrill") foreach (string make in new[] { "copper", "iron" }) byId[make].level = 1;
             }
+            if (r.Version < 3 && id == "radar" && level >= 4) level--;       // water was the fourth
             if (byId.TryGetValue(id, out var u)) u.level = Mathf.Max(u.level, Mathf.Min(level, u.max));
         }
     }
@@ -496,20 +497,20 @@ public partial class MachineSystem : ISaved
 public partial class BuildUI : ISaved
 {
     public string Id => "build";
-    public int Version => 12;      // 12: dosers on belts, settings of machines in blueprints, 5: big drills, 6: sensors and signal wires, 7: taps, pumps that push back, 8: picked materials, 9: big turbines, 10: switches, wires of other metals, 11: pneumatic tubes
+    public int Version => 13;      // 13: sites that take a liquid, 12: dosers on belts, settings of machines in blueprints, 5: big drills, 6: sensors and signal wires, 7: taps, pumps that push back, 8: picked materials, 9: big turbines, 10: switches, wires of other metals, 11: pneumatic tubes
 
     /// What a site is an order for. The numbers are in saved games: new ones go to the end.
     public enum OrderKind : byte { Drill, Machine, Walls, Line, Valve, Lamp, Turbine, Dynamo, Pole, Wire, Pipe, Pump, Device, Link, Tap, Tube, Doser }
 
     /// Set while an order is put back: nothing is checked or paid, the site is as it was.
-    class Paid { public int item, need, have, also, alsoNeed, alsoHave; }
+    class Paid { public int item, need, have, also, alsoNeed, alsoHave, drops; }
     Paid paid;
 
     public void Write(SaveWriter w)
     {
         var sites = Sites.List.FindAll(s => s.write != null);       // a lamp without fuel belongs to LampSystem
         w.Write(sites.Count);
-        foreach (var s in sites) { w.Write((byte)s.order); w.WriteMat(s.item); w.Write(s.need); w.Write(s.have); w.WriteMat(s.also); w.Write(s.alsoNeed); w.Write(s.alsoHave); s.write(w); }
+        foreach (var s in sites) { s.Drain(); w.Write((byte)s.order); w.WriteMat(s.item); w.Write(s.need); w.Write(s.have); w.WriteMat(s.also); w.Write(s.alsoNeed); w.Write(s.alsoHave); if (s.Wet) w.Write(s.drops); s.write(w); }
 
         w.Write(printNo);
         w.Write(Prints.Count);
@@ -590,6 +591,7 @@ public partial class BuildUI : ISaved
             var kind = (OrderKind)r.ReadByte();
             paid = new Paid { item = r.ReadMat(), need = r.ReadInt32(), have = r.ReadInt32() };
             if (r.Version >= 3) { paid.also = r.ReadMat(); paid.alsoNeed = r.ReadInt32(); paid.alsoHave = r.ReadInt32(); }
+            if (r.Version >= 13 && paid.alsoNeed > 0 && MaterialDB.IsLiquid(paid.also)) paid.drops = r.ReadInt32();
             switch (kind)
             {
                 case OrderKind.Drill: { var at = r.ReadVector2Int(); int m = r.ReadMat(), w = r.Version >= 5 ? r.ReadByte() : N; PlaceDrill(at, DrillSystem.MakeNow(w, m), w); break; }
@@ -753,7 +755,7 @@ public partial class SignalSystem : ISaved
 public partial class PlayerTools : ISaved
 {
     public string Id => "hand";
-    public int Version => 3;
+    public int Version => 4;       // 4: no water in the list of the radar
 
     public void Write(SaveWriter w)
     {
@@ -769,7 +771,7 @@ public partial class PlayerTools : ISaved
         else Current = Tool.Grab;
         if (r.Version < 2) return;
         radarWait = r.ReadSingle();
-        if (r.Version >= 3) { picked = r.ReadByte(); return; }
+        if (r.Version >= 3) { picked = r.ReadByte(); if (r.Version < 4 && picked > 3) picked--; return; }
         for (int n = r.ReadInt32(); n > 0; n--) { for (int k = 0; k < 5; k++) r.ReadInt32(); r.ReadString(); }       // columns of the first radar: three ints, two floats, a text
     }
 

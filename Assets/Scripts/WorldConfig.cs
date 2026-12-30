@@ -26,7 +26,8 @@ public class WorldConfig
     /// Pools of lava in a shell of basalt, one somewhere in each of `count` equal parts of the world.
     [Serializable] public class Lava { public int count, minDepth = 130, maxDepth = 420, minWidth = 40, maxWidth = 64; }
     [Serializable] public class Caves { public int crust; public float gaps = 0.1f; }
-    [Serializable] public class Rich { public float every; public int yield = 1; }
+    /// `size`: of a rich vein, times that of an ordinary one. `except`: ores that have no rich veins, all of theirs are ordinary.
+    [Serializable] public class Rich { public float every; public int yield = 1; public float size = 1f; public string[] except = new string[0]; [NonSerialized] public int[] exceptMats = new int[0]; }
     [Serializable] public class Lakes { public int count, minWidth = 90, maxWidth = 150, minDepth = 10, maxDepth = 15, sand = 2; }
     /// `rate`: cubes a second, `aura`: cubes around in which water dries up `drying` times as fast, `ground`: cubes it has to hang on to.
     [Serializable] public class Springs { public float rate = 0.5f, aura = 60, drying = 0.1f; public int ground = 400; }
@@ -66,6 +67,7 @@ public class WorldConfig
             int IdOf(string name) => (int)(typeof(Mat).GetField(name) ?? throw new Exception($"нет материала «{name}» (имена — в Mat, Materials.cs)")).GetRawConstantValue();
             foreach (var d in c.deposits) d.fluid = IdOf(d.liquid);
             foreach (var s in c.strata) s.mat = IdOf(s.material);
+            c.rich.exceptMats = c.rich.except.Select(IdOf).ToArray();
             foreach (var o in c.ores.Concat(c.deposits).Concat(c.pockets))
             {
                 o.mat = IdOf(o.material);

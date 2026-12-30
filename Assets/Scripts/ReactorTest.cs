@@ -147,7 +147,7 @@ public partial class SandboxApp
             eye.set.eye = new Vector2Int(x + 9, b + 5) - eye.Mid; eye.set.at = 1000f; eye.set.gap = 20f; eye.set.less = true;
             foreach (var r in rods) signals.Connect(eye, r.WorldRect.center);
             DevSee(x + 24, y + 38, 5.6f);
-            for (int k = 1; k <= 12; k++)
+            for (int k = 1; k <= 20; k++)
             {
                 yield return Ticks(12f);
                 yield return MeanT(x + 9, b + 5, 2, 2, v => t = v);
@@ -213,15 +213,26 @@ public partial class SandboxApp
         }
         else if (reactorTest == "spent")
         {
-            sim.SetParam("FissionLife", 20f);
-            Pot(x, y + 4, 8, 8, Mat.GraphiteRod, true);
-            for (int k = 1; k <= 12; k++)
+            sim.FissionLife = 20f;
+            // the same load without the upgrade and with it at +100 %
+            var life = ups.Find("fuelLife");
+            for (int pass = 0; pass < 2; pass++)
             {
-                yield return Ticks(8f);
-                Say($"{k * 8}s={sim.MatCount[Mat.Uranium]}+{sim.MatCount[Mat.SpentFuel]}@{sim.Fission:0}");
+                life.level = 2 * pass;
+                DevFill(x - 4, y, 16, 16, 0);
+                yield return null; yield return null;
+                Pot(x, y + 4, 8, 8, Mat.GraphiteRod, true);
+                for (int k = 1; k <= 12 + 10 * pass; k++)
+                {
+                    yield return Ticks(8f);
+                    if (k % 2 == 0) Say($"{(pass == 0 ? "" : "x2:")}{k * 8}s={sim.MatCount[Mat.Uranium]}+{sim.MatCount[Mat.SpentFuel]}@{sim.Fission:0}");
+                }
             }
             DevSee(x + 4, y + 8, 14f);
             yield return null; Shot("spent"); yield return null;
+            web.Toggle(); web.TestView(life.at * 190f, 1f); web.ForceHover = life;
+            yield return null; yield return null; Shot("upgrade"); yield return null;
+            web.Close(); web.ForceHover = null;
         }
         Say($"tiles={sim.ActiveTileCount} bad={sim.BadTemp}/{sim.BadAir} done");
     }

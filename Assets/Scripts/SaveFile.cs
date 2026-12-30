@@ -238,7 +238,7 @@ public static class SaveFile
     static readonly Dictionary<string, string> Gone = new Dictionary<string, string>
     {
         ["Bronze"] = nameof(Mat.Copper), ["MoltenBronze"] = nameof(Mat.MoltenCopper), ["BronzeIngot"] = nameof(Mat.CopperIngot), ["BronzeScrap"] = nameof(Mat.CopperOre),
-        ["Tin"] = nameof(Mat.Stone),
+        ["Tin"] = nameof(Mat.Stone), ["Granite"] = nameof(Mat.Limestone), ["GraniteRubble"] = nameof(Mat.LimestoneRubble),
     };
 
     /// ... and the numbers now of those a file was saved with.

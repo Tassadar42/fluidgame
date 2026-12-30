@@ -107,10 +107,13 @@ public static class Films
         ["bigDrill"] = "Шахта втрое шире, тока — вдвое больше",
         ["gate"] = "Балка держит песок; потяните её мышью — высыплется",
         ["drive"] = "Возит блоки перед собой; песок расступается",
+        ["mixer"] = "Земля и вода — глина в трубу, песок на ленту",
         ["enricher"] = "Руда слева; топливо снизу справа, щебень сверху",
         ["bigTurbine"] = "Струя нужна сильная, зато тока в разы больше",
         ["mirrors"] = "Наведите на котёл: солнце медленно греет воду",
         ["cooler"] = "Слева вода остывает, справа греется",
+        ["emitter"] = "Раскалённый излучатель светит на стекло",
+        ["photo"] = "Свет проходит сквозь стекло, ток идёт к буру",
         ["windTurbine"] = "Чем выше и просторнее, тем больше тока",
         ["knife"] = "Рубильник включён, просвет до 6 кубов — горит дуга",
         ["electrode"] = "Под дугой боксит становится алюминием",
@@ -187,6 +190,24 @@ public partial class SandboxApp
         if (!wired) return;
         if (cell) { power.AddWire(a, PowerSystem.ClampOf(c).Value); power.AddWire(PowerSystem.ClampOf(c).Value, b); }
         else power.AddWire(a, b);
+    }
+
+    /// White-hot graphite with an emitter on its right side for every eight cubes of height, a photocell `gap` cubes off, ribs of copper behind that.
+    List<Machine> Glowing(int x, int y, int gap, int pairs, bool glass)
+    {
+        const int C = FluidSim.Cube, L = MachineSystem.ShineL;
+        void Put(int cx, int cy, int w, int h, int mat) => sim.FillRect(new RectInt(cx * C, cy * C, w * C, h * C), mat);
+        sim.FillAt(new RectInt(x, y, 14, L * pairs), Mat.GraphiteRod, 2900f);
+        var cells = new List<Machine>();
+        int at = x + 14, to = at + MachineSystem.EmitterT + gap;
+        for (int k = 0; k < pairs; k++)
+        {
+            machines.Add(MachineKind.EmitterSide, new Vector2Int(at, y + L * k), 0, Mat.GraphiteRod);
+            cells.Add(machines.Add(MachineKind.PhotoSide, new Vector2Int(to, y + L * k), 0, Mat.Gold));
+        }
+        for (int f = 0; f < L * pairs; f += 3) Put(to + MachineSystem.PhotoT, y + f, 8, 1, Mat.Copper);
+        if (glass) Put(to - 6, y, 1, L * pairs + 2, Mat.Glass);
+        return cells;
     }
 
     string clipIds, clipDir = "clips";
@@ -347,7 +368,7 @@ public partial class SandboxApp
                     Once(10f, () => Fill(x - 13, y + 11, 26, 2, Mat.LooseDirt)),
                     // dug up only when it has cooled down, else it would burn: the film does not wait for that
                     Once(80f, () => { Fill(x - 13, y + 3, 26, 14, 0); Fill(x - 7, y, 14, 6, Mat.Charcoal); })) },
-            ["boiler"] = new Scene { mid = new Vector2(x, y + 20), wide = 66, warm = 14f,
+            ["boiler"] = new Scene { mid = new Vector2(x, y + 20), wide = 66, warm = 60f,
                 build = () =>
                 {
                     Ground();
@@ -389,6 +410,21 @@ public partial class SandboxApp
             ["crusher"] = new Scene { mid = new Vector2(x, y + 6), wide = 30, warm = 24f, step = 6,
                 build = () => { Ground(); machines.Add(MachineKind.Crusher, new Vector2Int(x - 4, y), 0, Mat.Metal); LayBelt(x - 30, y + 8, 26, 1, Mat.Copper); LayBelt(x - 30, y, 26, -1, Mat.Copper); LayBelt(x + 4, y, 26, 1, Mat.Copper); },
                 live = Feed(0.45f, () => Fill(x - 28, y + 9, 1, 1, Mat.Gravel)) },
+            ["mixer"] = new Scene { mid = new Vector2(x + 2, y + 9), wide = 54, warm = 22f, step = 6,
+                build = () =>
+                {
+                    Ground();
+                    var m = machines.Add(MachineKind.Mixer, new Vector2Int(x - 8, y), 0, Mat.Metal);
+                    machines.SetRecipe(m, Recipes.Mixer[2]);
+                    LayBelt(x - 34, y, 26, 1, Mat.Copper); LayBelt(x + 8, y, 30, 1, Mat.Copper);
+                    int pipe = y + MachineSystem.MixerPipe;
+                    Fill(x - 25, pipe + 2, 13, 1, Mat.Stone); Fill(x - 25, pipe + 3, 1, 8, Mat.Stone); Fill(x - 13, pipe + 3, 1, 8, Mat.Stone); Fill(x - 24, pipe + 3, 11, 7, Mat.Water);
+                    build.PlacePipe(new Vector2Int(x - 8, pipe), new Vector2Int(x - 15, pipe), Mat.Copper);
+                    build.PlacePipe(new Vector2Int(x - 15, pipe), new Vector2Int(x - 15, pipe + 3), Mat.Copper);
+                    build.PlacePipe(new Vector2Int(x + 8, pipe), new Vector2Int(x + 14, pipe), Mat.Copper);
+                    Fill(x + 11, y + 4, 16, 1, Mat.Stone); Fill(x + 11, y + 5, 1, 4, Mat.Stone); Fill(x + 26, y + 5, 1, 4, Mat.Stone);
+                },
+                live = Feed(0.42f, () => Fill(x - 32, y + 1, 1, 1, Mat.LooseDirt)) },
             ["enricher"] = new Scene { mid = new Vector2(x, y + 6), wide = 46, warm = 26f, step = 9,
                 build = () => { Ground(); machines.Add(MachineKind.Enricher, new Vector2Int(x - 8, y), 0, Mat.Steel); LayBelt(x - 34, y, 26); LayBelt(x + 8, y, 28); LayBelt(x + 8, y + 4, 28); },
                 live = Feed(0.9f, () => Fill(x - 32, y + 1, 1, 1, Mat.UraniumOre)) },
@@ -581,6 +617,17 @@ public partial class SandboxApp
                     Fill(x - 12, y, 1, 9, Mat.Stone); Fill(x + 11, y, 1, 9, Mat.Stone);
                     machines.Add(MachineKind.CoolerSide, new Vector2Int(x - 2, y), 0, Mat.Steel);
                     Fill(x - 11, y, 9, 6, Mat.Water); Fill(x + 2, y, 9, 6, Mat.Water);
+                } },
+            ["emitter"] = new Scene { mid = new Vector2(x + 1, y + 9), wide = 48, warm = 6f, step = 5, build = () => { Ground(); Glowing(x - 22, y, 16, 1, false); } },
+            ["photo"] = new Scene { mid = new Vector2(x + 3, y + 12), wide = 64, warm = 8f, step = 5,
+                build = () =>
+                {
+                    Ground();
+                    var cells = Glowing(x - 28, y, 14, 2, true);
+                    drills.Add(new Vector2Int(x + 24, y), Mat.Metal, _ => { });
+                    build.Free = false;
+                    power.AddWire(PowerSystem.ClampOf(cells[0]).Value, PowerSystem.ClampOf(cells[1]).Value);
+                    power.AddWire(PowerSystem.ClampOf(cells[1]).Value, PowerSystem.ClampOf(drills.List[0]).Value);
                 } },
             ["windTurbine"] = new Scene { mid = new Vector2(x + 2, y + 32), wide = 112, warm = 8f, step = 5,
                 build = () =>

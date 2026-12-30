@@ -183,8 +183,8 @@ public partial class ValveSystem
     }
 
     // materials a filter can let through, by group
-    public static readonly int[] Loose = { Mat.Sand, Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.GraniteRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.Logs, Mat.Planks, Mat.Litter, Mat.CoalLump, Mat.Charcoal, Mat.Coke, Mat.Graphite, Mat.CopperOre, Mat.IronOre, Mat.GoldOre, Mat.Bauxite, Mat.UraniumOre, Mat.Uranium, Mat.SpentFuel, Mat.SteelScrap, Mat.IronIngot, Mat.CopperIngot, Mat.SteelIngot, Mat.GoldIngot, Mat.AluminiumIngot, Mat.GlassIngot, Mat.Plastic, Mat.Ash, Mat.Slag, Mat.Sapling };
-    public static readonly int[] Liquids = { Mat.Water, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.Mazut, Mat.LubeOil, Mat.Lava, Mat.MoltenCopper, Mat.MoltenMetal, Mat.MoltenSteel, Mat.MoltenGold, Mat.MoltenAluminium, Mat.MoltenBauxite, Mat.MoltenGlass };
+    public static readonly int[] Loose = { Mat.Sand, Mat.LooseDirt, Mat.Gravel, Mat.BasaltGravel, Mat.SlateRubble, Mat.LimestoneRubble, Mat.QuartziteRubble, Mat.ObsidianRubble, Mat.CleanSand, Mat.GlassMix, Mat.PressedClay, Mat.RawBrick, Mat.Brick, Mat.Logs, Mat.Planks, Mat.Litter, Mat.CoalLump, Mat.Charcoal, Mat.Coke, Mat.Graphite, Mat.CopperOre, Mat.IronOre, Mat.GoldOre, Mat.Bauxite, Mat.UraniumOre, Mat.CleanOre, Mat.Uranium, Mat.SpentFuel, Mat.SteelScrap, Mat.IronIngot, Mat.CopperIngot, Mat.SteelIngot, Mat.GoldIngot, Mat.AluminiumIngot, Mat.GlassIngot, Mat.Plastic, Mat.Ash, Mat.Slag, Mat.Sapling };
+    public static readonly int[] Liquids = { Mat.Water, Mat.Clay, Mat.WetConcrete, Mat.Oil, Mat.Petrol, Mat.Diesel, Mat.Mazut, Mat.LubeOil, Mat.Lava, Mat.MoltenCopper, Mat.MoltenMetal, Mat.MoltenSteel, Mat.MoltenGold, Mat.MoltenAluminium, Mat.MoltenBauxite, Mat.MoltenGlass };
     public static readonly int[] Gases = { Mat.Steam, Mat.OilGas, Mat.Ethylene };
 
     public static readonly int[] Filterable = Everything();

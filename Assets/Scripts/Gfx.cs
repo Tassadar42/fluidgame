@@ -409,6 +409,35 @@ public static class WorkshopArt
                 else p.Bolt(x+2,12);
             }
         }
+        else if (kind == MachineKind.Mixer)
+        {
+            // a drum in a frame (what is in it and its paddles are drawn over it), feet, a motor on top, a pipe to a tank at either side
+            p.Panel(0,0,w,h,low);
+            p.Panel(4,2.4f,w-4,20.8f,Iron);
+            float R0 = MachineSystem.DrumR;
+            for (float v=-R0-0.9f; v<R0+0.9f; v+=0.2f)
+            {
+                float a=Mathf.Sqrt(Mathf.Max(0,(R0+0.9f)*(R0+0.9f)-v*v)), b=Mathf.Sqrt(Mathf.Max(0,R0*R0-v*v)), y=MachineSystem.DrumY+v, c0=MachineSystem.DrumX;
+                p.Rect(c0-a,y,c0+a,y+0.2f,Rust);
+                if (Mathf.Abs(v)<R0) p.Rect(c0-b,y,c0+b,y+0.2f,Color.Lerp(Ink,Iron,0.15f));
+            }
+            for (int k=0;k<8;k++)
+            {
+                float a=k*Mathf.PI/4+0.39f;
+                p.Rect(MachineSystem.DrumX+Mathf.Cos(a)*(R0+0.45f)-0.25f,MachineSystem.DrumY+Mathf.Sin(a)*(R0+0.45f)-0.25f,MachineSystem.DrumX+Mathf.Cos(a)*(R0+0.45f)+0.25f,MachineSystem.DrumY+Mathf.Sin(a)*(R0+0.45f)+0.25f,Edge);
+            }
+            p.Panel(0,0,w,2.4f,trim);
+            for (int u=6;u<w-4;u+=4) p.Bolt(u,1.2f);
+            p.Panel(4,20.8f,w-4,h,trim);
+            for (int k=0;k<2;k++)
+            {
+                float x=k*(w-4);
+                p.Panel(x,0,x+4,h,trim);
+                p.Panel(x+0.25f,3.2f,x+3.75f,8.2f,Ink);
+                p.Panel(x+0.25f,11.2f,x+3.75f,16.2f,Ink);
+                p.Panel(x+(k==0 ? 0 : 2.6f),18.8f,x+(k==0 ? 1.4f : 4),21.2f,Rust);
+            }
+        }
         else if (kind == MachineKind.Caster)
         {
             p.Panel(0,0,16,8,trim);
